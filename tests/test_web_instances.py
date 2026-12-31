@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import itertools
 import json
 import logging
 import os
@@ -21,7 +22,7 @@ from fake_kinds import FAKE_KINDS, FAKE_SERVICE_KINDS
 
 from mcparr import files
 from mcparr.cli import tool_names
-from mcparr.config import CONFIG_FILE
+from mcparr.config import CONFIG_FILE, KindSchema, part_label
 from mcparr.credentials import (
     CREDENTIAL_FILE,
     open_credential_file,
@@ -33,6 +34,7 @@ from mcparr.health import Health
 from mcparr.http import HttpApp
 from mcparr.kinds import KINDS
 from mcparr.kinds.base import ServiceKind
+from mcparr.outbound import down
 from mcparr.outbound.rules import RequestList
 from mcparr.runtime import Runtime, load_runtime
 from mcparr.service import McpService
@@ -90,7 +92,7 @@ class Site:
             data_dir=data_dir,
             health=Health(),
             kinds=kinds,
-            tools=TOOLS,
+            tools=tool_names(kinds),
             env=self.env,
             transport=httpx.MockTransport(self.net.handler),
         )
@@ -111,7 +113,7 @@ class Site:
         return load_runtime(
             self.data_dir,
             kinds={k: v.schema for k, v in self.kinds.items()},
-            tools=TOOLS,
+            tools=tool_names(self.kinds),
             env=self.env,
         )
 
@@ -451,14 +453,80 @@ async def test_test_of_a_saved_instance_uses_its_stored_value(site: Site) -> Non
     assert site.net.requests[-1].headers["x-api-key"] == SECRET
 
 
-async def test_test_reports_an_unreachable_instance(site: Site) -> None:
+async def test_test_reports_an_unreachable_instance(
+    site: Site, caplog: pytest.LogCaptureFixture
+) -> None:
     def down(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused", request=request)
 
     site.state.transport = httpx.MockTransport(down)
-    async with site.client() as c:
-        result = await c.post("/api/v1/instances/test", json={"instance": arr()})
+    with caplog.at_level(logging.INFO, logger="mcparr"):
+        async with site.client() as c:
+            result = await c.post("/api/v1/instances/test", json={"instance": arr()})
     assert result.json()["state"] == "unreachable"
+    # No "can't be reached" line knows this one, so the Test's line is not left out (#688).
+    logged = [r.getMessage() for r in caplog.records if "tested:" in r.getMessage()]
+    assert logged == ["instance main tested: unreachable [unreachable] (unreachable)"]
+
+
+def _refused_connection(request: httpx.Request) -> httpx.Response:
+    try:
+        raise ConnectionRefusedError(61, "refused")
+    except ConnectionRefusedError as cause:
+        raise httpx.ConnectError("all attempts failed") from cause
+
+
+def _never_answered(request: httpx.Request) -> httpx.Response:
+    raise httpx.ReadTimeout("x", request=request)
+
+
+@pytest.mark.parametrize(
+    ("handler", "what", "reason"),
+    [
+        (_refused_connection, "connection refused", "unreachable"),
+        (_never_answered, "timed out", "timed out"),
+    ],
+    ids=["refused", "timed out"],
+)
+async def test_a_test_of_an_app_that_is_down_is_one_log_line(
+    site: Site,
+    caplog: pytest.LogCaptureFixture,
+    handler: Callable[[httpx.Request], httpx.Response],
+    what: str,
+    reason: str,
+) -> None:
+    """#688. The "can't be reached" line is one a minute, so a later Test within that minute,
+    which gets none, keeps its own line: each Test leaves one, also after one that worked."""
+    down.line._last.clear()
+    up, gone = site.state.transport, httpx.MockTransport(handler)
+    said: list[list[tuple[int, str]]] = []
+    answers = []
+    with caplog.at_level(logging.DEBUG, logger="mcparr"):
+        async with site.client() as c:
+            for transport in (gone, gone, up, gone):
+                site.state.transport = transport
+                caplog.clear()
+                result = await c.post("/api/v1/instances/test", json={"instance": arr()})
+                answers.append((result.json()["state"], result.json()["detail"]))
+                said.append(
+                    [
+                        (r.levelno, r.getMessage())
+                        for r in caplog.records
+                        if "tested:" in r.getMessage() or "reached:" in r.getMessage()
+                    ]
+                )
+    down.line._last.clear()
+    line = (logging.WARNING, f"fakearr (main): can't be reached: {what}")
+    tested = f"instance main tested: unreachable [{reason}] ({reason})"
+    worked = (logging.INFO, "instance main tested: ok")
+    assert said == [
+        [line, (logging.DEBUG, tested)],
+        [(logging.INFO, tested)],
+        [worked],
+        [(logging.INFO, tested)],
+    ]
+    # The page is told the same each time.
+    assert answers == [("unreachable", reason)] * 2 + [("ok", None), ("unreachable", reason)]
 
 
 async def test_a_failed_test_is_logged_with_its_reason(
@@ -1617,3 +1685,130 @@ async def test_a_save_made_while_default_is_revoked_does_not_bring_it_back(
     credentials = read_credential_file(site.data_dir / "credentials.json")
     assert credentials.stored == {"main": {"api_key": SECRET}}
     assert credentials.mcp_token_sha256 is None
+
+
+# --- a save keeps what is stored (#682) ---------------------------------------------------------
+
+
+def _stored_sets(schema: KindSchema) -> list[tuple[str, ...]]:
+    """Each set of parts an instance of ``schema`` may have stored, but for none at all."""
+    parts = sorted(schema.credential_parts)
+    sets = []
+    for size in range(1, len(parts) + 1):
+        for chosen in map(set, itertools.combinations(parts, size)):
+            alternatives = chosen & set().union(*schema.alternative_parts)
+            together = chosen & schema.together_parts
+            if (
+                schema.required_parts <= chosen
+                and (not schema.alternative_parts or alternatives in schema.alternative_parts)
+                and (not together or together == schema.together_parts)
+            ):
+                sets.append(tuple(sorted(chosen)))
+    return sets
+
+
+STORED_CASES = [
+    pytest.param(name, parts, id=f"{name}-{'+'.join(parts)}")
+    for name, kind in KINDS.items()
+    for parts in _stored_sets(kind.schema)
+]
+
+
+def test_every_kind_with_a_credential_has_a_stored_case() -> None:
+    with_credential = {name for name, kind in KINDS.items() if kind.schema.credential_parts}
+    assert {case.values[0] for case in STORED_CASES} == with_credential
+
+
+@pytest.mark.parametrize(("kind", "parts"), STORED_CASES)
+async def test_a_save_with_no_value_keeps_each_stored_value(
+    tmp_path: Path, kind: str, parts: tuple[str, ...]
+) -> None:
+    site = Site(tmp_path, kinds=KINDS)
+    values = {part: f"fake-{part.replace('_', '-')}-0000" for part in parts}
+    typed = {part: {"source": "stored", "value": value} for part, value in values.items()}
+    kept = {part: {"source": "stored"} for part in parts}
+    base = {"kind": kind, "name": "main", "url": URL, "credential": kept, "options": {}}
+    changes: list[dict[str, Any]] = [
+        {},
+        {"enabled": False},
+        {"url": "http://192.0.2.99:8989"},
+        {"name": "renamed", "friendly_name": "Fake app"},
+    ]
+    async with site.client() as c:
+        made = await create(c, {**base, "credential": typed})
+        assert made.status_code == 201, made.text
+        previous = "main"
+        for change in changes:
+            saved = await c.put(
+                f"/api/v1/instances/{previous}",
+                json={"revision": await revision(c), "instance": {**base, **change}},
+            )
+            assert saved.status_code == 200, saved.text
+            previous = change.get("name", previous)
+            assert site.stored() == {previous: values}, change
+            view = saved.json()["instance"]["credential"]
+            assert view == {part: {"source": "stored", "set": True} for part in parts}
+        confirmed = await confirm(c, previous)
+        assert confirmed.status_code == 200
+        assert site.stored() == {previous: values}
+
+
+@pytest.mark.parametrize("name", ["main", "renamed"])
+@pytest.mark.parametrize("left_out", [True, False], ids=["not set", "env"])
+async def test_a_save_that_removes_a_stored_value_logs_its_label_alone(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, left_out: bool, name: str
+) -> None:
+    site = Site(tmp_path, env={"FAKE_KEY": "fake-env-key-0000"}, kinds=KINDS)
+    base = {"kind": "shelfmark", "name": "main", "url": URL, "options": {}}
+    stored = {"api_key": {"source": "stored", "value": SECRET}}
+    after = {} if left_out else {"api_key": {"source": "env", "env": "FAKE_KEY"}}
+    async with site.client() as c:
+        await create(c, {**base, "credential": stored})
+        for credential, to in (({"api_key": {"source": "stored"}}, "main"), (after, name)):
+            caplog.clear()
+            with caplog.at_level(logging.INFO, logger="mcparr"):
+                saved = await c.put(
+                    "/api/v1/instances/main",
+                    json={
+                        "revision": await revision(c),
+                        "instance": {**base, "name": to, "credential": credential},
+                    },
+                )
+            assert saved.status_code == 200, saved.text
+            removed = [m for m in caplog.messages if "removed its stored" in m]
+            expected = f"instance {to}: the save removed its stored {part_label('api_key')}"
+            assert removed == ([expected] if credential is after else [])
+            assert SECRET not in caplog.text
+    assert site.stored() == {}
+
+
+@pytest.mark.parametrize(
+    ("kind", "parts", "sentence"),
+    [
+        ("qbittorrent", (), "Give one credential: User name and Password, or API key."),
+        (
+            "qbittorrent",
+            ("username", "api_key"),
+            "Give one credential: User name and Password, or API key.",
+        ),
+        ("transmission", ("username",), "Give User name and Password together, or neither."),
+        ("threadfin", ("password",), "Give User name and Password together, or neither."),
+    ],
+)
+async def test_parts_that_do_not_go_together_are_marked_at_the_credential(
+    tmp_path: Path, kind: str, parts: tuple[str, ...], sentence: str
+) -> None:
+    site = Site(tmp_path, kinds=KINDS)
+    credential = {part: {"source": "stored", "value": "fake-value-0000"} for part in parts}
+    instance = {"kind": kind, "name": "main", "url": URL, "credential": credential, "options": {}}
+    async with site.client() as c:
+        checked = await c.post(
+            "/api/v1/instances/check", json={"instance": instance, "saving": True}
+        )
+        saved = await create(c, instance)
+    for answer in (checked, saved):
+        assert answer.status_code == 400, answer.text
+        assert answer.json()["field"] == "credential"
+        assert answer.json()["problems"] == [
+            {"field": "credential", "key": None, "message": sentence}
+        ]

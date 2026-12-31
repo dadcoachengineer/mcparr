@@ -158,7 +158,7 @@ async def test_no_sequence_sends_twice_or_records_less_than_happened(
     world = World(rig)
     chosen = random.Random(seed)  # noqa: S311 - a repeatable sequence
     done: list[str] = []
-    async with running(rig) as c:
+    async with running(rig, within=300) as c:  # 150 steps: six seconds or more, by load
         for _ in range(150):
             done.append(await step(world, c, chosen))
             world.check()

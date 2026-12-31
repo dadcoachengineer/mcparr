@@ -112,6 +112,8 @@ INSTALL_CHECK_SECONDS: Final = 600.0
 CHANGE_RETRY_SECONDS: Final = 10.0
 # How often the journal is asked whether it takes changes, while something is switched on.
 JOURNAL_LOOK_SECONDS: Final = 5.0
+# How often the server looks whether the main switch's time limit has run out.
+LIMIT_LOOK_SECONDS: Final = 1.0
 # After the first look at the journal, one more once a change cut off by the last stop is old
 # enough to be ended; then hourly.
 JOURNAL_SECOND_LOOK_SECONDS: Final = changes_journal.RECOVER_AFTER_SECONDS + 5.0
@@ -634,6 +636,37 @@ async def _watch_journal_forever(service: McpService) -> None:
         await anyio.sleep(JOURNAL_LOOK_SECONDS)
 
 
+async def _watch_limit_forever(service: McpService, data_dir: Path) -> None:
+    """When the main switch's time limit runs out, record it and tell the clients, whose list of
+    tools it changes. Nothing rests on this for what is sent: the clock is asked where that is
+    decided."""
+    changes = service.change_log
+    assert changes is not None  # noqa: S101 - only the server, which records, runs this
+    told: float | None = None
+    said = -math.inf
+    while True:
+        await anyio.sleep(LIMIT_LOOK_SECONDS)
+        try:
+            writes = service.runtime.writes
+            if not writes.ended:
+                continue
+            config = data_dir / CONFIG_FILE
+            seen = fingerprint(config)
+            current = functools.partial(_still_as, config, seen)
+            await anyio.to_thread.run_sync(changes.record_end, writes, current)
+            if writes.until != told:
+                told = writes.until
+                await tell_in_time(service.notify_tools_changed)
+        except Exception:  # noqa: BLE001 - the server goes on, and looks again
+            if anyio.current_time() - said >= PRUNE_INTERVAL_SECONDS:
+                _log.exception("the time limit of changes was not looked at")
+                said = anyio.current_time()
+
+
+def _still_as(path: Path, seen: Fingerprint) -> bool:
+    return fingerprint(path) == seen
+
+
 async def _tend_journal_forever(
     journal: Journal, runtime: Callable[[], Runtime] | None = None
 ) -> None:
@@ -865,6 +898,7 @@ async def serve_http(
             group.start_soon(_tend_journal_forever, service.journal, lambda: service.runtime)
             group.start_soon(_retry_changes_forever, service)
             group.start_soon(_watch_journal_forever, service)
+            group.start_soon(_watch_limit_forever, service, data_dir)
             group.start_soon(_check_install_forever, health)
             group.start_soon(_token_health_forever, health, lambda: service.runtime, watch)
             group.start_soon(watch.run)

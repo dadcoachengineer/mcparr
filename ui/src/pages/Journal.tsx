@@ -18,6 +18,7 @@ import { Ago } from "../components/Ago";
 import { InstanceName } from "../components/InstanceName";
 import { ErrorNote, PageToolbar } from "../components/Layout";
 import { TIER_NAMES, TIERS } from "../token";
+import { CONTAINER_WORDS, TAG_WORDS } from "./ChangeLists";
 import { classWords, limitWords } from "./Changes";
 
 // The journal: every change sent to an app, refused or asked about, and every change of what may
@@ -97,24 +98,68 @@ const PROBLEMS: Record<JournalProblem, readonly [string, string]> = {
 const BEHIND = "writes.instance_is.";
 const CLASS_KEY = /^writes\.instances\.(.+)\.(local|external|indexer|destructive)$/;
 const ACTION_KEY = /^writes\.instances\.(.+)\.actions\.([a-z0-9_]+)$/;
+const CONFIRMER_KEY = /^writes\.confirmers\.([a-z0-9_]+)$/;
+const TAGS_KEY = /^writes\.tags\.(allowed|protected)$/;
+const CONTAINERS_KEY = /^writes\.docker\.(.+)\.([a-z_]+)$/;
+const LIMIT_KEY =
+  /^writes\.(?:limits\.((?:local|external|indexer|destructive)\.per_(?:hour|day)|[a-z_]+)|(journal_retention_days))$/;
+
+const WHO: Record<string, string> = { person: "A person", model: "The assistant" };
+
+// An object's own entry, so that a name such as "constructor" finds nothing inherited.
+function own<T>(of: Record<string, T>, key: string): T | undefined {
+  return Object.hasOwn(of, key) ? of[key] : undefined;
+}
+
+// An instance's friendly name, else its own name.
+const labelOf = (labels: Record<string, string>, name: string): string =>
+  own(labels, name) || name;
 
 // A setting's name in the words of the Changes page, and what it is where the journal says it
 // is not set: only what differs from the default is stored, so a switch that is "not set" is off
 // and a number that is "not set" is the default. A key this page has no words for stays.
-function settingWords(key: string): readonly [string, string | null] {
+function settingWords(
+  key: string,
+  labels: Record<string, string>,
+): readonly [string, string | null] {
   if (key === "writes.enabled") {
     return ["Allow changes", "off"];
   }
   const action = ACTION_KEY.exec(key);
   if (action !== null) {
-    return [`${action[1]}, ${action[2]}`, "off"];
+    const [, instance = "", name = ""] = action;
+    return [`${labelOf(labels, instance)}, ${name}`, "off"];
   }
   const cls = CLASS_KEY.exec(key);
   if (cls !== null) {
-    return [`${cls[1]}, ${classWords(cls[2] ?? "")[0].toLowerCase()}`, "off"];
+    const [, instance = "", kind = ""] = cls;
+    return [`${labelOf(labels, instance)}, ${classWords(kind)[0].toLowerCase()}`, "off"];
   }
-  if (key === "writes.journal_retention_days" || key.startsWith("writes.limits.")) {
-    return [limitWords(key.replace(/^writes\.(limits\.)?/, "")).label, "default"];
+  const confirmer = CONFIRMER_KEY.exec(key);
+  if (confirmer !== null) {
+    return [`Who confirms, ${confirmer[1]}`, WHO["person"] ?? null];
+  }
+  const tags = TAGS_KEY.exec(key);
+  if (tags !== null) {
+    return [TAG_WORDS[tags[1] as keyof typeof TAG_WORDS].label, null];
+  }
+  // The name is put beside the words, never into a key that is taken apart again: it may hold
+  // anything, a dot included.
+  const containers = CONTAINERS_KEY.exec(key);
+  if (containers !== null) {
+    const [, instance = "", which = ""] = containers;
+    const words = own<{ label: string }>(CONTAINER_WORDS, which);
+    return words === undefined
+      ? [key, null]
+      : [`${words.label} on ${labelOf(labels, instance)}`, null];
+  }
+  const limit = LIMIT_KEY.exec(key);
+  if (limit !== null) {
+    const name = limit[1] ?? limit[2] ?? "";
+    const { label } = limitWords(name);
+    if (label !== name) {
+      return [label, "default"];
+    }
   }
   return [key, null];
 }
@@ -128,7 +173,7 @@ const levelName = (id: string): string => {
 const LEVEL = /^(.*\blevel )(.+?) -> (\S+)( was not made)?( \(token [^)]+\))$/;
 
 // A change of settings, one setting a line.
-function settingLines(plan: string): string[] {
+function settingLines(plan: string, labels: Record<string, string>): string[] {
   return plan.split("; ").flatMap((part) => {
     const level = LEVEL.exec(part);
     if (level !== null) {
@@ -147,14 +192,21 @@ function settingLines(plan: string): string[] {
         ? []
         : [`the name ${name} now stands for another app or address`];
     }
-    const [words, unset] = settingWords(key);
-    const shown = values.map((value) => (value === "not set" ? (unset ?? value) : value));
+    const [words, unset] = settingWords(key, labels);
+    const who = CONFIRMER_KEY.test(key);
+    const shown = values.map((value) =>
+      value === "not set" ? (unset ?? value) : who ? (own(WHO, value) ?? value) : value,
+    );
     return [`${words}: ${shown.join(" -> ")}`];
   });
 }
 
-const planLines = (step: JournalStep): string[] =>
-  step.plan === null ? [] : step.event === "config" ? settingLines(step.plan) : [step.plan];
+const planLines = (step: JournalStep, labels: Record<string, string>): string[] =>
+  step.plan === null
+    ? []
+    : step.event === "config"
+      ? settingLines(step.plan, labels)
+      : [step.plan];
 
 const eventName = (event: string): string => EVENT_NAMES[event] ?? event;
 
@@ -428,7 +480,7 @@ function Entry(props: {
   const first = entry.steps[0] as JournalStep;
   const config = first.event === "config";
   const end = ending(entry);
-  const subject = [first.target ?? "", planLines(first).join("; ")].filter((part) => part !== "");
+  const subject = [first.target ?? "", planLines(first, labels).join("; ")].filter((part) => part !== "");
   return (
     <details className="drawer">
       <summary className="drawer-summary entry-summary">
@@ -469,7 +521,8 @@ function Entry(props: {
               key={index}
               step={step}
               before={index === 0 ? null : first}
-              label={labels[step.instance ?? ""]}
+              label={own(labels, step.instance ?? "")}
+              labels={labels}
             />
           ))}
         </ol>
@@ -496,8 +549,9 @@ function Step(props: {
   step: JournalStep;
   before: JournalStep | null;
   label: string | undefined;
+  labels: Record<string, string>;
 }): ReactNode {
-  const { before, label } = props;
+  const { before, label, labels } = props;
   const step = { ...props.step };
   for (const key of REPEATED) {
     if (before !== null && step[key] === before[key]) {
@@ -518,7 +572,7 @@ function Step(props: {
       step.event === "config" ? "Changed" : "Change",
       step.plan === null
         ? null
-        : planLines(step).map((line, index) => <div key={index}>{line}</div>),
+        : planLines(step, labels).map((line, index) => <div key={index}>{line}</div>),
     ],
     ["Token", step.token ?? step.token_id],
     ["Level", tier === undefined ? step.tier : TIER_NAMES[tier]],
@@ -531,7 +585,13 @@ function Step(props: {
     ["Outcome", step.outcome === null ? null : (OUTCOMES[step.outcome] ?? step.outcome)],
     ["App's answer", step.status === null ? null : `HTTP ${step.status}`],
     ["Took", step.latency_ms === null ? null : `${step.latency_ms} ms`],
-    ["Note", step.detail],
+    // A save here has who saved it, so "from the interface" says nothing new.
+    [
+      "Note",
+      step.event === "config" && step.detail === "source: web" && props.step.client !== null
+        ? null
+        : step.detail,
+    ],
   ];
   return (
     <li>

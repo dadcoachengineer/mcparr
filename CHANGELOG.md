@@ -7,12 +7,70 @@ heading to the next, as the notes of that version's GitHub Release.
 
 **Added:**
 
+- **Allow changes** can have a time limit: `writes.enabled_until` in `config.yaml`, a UTC time, or a
+  `duration` of 1, 4 or 24 hours in the web interface's API. The page offers no choice yet. When the
+  time runs out only that switch turns off, and nothing previewed or asked before then is sent.
+  MCParr 0.8.1 switches nothing on while the key is there
+  ([changes](docs/changes.md#a-time-limit)).
+
+**Fixed:**
+
+- **Test** of an app that can't be reached now writes the "can't be reached" line alone, not a
+  second line after it. A Test soon after, within that line's minute, still writes its own
+  ([#688](https://github.com/dadcoachengineer/mcparr/issues/688)).
+- A refused change that lists allowed names, such as tags or containers, now leaves out a name
+  that MCParr would refuse for a stored user name, password or key in it, or would partly hide, and
+  only counts it
+  ([#689](https://github.com/dadcoachengineer/mcparr/issues/689)).
+
+## 0.8.1
+
+A save could remove an app's stored login. This release fixes that, and makes refusals and problems
+clearer. Nothing changes in what MCParr may change, when it asks you, or what it sends.
+
+**Upgrading from 0.8.0:**
+
+- **Check your logins.** If you ever edited Uptime Kuma, Transmission, Tdarr, Threadfin or Shelfmark
+  under **Instances**, its login may be gone. Open the app there with **Show advanced** off: a
+  stored login says so, such as "API key is set". If yours is gone, type it again and save. Home may
+  not show it: an app that answers without a login still says **Working**, as Threadfin always does.
+- Pull the image again and recreate the container: the tag `0.8` now means 0.8.1. Or upgrade the
+  PyPI install and restart it. Upgrade every MCParr that shares a data folder together.
+- There is no new setting, and the data folder stays as it is. You can go back to 0.8.0 by changing
+  the tag to `0.8.0`, but there a save can remove a login again.
+
+**Fixed:**
+
+- Saving an app under **Instances**, even just its new name, removed its stored login if the app's
+  login is optional: Uptime Kuma, Transmission, Tdarr, Threadfin and Shelfmark, in every version up
+  to 0.8.0. For qBittorrent the save was refused instead. A save now keeps the login
+  ([#682](https://github.com/dadcoachengineer/mcparr/issues/682)).
+- The Journal now records a change refused because a tag or a container is not on your lists, with
+  the reason and what was asked for, masked
+  ([#677](https://github.com/dadcoachengineer/mcparr/issues/677)).
+
+**Added:**
+
 - `/healthz`, a health check for an uptime monitor such as Uptime Kuma. It needs no login or token
   and says only whether MCParr is up
   ([#675](https://github.com/dadcoachengineer/mcparr/issues/675)).
-- Where changes are switched on but your assistant is offered no tool for them, `stack_health`
-  now says why: the token's level, the `default` token, or stdio. It also says so in
-  `changes_withheld` ([#680](https://github.com/dadcoachengineer/mcparr/issues/680)).
+- **Settings, Changes** warns of a saved name under **Tags MCParr may change** or **May be restarted**
+  that contains a user name MCParr stores, since a change with it can be refused
+  ([#678](https://github.com/dadcoachengineer/mcparr/issues/678)).
+- A warning before a save that removes a stored login, such as "Saving removes the stored API key."
+
+**Changed:**
+
+- An app that can't be reached now gets one short line in the log, at most once a minute, that says
+  which app and what failed. The full error is there at debug level.
+- **Home**, the instance **Test** and the **Journal** say what is wrong, or what was changed, in
+  plainer words.
+- A change refused for its text now says that the text may contain a user name, password or key
+  that MCParr stores, or characters or a size it does not accept, so your allowed lists may not be
+  the cause
+  ([#678](https://github.com/dadcoachengineer/mcparr/issues/678)).
+- In an app's form, why a save failed now shows beside **Save**, and the buttons stay in view as
+  you scroll.
 
 ## 0.8.0
 

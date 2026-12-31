@@ -878,7 +878,7 @@ test("an app that accepts and never answers says it didn't answer in time, not t
   await fakeHome(page, [
     SETTLED([
       row("slow", "radarr", { state: "unreachable", detail: "timed out", ms: 15000, version: null }),
-      row("gone", "radarr", { state: "unreachable", detail: "connection refused", version: null }),
+      row("gone", "radarr", { state: "unreachable", detail: "unreachable", version: null }),
     ]),
   ]);
   await logIn(page);
@@ -891,7 +891,7 @@ test("an app that accepts and never answers says it didn't answer in time, not t
     "MCParr asked and got no answer in time.",
   );
   await expect(attention.getByRole("row").filter({ hasText: "slow" })).not.toContainText("timed out");
-  await expect(attention.getByRole("row").filter({ hasText: "gone" })).toContainText("could not reach it");
+  await expect(attention.getByRole("row").filter({ hasText: "gone" })).toContainText("Can't reach it.");
 });
 
 test("information alone is good to know and counted as nothing", async ({ page }) => {
@@ -964,4 +964,25 @@ test("information is listed after the warnings", async ({ page }) => {
   await expect(rows.nth(2)).toContainText("another server makes the changes");
   const figures = page.getByRole("list", { name: "Summary" });
   await expect(figures.getByText("1 warning", { exact: true })).toBeVisible();
+});
+
+test("a check's name stays whole beside a long sentence", async ({ page }) => {
+  // Only "problem" rows, so that no longer name widens the column.
+  const rows = [
+    ["other", "error", "the answer is not in the expected shape: is the address right, or is a login page or a proxy in front of the app?"],
+    ["moved", "error", "redirect refused (HTTP 302)"],
+    ["broken", "error", "request failed (HTTP 500)"],
+  ] as const;
+  await fakeHome(page, [
+    SETTLED(
+      rows.map(([name, state, detail]) => row(name, "radarr", { state, detail, version: null })),
+    ),
+  ]);
+  await logIn(page);
+  const checks = page
+    .getByRole("region", { name: "Needs attention" })
+    .getByText("problem", { exact: true });
+  await expect(checks).toHaveCount(rows.length);
+  const lines = await checks.evaluateAll((all) => all.map((one) => one.getClientRects().length));
+  expect(new Set(lines)).toEqual(new Set([1]));
 });

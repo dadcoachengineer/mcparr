@@ -43,7 +43,7 @@ After a few seconds, **Refresh** on the Changes page shows the change as offered
 assistant has its tool (`sonarr_set_monitored` for the one above). If not, check the steps above.
 
 To switch it off, turn off any of the three switches, set the token to **Read only**, or revoke it.
-Changes already made stay made.
+Changes already made stay made. **Allow changes** can also have [a time limit](#a-time-limit).
 
 ## Restarting a container
 
@@ -58,7 +58,8 @@ containers it may then restart without asking you.
 MCParr refuses, and sends nothing, for:
 
 - a name that is not under **May be restarted**, or is under **Never restart**, or looks like a
-  container's id. For a name that is not listed, the answer lists the ones that are.
+  container's id. For a name that is not listed, the answer lists the ones that are, and
+  only counts one it [can't show](#names-mcparr-cant-show).
 - MCParr's own container, and one whose network MCParr may share. In a container that cannot tell
   its own id, it restarts none.
 - the proxy this instance talks to: a container that answers to the host of the instance's URL (its
@@ -185,6 +186,11 @@ If it is already the way you wanted, you are done. If not, ask again after 10 mi
 The **Journal** page lists each question and change and how it ended, for 90 days unless you set
 another time. Look at it now and then.
 
+If a change is refused because a tag or a container is not on your lists, the **Refused** entry says
+so and what was asked for. Not every other refusal has its reason there. An entry for a refusal that
+comes before a code or a question counts toward no limit or pause. Each token adds at most 60 of
+those an hour, and later ones are not recorded.
+
 **MCParr took over changes** is normal if MCParr was restarted or upgraded before that entry. If
 it wasn't, a second MCParr may be using the same data folder. Only one of them makes changes at a
 time.
@@ -257,6 +263,44 @@ writes:
     - name-as-activity-shows-it
 ```
 
+## A time limit
+
+**Allow changes** can turn itself off. The page does not offer this yet, so set it in
+`config.yaml`, in UTC:
+
+```yaml
+writes:
+  enabled: true
+  enabled_until: "2027-01-31T18:00:00Z"
+```
+
+Without `enabled_until` there is no limit. The API of the web interface takes a `duration` of 3600,
+14400 or 86400 seconds with `"enabled": true`, or `null` for no limit, and sets the time from the
+server's clock.
+
+When the time comes:
+
+- Only **Allow changes** turns off. The switches for each app and change stay as they are.
+- A change previewed or asked before then is not sent, even if you confirm it later or turn the
+  switch on again. A change already on its way is finished and recorded.
+- A change refused because the time is up starts no pause for its target or its tool. A question
+  that you leave unanswered counts as it always does.
+- The change tools leave your assistant's list, and the **Journal** says that the switch turned off
+  at its time limit. `config.yaml` is left as it is.
+
+Put the time in quotes. A quoted time that MCParr cannot read keeps changes off, and the
+**Changes** page shows the mistake. An impossible time without quotes, such as
+`2027-02-30T18:00:00Z`, makes the whole file unreadable, as any mistake in the file can: MCParr does
+not start, and one that is running keeps the settings it had, with changes on if they were.
+
+A running MCParr that has seen the time pass stays off if the clock is set back. One started after
+that reads the clock as it finds it.
+
+MCParr 0.8.1 does not know `enabled_until` and switches nothing on while it is there. Turning
+**Allow changes** off before the end removes it, and so does a save of `"enabled": false` through the
+API, before or after the end. After the end the page already shows the switch off and the line stays:
+remove it by hand before you go back to 0.8.1.
+
 ## A torrent's category and tags
 
 Switch on **Set a torrent's category** (`qbittorrent_set_category`) or **Add or remove a torrent's
@@ -314,9 +358,25 @@ a red heart). The page takes plain spaces and tabs off each line you type; a lin
 one tag, and the page says so. When a list changes, the Journal names what was added and what was
 removed.
 
+MCParr can refuse a name that is on your lists: one that contains a user name, password or key it
+holds, such as the tag `alex-picks` where `alex` is the user name of an app. The answer names the
+possible causes and does not say which it was. The page warns you of a saved name under **Tags MCParr
+may change** or **May be restarted** that contains a stored user name, as you wrote it or in the lower
+case that Sonarr, Radarr and Lidarr use. It does not warn of a password or key, even one that is
+also a user name, since that would confirm a guess. A user name you changed still counts for a while
+(see **Changed credentials** under [Instances](web-interface.md#instances)).
+
 If MCParr can't read the tag lists, it changes no tags. If it can't read a Docker instance's lists,
 it restarts nothing there. The page says which list and why, and you fix `config.yaml` to set them
 again.
+
+### Names MCParr can't show
+
+Some refusals list names the assistant can use, from your lists or from the app: tags, containers,
+categories, quality profiles. A name that MCParr would refuse for what it contains, as described
+above, or that it would hide in part, is left out and only counted, as in
+`and 1 more that MCParr can't show`. A short user name inside a longer word is not found: with the
+user name `alex`, the tag `alex-picks` is left out and `alexpicks` is listed.
 
 ## Sonarr, Radarr and Lidarr
 

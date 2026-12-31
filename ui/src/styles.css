@@ -746,6 +746,41 @@ label.inline {
 .spacer {
   flex: 1;
 }
+/* A footer that stays in the window while the dialog scrolls. The backdrop's room below the dialog
+   becomes the dialog's margin, so the footer sits on the window's edge, and a field that takes the
+   focus is scrolled clear of it. */
+.modal-backdrop:has(.pinned-footer) {
+  padding-bottom: 0;
+  scroll-padding-bottom: 14rem;
+}
+.pinned-footer {
+  margin-bottom: 48px;
+}
+.pinned-footer .modal-footer {
+  position: sticky;
+  bottom: 0;
+  background: var(--modal);
+  border-radius: 0 0 5px 5px;
+}
+/* Why a save failed, on lines of their own above the buttons. A long one scrolls. */
+.footer-error {
+  flex-basis: 100%;
+  max-height: 30vh;
+  overflow-y: auto;
+}
+.footer-error .error {
+  margin: 0;
+}
+/* A line of its own above the buttons. Empty, it stays for screen readers and takes no room. */
+.removal-warning {
+  flex-basis: 100%;
+}
+.removal-warning:empty {
+  position: absolute;
+}
+.removal-warning .warn-line {
+  margin: 0;
+}
 /* A form: each field on a row, its label in a column to the left of the input, and any hint
    under the input; stacked on a narrow screen. */
 .form {

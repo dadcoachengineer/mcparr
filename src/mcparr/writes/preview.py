@@ -19,6 +19,7 @@ of its own, so that a held lock on the data directory does not hold up the calls
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hmac
 import json
@@ -27,7 +28,7 @@ import secrets
 import time
 import unicodedata
 from collections import deque
-from collections.abc import Callable, Collection
+from collections.abc import AsyncIterator, Callable, Collection
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final, Literal
 from urllib.parse import parse_qsl
@@ -51,15 +52,27 @@ from mcparr.safety import shown
 from mcparr.safety.marker_guard import plain_markers
 from mcparr.safety.masker import Literal as Sensitive
 from mcparr.safety.masker import call_declared, declare_for_call
-from mcparr.safety.redact import HeldSecrets, holding
+from mcparr.safety.redact import HeldSecrets, current_held, holding
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput
 from mcparr.writes.classes import MAX_ITEMS, Confirmer, Tier, allows, reason_sentences
 from mcparr.writes.elicit import NEEDS_PERSON, can_ask, session_of, with_way_out
-from mcparr.writes.guard import GuardRefused, check_arguments, check_request
+from mcparr.writes.guard import (
+    CHECK_FAILED,
+    GuardRefused,
+    check_arguments,
+    check_request,
+    refused_names,
+)
 from mcparr.writes.journal import HELD_REMOVED, WITHHELD, Code, Entry, Journal
 from mcparr.writes.lease import Lease
 from mcparr.writes.limits import Limits, Reason, Refusal, Subject, target_reference
-from mcparr.writes.settings import Restarts, Tags, WriteSettings
+from mcparr.writes.settings import (
+    ENDED_AT_LIMIT,
+    Restarts,
+    Tags,
+    WriteSettings,
+    ends_seen,
+)
 from mcparr.writes.spec import (
     FIELD_NAME,
     ActionSpec,
@@ -127,6 +140,7 @@ INTERNAL: Final = "internal error; nothing was sent"
 NOT_HERE: Final = f"changes are not available on this server now. {NOTHING}"
 NOT_FOR_CALLER: Final = f"this action is not available to this caller. {NOTHING}"
 NOT_ON: Final = f"this action is not switched on for this instance. {NOTHING}"
+TIME_LIMIT: Final = f"{ENDED_AT_LIMIT} {NOTHING}"
 NO_SUCH_INSTANCE: Final = f"there is no enabled instance of that name for this action. {NOTHING}"
 UNCONFIRMED: Final = (
     "the instance's credential is not yet confirmed for its URL; confirm it in MCParr's "
@@ -255,6 +269,8 @@ class Kept:
     instance: str
     action: ActionSpec = field(repr=False)
     identity: str = field(repr=False)
+    # :func:`~mcparr.writes.settings.ends_seen` when it was made.
+    ends: int
 
 
 @dataclass(frozen=True)
@@ -287,8 +303,24 @@ class Stop(Exception):
         self.reply = reply
 
 
+class Unmade(Stop):
+    """MCParr will not make the change that was asked for, and no row says so yet: whoever
+    catches it writes one (:meth:`Previews.recording`, or the end of a call with a code).
+    ``why`` is MCParr's own sentence, without any text of the app."""
+
+    def __init__(self, reply: Reply, why: str) -> None:
+        super().__init__(reply)
+        self.why = why
+
+
 def refused(text: str, reason: str = reasons.REFUSED) -> Stop:
     return Stop(Reply("refused", reason, text))
+
+
+def unmade(text: str, why: str | None = None) -> Unmade:
+    """:func:`refused` for a change that gets a row; ``why`` is the row's sentence where it is
+    not the answer's."""
+    return Unmade(Reply("refused", reasons.REFUSED, text), text if why is None else why)
 
 
 class PlanContext:
@@ -449,6 +481,22 @@ class Previews:
         # uses up this budget like any preview.
         await self.limit(call, gate, self._limits.preview, subject)
         await self._guard_arguments(call, gate, arguments)
+        async with self.recording(call, gate, arguments):
+            return await self._previewed(call, gate, arguments)
+
+    @contextlib.asynccontextmanager
+    async def recording(self, call: Call, gate: Gate, arguments: ToolInput) -> AsyncIterator[None]:
+        """Around a preview after its guard: the one place that writes the row of a change that
+        is :class:`Unmade`. No code or question is out yet, so the row counts toward no limit."""
+        try:
+            yield
+        except Unmade as stop:
+            said = row_words(stop.why, arguments)
+            await self.record(call, Reason.GATE, gate.token_id, gate.tier, said=said)
+            raise
+
+    async def _previewed(self, call: Call, gate: Gate, arguments: ToolInput) -> Reply | ToAsk:
+        """:meth:`_answer` from the guard on."""
         confirmer = self.confirmer_of(call.action, gate.runtime, plan=None)
         dry_run = arguments.model_dump()["dry_run"]
         # Refused before anything is read, unless the plan may have a reason of its own: then
@@ -459,7 +507,7 @@ class Previews:
         try:
             state = fingerprint(plan)
         except PreviewError:
-            raise refused(UNPREVIEWABLE) from None
+            raise unmade(UNPREVIEWABLE) from None
         confirmer = self.confirmer_of(call.action, gate.runtime, plan=plan)
         if plan.no_change:
             self.still(call, gate)
@@ -507,7 +555,7 @@ class Previews:
                 () if plan is None else reason_sentences(person_reasons(call.action, plan))
             )
             said = " ".join([*reasons_of_plan, said])
-            raise refused(with_way_out(said, may_delegate(call.action, plan)))
+            raise unmade(with_way_out(said, may_delegate(call.action, plan)))
 
     def why_not_asked(self, call: Call, gate: Gate) -> str | None:
         """Why nobody can be asked through this call's client; None where somebody can."""
@@ -592,6 +640,9 @@ class Previews:
                 await self.record(call, Reason.GATE, token_id, tier)
             return refused(text, reason)
 
+        # Before the lease, which is let go at the end: that is not the reason to give.
+        if runtime.writes.ended:
+            raise await deny(TIME_LIMIT, reasons.SWITCHED_OFF)
         if not self._lease.held:
             raise await deny(NOT_HERE, reasons.SWITCHED_OFF)
         enabled = [i for i in runtime.config.instances if i.kind == action.service and i.enabled]
@@ -635,6 +686,8 @@ class Previews:
         self._running()
         if self._service.runtime is not gate.runtime:
             raise refused(CHANGED)
+        if gate.runtime.writes.ended:
+            raise Unmade(Reply("refused", reasons.SWITCHED_OFF, TIME_LIMIT), TIME_LIMIT)
         if not self._lease.held:
             raise refused(NOT_HERE, reasons.SWITCHED_OFF)
         tier = self.tier(call)
@@ -642,6 +695,16 @@ class Previews:
             if allows(tier, call.action.cls):
                 raise refused(LEVEL_CHANGED)
             raise refused(NOT_FOR_CALLER, reasons.SWITCHED_OFF)
+
+    def lapsed(self, kept: Kept | None) -> bool:
+        """Whether the main switch has turned off at its time limit since the preview of ``kept``
+        was made, or has by now: what was previewed or asked before the end is not sent, also
+        where the switch is on again."""
+        # Asked first: it also sees an end that nothing has looked at yet, which is then
+        # counted.
+        if self._service.runtime.writes.ended:
+            return True
+        return kept is not None and kept.ends != ends_seen()
 
     def confirmer_of(self, action: ActionSpec, runtime: Runtime, *, plan: Plan | None) -> Confirmer:
         """Who confirms: ``plan`` is the change's, or None where there is none yet."""
@@ -783,7 +846,7 @@ class Previews:
         plan: Plan | None = None,
         state: str | None = None,
     ) -> Stop:
-        if found.where == "the check, which failed":
+        if found.where == CHECK_FAILED:
             _log.error("%s: the guard's own check failed, so it refused", call.action.name)
         await self.record(
             call,
@@ -794,7 +857,7 @@ class Previews:
             state=state,
             said=f"guard: {found.where}",
         )
-        return refused(f"Not allowed in {found.where}. {NOTHING}")
+        return refused(str(found))
 
     async def _guard_arguments(self, call: Call, gate: Gate, arguments: ToolInput) -> None:
         request = call.ctx.request
@@ -911,7 +974,7 @@ class Previews:
             await self.build_maskers(call)
             with holding(self._service.held_since(call.began)):
                 words = refusal_words(action.service, found)
-            raise refused(f"{words} {NOTHING}") from None
+            raise unmade(f"{words} {NOTHING}", found.message) from None
         except (ToolError, ServiceError) as error:
             raise Stop(Reply("error", reasons.of(error), str(error))) from None
         except RequestNotAllowed as error:
@@ -954,7 +1017,7 @@ class Previews:
             _log.error("%s: its plan speaks of a tracker, and it acts on no torrent", action.name)
             raise Stop(Reply("error", reasons.INTERNAL, INTERNAL))
         if len(plan.items) > MAX_ITEMS:
-            raise refused(TOO_MANY_ITEMS)
+            raise unmade(TOO_MANY_ITEMS)
         return replace(plan, person_reasons=person_reasons(action, plan))
 
     # --- the preview -----------------------------------------------------------------------------
@@ -989,9 +1052,9 @@ class Previews:
             )
             issued = self.store.issue(binding, plan, confirmer=confirmer)
         except PreviewInvalid:
-            raise refused(UNPREVIEWABLE) from None
+            raise unmade(UNPREVIEWABLE) from None
         except PreviewError as error:
-            raise refused(str(error)) from None
+            raise unmade(str(error)) from None
         kept = Kept(
             issued=time.time(),
             fingerprint=issued.fingerprint,
@@ -1003,6 +1066,7 @@ class Previews:
             instance=gate.instance,
             action=call.action,
             identity=plan.target.identity,
+            ends=ends_seen(),
         )
         return issued, binding, kept
 
@@ -1048,7 +1112,7 @@ class Previews:
         kept = plain_markers({"text": text, "shown": shown, "read_back": said.changes})
         room = _KEPT_ROOM + 100 * len(said.changes)
         if len(canonical(kept)) + room > MAX_ANSWER_BYTES:
-            raise refused(TOO_MANY_ITEMS)
+            raise unmade(TOO_MANY_ITEMS)
 
     def _words(self, action: ActionSpec, sentence: str) -> str:
         """A sentence of the action's (its meaning, one of ``before_send``), masked: without the
@@ -1225,6 +1289,21 @@ def _plain(value: object) -> str:
     return str(value)
 
 
+def row_words(why: str, arguments: ToolInput) -> str:
+    """What the journal's row says of an :class:`Unmade` change, for the journal to mask: why,
+    and what was asked for, as the caller wrote it. An optional argument that is null, false or
+    empty is left out; a required one is kept, false too."""
+    sent = arguments.model_dump(mode="json", exclude={"instance", "dry_run", "confirm_token"})
+    wanted = "; ".join(
+        f"{name}: {_plain(tuple(value) if isinstance(value, list) else value)}"
+        for name, value in sent.items()
+        if type(arguments).model_fields[name].is_required()
+        or not (value is None or value is False or value == "" or value == [])
+    )
+    why = why.replace(f" {NOTHING}", "")
+    return f"{why} Asked for: {wanted}" if wanted else why
+
+
 def declared_now(plan: Plan | None = None) -> tuple[Sensitive, ...]:
     """What a row of the journal, made now, keeps to be masked with: what this call declared, and
     what ``plan`` did."""
@@ -1233,16 +1312,42 @@ def declared_now(plan: Plan | None = None) -> tuple[Sensitive, ...]:
     return tuple(dict.fromkeys((*held, *(() if plan is None else plan.declared))))
 
 
+def _listed(service: str, name: str, held: HeldSecrets) -> str | None:
+    """``name`` as a refusal lists it, or None where it is left out: it holds a value MCParr
+    stores, or the masker hides some of it. A name with a marker in it would tell which one
+    holds such a value, and what stands beside it (#689)."""
+    if refused_names([name], held):
+        return None
+    words = app_text(service, "name", name) or "(no name)"
+    hidden = plain_markers(words).count("[REDACTED") > name.count("[REDACTED")
+    return None if hidden else words
+
+
 def refusal_words(service: str, found: PlanRefused) -> str:
-    """The sentence of an action's refusal, with the app's names that it lists. Call it after the
-    refusal's declared values are declared."""
+    """The sentence of an action's refusal, with the names that it lists, from the owner's lists
+    or from the app. Call it after the refusal's declared values are declared, with the call's
+    values held. A name that cannot be shown is only counted."""
     if not found.names:
         return found.message
-    shown = [
-        app_text(service, "name", name) or "(no name)" for name in found.names[:MAX_REFUSAL_NAMES]
-    ]
-    more = len(found.names) - len(shown)
+    held = current_held() or HeldSecrets(())
+    shown: list[str] = []
+    hidden = read = 0
+    for name in found.names:
+        if len(shown) == MAX_REFUSAL_NAMES:
+            break
+        read += 1
+        if (words := _listed(service, name, held)) is None:
+            hidden += 1
+        else:
+            shown.append(words)
+    if not shown:
+        if hidden == 1:
+            return f"{found.message} There is 1 name, and MCParr can't show it."
+        return f"{found.message} There are {hidden} names, and MCParr can't show any of them."
+    more = len(found.names) - read
     rest = f", and {more} more" if more else ""
+    if hidden:
+        rest += f", and {hidden}{'' if more else ' more'} that MCParr can't show"
     return f"{found.message} Names: {', '.join(shown)}{rest}."
 
 

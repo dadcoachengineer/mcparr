@@ -70,20 +70,26 @@ class CreateTagInput(ToolInput):
     confirm_token: ConfirmToken = None
 
 
+def as_the_apps_store(label: str) -> str:
+    """The form a tag change compares an allowed label in, and a new tag is sent in: the page
+    that warns of an allowed name reads it too."""
+    return label.lower()
+
+
 def _settled(
     context: PlanContext, instance: str, wanted: tuple[str, ...], *, nameable: str
 ) -> None:
     """Hold the owner's tag settings, in both directions. The apps store a label in lower case,
-    so an allowed one is compared as ``lower()`` makes it. ``protected`` is compared with
-    ``casefold()``, which only ever protects more."""
+    so an allowed one is compared as :func:`as_the_apps_store` makes it. ``protected`` is
+    compared with ``casefold()``, which only ever protects more."""
     settings = context.tags(instance)
     if settings.protected is None:
         raise unread_tags(settings, "writes.tags.protected")
     protected = {tag.casefold() for tag in settings.protected}
     if any(tag.casefold() in protected for tag in wanted):
         raise PlanRefused("tag_protected", "MCParr's owner protects one of these tags.")
-    allowed = {tag.lower() for tag in settings.allowed}
-    if any(tag.lower() not in allowed for tag in wanted):
+    allowed = {as_the_apps_store(tag) for tag in settings.allowed}
+    if any(as_the_apps_store(tag) not in allowed for tag in wanted):
         if any(place == "writes.tags.allowed" for place, _ in settings.faults):
             raise unread_tags(settings, "writes.tags.allowed")
         # The owner's own allowed labels, those of the form ``nameable`` and none protects.
@@ -389,6 +395,7 @@ def change_tags_action(
         own_words=True,
         owner_may_delegate=True,
         owner_settings=frozenset({OwnerSetting.TAGS}),
+        tag_form=as_the_apps_store,
         plan_reads=(
             "status",
             app.noun,
@@ -478,5 +485,6 @@ def create_tag_action(app: ArrApp, title: str, description: str) -> ActionSpec:
         owner_may_delegate=False,
         plan_reads=("status", "tags"),
         owner_settings=frozenset({OwnerSetting.TAGS}),
+        tag_form=as_the_apps_store,
         write_rules=(rule,),
     )

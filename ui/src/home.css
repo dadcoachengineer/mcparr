@@ -193,6 +193,11 @@ button.figure:hover:not(:disabled) {
   border-bottom-color: var(--warning);
 }
 
+/* A check's name keeps its words whole beside a long sentence. */
+.table.concerns td code {
+  overflow-wrap: break-word;
+}
+
 .concerns .level {
   text-transform: capitalize;
 }
