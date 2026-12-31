@@ -220,6 +220,38 @@ async def test_the_warning_comes_with_the_save_and_follows_the_stored_name(
     assert (await view(site))["tags"]["refused"] == ["othername"]
 
 
+@pytest.mark.parametrize(
+    ("apps", "warned"),
+    [
+        (["sonarr"], ["Exname-picks"]),
+        (["qbittorrent"], []),
+        (["qbittorrent", "sonarr"], ["Exname-picks"]),
+    ],
+)
+async def test_a_tag_is_also_read_in_lower_case_where_an_app_stores_it_so(
+    tmp_path: Path, apps: list[str], warned: list[str]
+) -> None:
+    login = {"username": {"env": "QB_USER"}, "password": {"env": "QB_PASS"}}
+    every = {
+        "qbittorrent": {"url": "http://192.0.2.10:8080", "credential": login},
+        "sonarr": {"url": "http://192.0.2.10:8989", "credential": {"api_key": {"env": "ARR_KEY"}}},
+    }
+    instances: list[dict[str, Any]] = [{"name": kind, "kind": kind, **every[kind]} for kind in apps]
+    if "qbittorrent" not in apps:  # Sonarr has no user name: another app holds it.
+        other = {"url": "http://192.0.2.11:8080", "credential": login}
+        instances.append({"name": "other", "kind": "transmission", **other})
+    kinds = {**KINDS_USED, **{i["kind"]: KINDS[i["kind"]] for i in instances}}
+    env = {"QB_USER": "exname", "QB_PASS": "fake-qb-password-0000"}
+    site = Site(
+        tmp_path,
+        kinds=kinds,
+        instances=instances,
+        env=env,
+        writes={"tags": {"allowed": ["Exname-picks", "Reviewed"]}},
+    )
+    assert (await view(site))["tags"]["refused"] == warned
+
+
 async def test_no_warning_answers_a_guess_of_a_password(tmp_path: Path) -> None:
     site = with_a_login(tmp_path)
     status, answer = await save(site, {"tags": {"allowed": ["fake-qb-password-0000"]}})

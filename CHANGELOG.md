@@ -11,7 +11,7 @@ heading to the next, as the notes of that version's GitHub Release.
   and says only whether MCParr is up
   ([#675](https://github.com/dadcoachengineer/mcparr/issues/675)).
 - **Settings, Changes** warns of a saved tag or container name that holds a user name MCParr
-  stores, since every change with it is refused
+  stores, since MCParr refuses changes that send it so
   ([#678](https://github.com/dadcoachengineer/mcparr/issues/678)).
 
 **Changed:**

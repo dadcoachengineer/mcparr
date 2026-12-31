@@ -202,11 +202,11 @@ const naming = (words: string, names: string[]): string | undefined =>
   names.length === 0 ? undefined : `${words}: ${names.join(", ")}.`;
 
 // The names still typed that the server refuses, of those it has read.
-const stuckNames = (refused: string[] | undefined, now: string[]): string | undefined =>
-  naming(
-    "Can't be used, since it contains a user name MCParr stores",
-    now.filter((name) => refused?.includes(name)),
-  );
+function stuckNames(refused: string[] | undefined, now: string[]): string | undefined {
+  const names = now.filter((name) => refused?.includes(name));
+  const holds = names.length === 1 ? "it contains" : "each contains";
+  return naming(`Can't be used, since ${holds} a user name MCParr stores`, names);
+}
 
 const notes = (...lines: (string | undefined)[]): string[] =>
   lines.filter((line): line is string => line !== undefined);

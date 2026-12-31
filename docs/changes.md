@@ -319,6 +319,10 @@ may change** or **May be restarted** that holds a stored user name. It does not 
 password or key, since a warning would confirm a guess of one. So it does not warn where the same
 value is a stored user name and also a stored password or key.
 
+Sonarr, Radarr and Lidarr store a tag in lower case, so where you have one of them the page also
+warns of a name whose lower-case form holds a stored user name. MCParr also refuses values it holds
+only for a while, such as one typed into **Test** and not saved, or an app's login session.
+
 A user name you changed counts for as long as MCParr keeps removing the old value from answers: 30
 days unless `server.changed_credentials_held_days` says otherwise (see
 **Changed credentials** under [Instances](web-interface.md#instances)).

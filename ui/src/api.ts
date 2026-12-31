@@ -1139,7 +1139,8 @@ export interface ChangeTags {
   readable: boolean;
   allowed: string[];
   protected: string[];
-  // Saved names under allowed that every change is refused for: each holds a stored user name.
+  // Saved names under allowed that hold a stored user name, as written or as an app stores them.
+  // Changes with them are refused, though another upper or lower case spelling can pass in an arr.
   refused?: string[];
 }
 

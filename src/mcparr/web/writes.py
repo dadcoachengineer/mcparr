@@ -16,7 +16,7 @@ import json
 import logging
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast
 
@@ -545,12 +545,21 @@ def _containers_view(ws: Workspace, actions: Mapping[str, ActionSpec]) -> list[d
     return listed
 
 
-def _mark_refused(lists: Mapping[str, Any], user_names: frozenset[str]) -> None:
+def _mark_refused(
+    lists: Mapping[str, Any],
+    user_names: frozenset[str],
+    tag_forms: Collection[Callable[[str], str]],
+) -> None:
     """Add to each card of lists the saved names that the guard refuses for a stored user name:
-    the tags that may be changed, and the containers that may be restarted."""
+    the tags that may be changed, as written or in a form of ``tag_forms``, and the containers
+    that may be restarted, which are compared and sent as written."""
     held = HeldSecrets(user_names, user_names=user_names)
     if (tags := lists.get("tags")) is not None:
-        tags["refused"] = refused_names(tags["allowed"], held)
+        tags["refused"] = [
+            name
+            for name in tags["allowed"]
+            if refused_names([name, *(form(name) for form in tag_forms)], held)
+        ]
     for one in lists.get("containers", ()):
         one["refused"] = refused_names(one["restartable"], held)
 
@@ -612,7 +621,9 @@ def page_view(
         lists["containers"] = containers
     if lists:
         lists["fold"] = dict(_folds())
-    _mark_refused(lists, frozenset() if running is None else running.user_names)
+    kinds = {instance.kind for instance in ws.config.instances}
+    tag_forms = {a.tag_form for a in actions.values() if a.tag_form and a.service in kinds}
+    _mark_refused(lists, frozenset() if running is None else running.user_names, tag_forms)
     return {
         **lists,
         "revision": view["revision"],

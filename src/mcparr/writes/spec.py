@@ -395,6 +395,8 @@ class ActionSpec:
     refusal_notes: Mapping[int, str] = field(default_factory=dict)
     unknown_statuses: frozenset[int] = frozenset()
     owner_settings: frozenset[OwnerSetting] = frozenset()
+    # The form the action takes an allowed tag for, where that is not the name as written.
+    tag_form: Callable[[str], str] | None = None
     """The owner's settings the action reads. It gets no other, and the settings page shows the
     lists only of those a shipped action names."""
     meaning_names_audience: bool = False
