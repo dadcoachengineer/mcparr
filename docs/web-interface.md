@@ -664,16 +664,18 @@ No password is asked for any of it: you are signed in, and an assistant can neve
 change a token.
 
 - **Make a token** asks for a name (1 to 24 lower-case letters, digits, dots, dashes and
-  underscores) and an expiry (never, 30 days, 90 days, 1 year, or a date, which is the end of that
-  day in UTC), then shows the token once. There can be 32 tokens. A name in use is refused in the
+  underscores), an expiry (never, 30 days, 90 days, 1 year, or a date, which is the end of that
+  day in UTC) and a level (**Read only** unless you choose another), then shows the token once. There can be 32 tokens. A name in use is refused in the
   dialog before anything is sent.
 - **Edit** holds the name and the level. One Save makes one of the two changes. A rename changes
   the name and keeps the token itself and its id, so nothing that uses it needs to change, and
   Activity shows the new name for its past calls. It also sets the level back to **Read only**,
   which the dialog says before you save.
-- A token's **level** says how far it may go. A new token is read-only. **Local changes** lets it
-  ask for the changes of that kind that are switched on under Changes. The token named `default`
-  always stays read-only. A level in `tokens.json` that cannot be read counts as read-only, and
+- A token's **level** says how far it may go: **Read only** or **Read and write**. **Read and
+  write** lets it ask only for the changes switched on under Settings, Changes, and each still asks
+  as set there. A level above read-only is recorded in the journal first. Where the journal can't
+  record it, no token is made (a read-only one still can be), and no level is raised. The token
+  named `default` always stays read-only. A level in `tokens.json` that cannot be read counts as read-only, and
   saving the token's level writes it again.
 - **Revoke** says what it cuts off before it does: when the token was last used, and by which
   client and from which address where Activity knows (otherwise that it is not known), and how many

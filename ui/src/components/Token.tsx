@@ -7,6 +7,7 @@ import {
   home as loadHome,
   makeToken,
   type MadeToken,
+  type Tier,
   type TokenList,
   tokenList,
 } from "../api";
@@ -25,6 +26,7 @@ import {
 import { ClientPicker } from "./ClientPicker";
 import { CopyButton, selectContents } from "./CopyButton";
 import { ErrorNote } from "./Layout";
+import { LevelField, RaiseWarning } from "./Level";
 import { Modal } from "./Modal";
 
 function refusal(caught: unknown): string {
@@ -76,7 +78,7 @@ function useFirstCall(started: boolean): { client: string; last: number } | null
 }
 
 // Making a token beside the others, and getting from it to a connected assistant. The dialog asks
-// for a name and an expiry, then shows the token once: it lives only in this dialog's state, never
+// for a name, an expiry and a level, then shows the token once: it lives only in this dialog's state, never
 // in the address, in the browser's storage or in a log. Only its hash is kept by the server. It
 // is the one dialog of Access and of Home. No password is asked: the person is signed in.
 export function TokenDialog({
@@ -95,6 +97,7 @@ export function TokenDialog({
   const [name, setName] = useState("");
   const [choice, setChoice] = useState<ExpiryChoice>("90d");
   const [date, setDate] = useState("");
+  const [tier, setTier] = useState<Tier>("read");
   const [token, setToken] = useState<string | null>(null);
   const [madeName, setMadeName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -148,7 +151,7 @@ export function TokenDialog({
       if (current === null) {
         return;
       }
-      const made = await makeToken(name, expiryValue(choice, date), current.revision);
+      const made = await makeToken(name, expiryValue(choice, date), tier, current.revision);
       setMadeName(made.name);
       setNotInForce(made.applied === false);
       setToken(made.token);
@@ -163,7 +166,7 @@ export function TokenDialog({
       onMade(made);
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 409 && caught.code === "stale") {
-        // Loaded again, with the name and the expiry as typed.
+        // Loaded again, with the name, the expiry and the level as chosen.
         await load();
         setError(TOKEN_STALE);
         nameField.current?.focus();
@@ -288,13 +291,14 @@ export function TokenDialog({
                 </span>
               </label>
             )}
+            <LevelField
+              value={tier}
+              levels={list?.levels ?? []}
+              disabled={busy}
+              onChange={setTier}
+            />
           </fieldset>
-          {(list?.levels?.length ?? 0) > 1 && (
-            <p className="hint">
-              A new token is read-only. To let it change something, raise its level afterwards,
-              under Access.
-            </p>
-          )}
+          {tier !== "read" && <RaiseWarning who="Every client that uses this token" />}
           {list === null && error === null && (
             <p className="hint" role="status">
               Reading the list of tokens. Pressing Make the token waits for it.

@@ -164,7 +164,7 @@ def test_the_labels_are_the_interfaces() -> None:
     assert "Serve MCP over HTTP at /mcp" in _ui("pages/Settings.tsx")
     assert 'label="Allow changes"' in changes
     assert 'local: ["Local changes",' in changes
-    assert 'local: "Local changes",' in _ui("token.ts")
+    assert 'local: "Read and write",' in _ui("token.ts")
     assert 'read: "Read only",' in _ui("token.ts")
     assert "<summary>Advanced: limits and times</summary>" in changes
     assert "I&apos;ve looked at it" in journal_page
@@ -174,6 +174,7 @@ def test_the_labels_are_the_interfaces() -> None:
         "Serve MCP over HTTP",
         "Allow changes",
         "Local changes",
+        "Read and write",
         "Read only",
         SET_MONITORED.title,
         "I've looked at it",

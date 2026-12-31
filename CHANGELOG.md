@@ -7,9 +7,18 @@ heading to the next, as the notes of that version's GitHub Release.
 
 **Added:**
 
+- **Make a token** has a **Level** field, so a token can be made with its level. **Read only**
+  stays the default. The API's make request takes an optional `tier`.
 - `/healthz`, a health check for an uptime monitor such as Uptime Kuma. It needs no login or token
   and says only whether MCParr is up
   ([#675](https://github.com/dadcoachengineer/mcparr/issues/675)).
+
+**Changed:**
+
+- The token level **Local changes** is now called **Read and write**. Only the name shown changes:
+  `tokens.json`, the API and the command line still say `local`. The **Local changes** switch of
+  each app under Settings, Changes keeps its name.
+- The PRD's Settings, Access row says that a token's level can be chosen when it is made.
 
 ## 0.8.0
 

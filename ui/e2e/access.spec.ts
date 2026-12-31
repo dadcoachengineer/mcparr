@@ -161,6 +161,34 @@ test("a token made on Home stands in Access at once, and Home counts it", async 
   await expect(ROW(page, name)).toHaveCount(1);
 });
 
+test("a level that cannot be recorded is said, and read only still makes the token", async ({
+  page,
+}) => {
+  await openAccess(page);
+  const refusal =
+    "the token was not made: the journal cannot record its level, see Journal. " +
+    "A read-only token can still be made";
+  await page.route(/\/api\/v1\/settings\/tokens$/, async (route) => {
+    const request = route.request();
+    if (request.method() === "POST" && request.postDataJSON().tier !== "read") {
+      await route.fulfill({ status: 409, json: { error: refusal } });
+      return;
+    }
+    await route.fallback();
+  });
+  await page.getByRole("button", { name: "Make a token" }).first().click();
+  const dialog = page.getByRole("dialog");
+  const name = tokenName("norec");
+  await dialog.getByLabel("Name").fill(name);
+  await dialog.getByLabel("Level").selectOption("local");
+  await dialog.getByRole("button", { name: "Make the token" }).click();
+  await expect(dialog.getByRole("alert")).toContainText(refusal);
+  await expect(dialog.getByLabel("Level")).toHaveValue("local");
+  await dialog.getByLabel("Level").selectOption("read");
+  await dialog.getByRole("button", { name: "Make the token" }).click();
+  await expect(dialog.getByLabel("New bearer token")).toBeVisible();
+});
+
 test("a rename keeps the token, and a name in use is refused", async ({ page }) => {
   await openAccess(page);
   const one = tokenName("ren");

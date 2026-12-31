@@ -703,7 +703,7 @@ function Standing({ settings }: { settings: ChangeSettings }): ReactNode {
   const tokens = settings.tokens_allowed;
   let who = "MCParr can't read the tokens, so it can't say whether one may make changes.";
   if (tokens === 0) {
-    who = "No token may make changes yet: a new token is read-only.";
+    who = "No token may make changes yet.";
   } else if (tokens !== null) {
     who = `${tokens} ${tokens === 1 ? "token has" : "tokens have"} a level that allows changes.`;
   }

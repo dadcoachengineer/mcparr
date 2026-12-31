@@ -91,7 +91,7 @@ export function tokenCountLine(count: number, expiring: number, expired: number)
 
 export const TIER_NAMES: Record<Tier, string> = {
   read: "Read only",
-  local: "Local changes",
+  local: "Read and write",
   external: "External changes",
   indexer: "Indexer changes",
   destructive: "Destructive changes",

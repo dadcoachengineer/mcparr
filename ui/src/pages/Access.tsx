@@ -16,11 +16,11 @@ import {
 } from "../api";
 import { Ago } from "../components/Ago";
 import { ErrorNote, PageToolbar } from "../components/Layout";
+import { LevelField, RaiseWarning } from "../components/Level";
 import { Modal } from "../components/Modal";
 import { TokenDialog } from "../components/Token";
 import {
   daysLeft,
-  DEFAULT_STAYS,
   NAME_HINT,
   shortDate,
   TIER_NAMES,
@@ -370,20 +370,11 @@ function EditDialog({
     setTier(token.tier);
   }
   const nameHint = useId();
-  const tierHint = useId();
   const first = token.name === DEFAULT;
   const renamed = to !== token.name;
   // A rename sets the level back to read-only, which is what is shown while one is typed.
   const chosen: Tier = renamed ? "read" : tier;
   const raising = TIERS.indexOf(chosen) > TIERS.indexOf(token.tier);
-  // Read-only, the token's own level and, but for default, the levels this version can use.
-  const offered = TIERS.filter(
-    (level) =>
-      level === "read" ||
-      level === token.tier ||
-      (!first && levels.some((known) => known.tier === level)),
-  );
-  const actions = levels.find((level) => level.tier === chosen)?.actions ?? [];
   const usable = levels.some((level) => level.actions.length > 0);
   // A level that could not be read can be saved as it is shown, which writes it again.
   const unchanged = tier === token.tier && token.tier_fault !== true;
@@ -414,19 +405,6 @@ function EditDialog({
     } finally {
       setBusy(false);
     }
-  }
-
-  let about = "Can look at your stack, and changes nothing.";
-  if (chosen !== "read") {
-    about =
-      actions.length > 0
-        ? `Can look, and can also ask for: ${actions.join(", ")}. Only where that is switched ` +
-          "on under Changes."
-        : "No change needs this level.";
-  }
-  if (!usable) {
-    const none = "This version of MCParr has no change an assistant can make.";
-    about = chosen === "read" ? `${about} ${none}` : none;
   }
 
   return (
@@ -478,25 +456,14 @@ function EditDialog({
             {first ? KEEPS_NAME : NAME_HINT}
           </span>
         </label>
-        <label>
-          Level
-          <select
-            value={chosen}
-            disabled={busy || renamed || offered.length < 2}
-            onChange={(event) => setTier(event.target.value as Tier)}
-            aria-describedby={tierHint}
-          >
-            {offered.map((level) => (
-              <option key={level} value={level}>
-                {TIER_NAMES[level]}
-              </option>
-            ))}
-          </select>
-          <span className="hint" id={tierHint}>
-            {about}
-            {usable && first && ` ${DEFAULT_STAYS}`}
-          </span>
-        </label>
+        <LevelField
+          value={chosen}
+          levels={levels}
+          held={token.tier}
+          first={first}
+          disabled={busy || renamed}
+          onChange={setTier}
+        />
         {renamed && token.tier !== "read" && (
           <p className="warn" role="status">
             A rename sets the level back to Read only. Raise it again after saving the new name.
@@ -508,11 +475,13 @@ function EditDialog({
           </p>
         )}
         {raising && (
-          <p className="warn" role="status">
-            Once saved, every client that uses <strong>{token.name}</strong> can ask for these
-            changes. Give it to one assistant, and keep that assistant asking you before it runs a
-            tool: don&apos;t set it to always allow.
-          </p>
+          <RaiseWarning
+            who={
+              <>
+                Once saved, every client that uses <strong>{token.name}</strong>
+              </>
+            }
+          />
         )}
         <ErrorNote message={error} />
       </form>

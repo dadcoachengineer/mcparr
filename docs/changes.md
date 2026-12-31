@@ -27,9 +27,11 @@ yourself, it also has to [show MCParr's question](#which-programs-can-show-the-q
 can't, no change is made.
 
 1. In **Settings, General**, switch on **Serve MCP over HTTP**.
-2. In **Settings, Access**, choose **Make a token** and copy it. It is shown only once. Then
-   choose **Edit** beside it, set **Level** to **Local changes** and save.
-3. In **Settings, Changes**, switch on **Allow changes**, then **Local changes** for your app,
+2. In **Settings, Access**, choose **Make a token**, set **Level** to **Read and write** and copy
+   the token. It is shown only once. For a token you already have, choose **Edit** beside it, set
+   **Level** and save.
+3. In **Settings, Changes**, switch on **Allow changes**, then the switch named **Local changes**
+   for your app (a kind of change, not a token's level),
    then each change you want, such as **Monitor or unmonitor a series** for Sonarr. Save.
 4. [Connect your assistant](../README.md#quickstart) over HTTP with that token. If it is already
    connected, give it this token instead and reconnect. If you gave it the **Recommended
