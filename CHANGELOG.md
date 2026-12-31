@@ -17,7 +17,8 @@ to your apps.
   its level.
 - The data folder stays as it is, so you can
   [go back to 0.8.1](https://github.com/dadcoachengineer/mcparr/blob/v0.9.0/docs/install.md#upgrading-to-090-and-going-back).
-  Press **Turn everything off** first if you set a time limit.
+  If you set a time limit, first press **Turn everything off**, or remove the `enabled_until` line
+  from `config.yaml` where that button is greyed out.
 
 **Added:**
 
@@ -31,7 +32,7 @@ to your apps.
 - Where changes are on but your assistant is offered no tool for them, `stack_health` now says why:
   the token's level, the `default` token, or stdio
   ([#680](https://github.com/dadcoachengineer/mcparr/issues/680)).
-- While changes are on, every page says so in one line that leads to **Settings, Changes**.
+- While changes are on, every other page says so in one line that leads to **Settings, Changes**.
 
 **Changed:**
 

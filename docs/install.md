@@ -213,7 +213,7 @@ together.
 **Going back:** 0.8.1 opens the data folder of 0.9.0 too. It does not know the
 [time limit](changes.md#a-time-limit) on **Allow changes**: while `enabled_until` is in
 `config.yaml`, it keeps every change off and its Changes page says so. If you set a limit, press
-**Turn everything off** before you go back, or remove that line by hand.
+**Turn everything off** before you go back. Where that button is greyed out, remove the line by hand.
 
 ## Upgrading to 0.8.0, and going back
 
