@@ -26,6 +26,9 @@ heading to the next, as the notes of that version's GitHub Release.
 
 **Fixed:**
 
+- The Journal now records a change refused because a tag or a container is not on your lists, with
+  the reason and what was asked for, masked
+  ([#677](https://github.com/dadcoachengineer/mcparr/issues/677)).
 - Saving an app under **Instances**, even just its new name, removed its stored login if the app's
   login is optional: Uptime Kuma, Transmission, Tdarr, Threadfin and Shelfmark, in every version up
   to 0.8.0. For qBittorrent the save was refused instead. A save now keeps the login
