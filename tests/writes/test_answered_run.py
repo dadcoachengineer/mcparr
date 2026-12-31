@@ -4,6 +4,7 @@ confirmed with a code says nothing of a question. And what a tag change that was
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +12,10 @@ import httpx
 import pytest
 
 from mcparr.writes import confirm, elicit
+from mcparr.writes.actions.sonarr import SET_MONITORED
+from mcparr.writes.spec import ApplyContext, ApplyResult, Plan, PlanRefused
 from writes.arr_rig import CLIENT_NAME, ArrRig, FakeArr, switches
+from writes.confirm_rig import SEND
 from writes.person_rig import Person, make_rig, serving
 from writes.person_rig import said as person_said
 from writes.preview_rig import ARGUMENTS, NAME, Rig, code_of, said
@@ -96,6 +100,34 @@ async def test_nothing_sent_after_a_run_says_nothing_of_it(
     assert "The target changed since the preview" in person_said(result), person_said(result)
     assert RAN not in person_said(result)
     assert puts(rig) == 0
+
+
+@pytest.mark.parametrize("stopped", ["the last look", "the action", "the network"])
+async def test_a_change_stopped_after_a_run_and_before_the_send_says_nothing_of_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: str
+) -> None:
+    async def refuse(context: ApplyContext, plan: Plan) -> ApplyResult:
+        raise PlanRefused("changed", "The series changed.")
+
+    async def unreachable(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("fake", request=request)
+
+    action = replace(SET_MONITORED, apply=refuse) if stopped == "the action" else SET_MONITORED
+    rig = make_rig(tmp_path, monkeypatch, action=action)
+    if stopped == "the network":
+        rig.sonarr.faults[SEND] = unreachable
+    async with serving(rig) as s, legs(s) as c:
+        if stopped == "the last look":
+            monkeypatch.setattr(s.harness.confirms, "_why_not", lambda change: "MCParr is stopping")
+        state = await c.ask()
+        done = await c.reply(state)
+        again = await c.reply(state)
+    # The Run was taken and the change begun, and then nothing left.
+    assert [row["event"] for row in rig.rows()][-2:] == ["sending", "settled"]
+    assert str(rig.rows()[-1]["detail"]).startswith("not sent")
+    for found in (done, again):
+        assert "Nothing was sent" in person_said(found), person_said(found)
+        assert "question was answered" not in str(found), str(found)
 
 
 @pytest.mark.parametrize("confirmed_by", ["person", "code"])

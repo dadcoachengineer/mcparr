@@ -17,10 +17,9 @@ allows stop and kill as well as restart, for any name
 - **One proxy (simplest):** wollomatic takes the place of your read proxy. You keep one Docker
   instance, and change its URL if the proxy's name changes.
 - **A second one:** your read proxy stays as it is, and you add a second Docker instance for
-  restarts. `docker_containers` then works on both, your assistant has to name the instance, and
-  `docker_logs` works on the read instance. With two Docker instances, `docker_containers`,
-  `docker_container` and `docker_logs` need the instance's name. Scripts and scheduled jobs that
-  call them without it start to fail.
+  restarts. `docker_containers` then works on both, and `docker_logs` works on the read instance.
+  Your assistant has to name the instance for `docker_containers`, `docker_container` and
+  `docker_logs`: scripts and scheduled jobs that call them without it start to fail.
 
 The example has two containers that may be restarted, `sonarr` and `radarr`. Use your own names,
 and put a `\` before each dot in a name (`my\.app`).
