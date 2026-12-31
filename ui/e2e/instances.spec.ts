@@ -630,6 +630,26 @@ test("Basic mode says how to remove an optional part already set", async ({ page
   await expect(dialog.getByText("API key is set.")).toHaveCount(0);
 });
 
+for (const mode of ["basic", "advanced"] as const) {
+  test(`a Save keeps an optional part already stored, in ${mode} mode`, async ({ page }) => {
+    const fake = new FakeInstances();
+    const credential = {
+      username: { source: "stored", set: true },
+      api_key: { source: "stored", set: true },
+    };
+    fake.instances = [{ ...SAVED, credential }];
+    await open(page, fake, mode);
+    const dialog = await edit(page);
+    await dialog.getByLabel("Friendly name").fill("Renamed");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toBeHidden();
+    expect(sent(fake, 0)["credential"]).toEqual({
+      username: { source: "stored" },
+      api_key: { source: "stored" },
+    });
+  });
+}
+
 // --- the kind picker (#102) ----------------------------------------------------------------------
 
 // Groups whose order (the server's group_rank) is not their alphabetical order.

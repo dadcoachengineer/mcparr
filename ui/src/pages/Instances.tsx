@@ -111,7 +111,8 @@ function sourceForm(instance: Instance | null, part: CredentialPart): SourceForm
   }
   switch (view.source) {
     case "stored":
-      return { ...form, isSet: view.set };
+      // Said also for an optional part: one left "none" would be removed by the next Save.
+      return { ...form, source: "stored", isSet: view.set };
     case "env":
       return { ...form, source: "env", env: view.env };
     case "file":
