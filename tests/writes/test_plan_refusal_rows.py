@@ -109,6 +109,17 @@ async def test_a_tag_that_is_not_listed_has_a_row(
     assert "change: add; tags: secret-shelf, x" in planned, planned
 
 
+@pytest.mark.parametrize(("monitored", "said_as"), [(True, "yes"), (False, "no")])
+async def test_a_refused_set_monitored_says_which_way_was_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, monitored: bool, said_as: str
+) -> None:
+    rig = Rig(tmp_path, monkeypatch)
+    await ask(rig, NAME, {**WRONG, "monitored": monitored})
+    [(_, _, planned)] = rows(rig)
+    wanted = f"series_id: {WRONG['series_id']}; tvdb_id: {TVDB_ID + 1}; monitored: {said_as}"
+    assert planned.endswith(f" Asked for: {wanted}"), planned
+
+
 async def test_the_apps_names_that_the_answer_lists_are_not_recorded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -268,7 +279,7 @@ async def test_a_question_whose_plan_refuses_afterwards_keeps_one_end(
 
 # --- refusals of the preview itself ------------------------------------------------------------
 
-ASKED = f"Asked for: series_id: {ARGUMENTS['series_id']}; tvdb_id: {TVDB_ID}"
+ASKED = f"Asked for: series_id: {ARGUMENTS['series_id']}; tvdb_id: {TVDB_ID}; monitored: no"
 
 
 def without_nothing(text: str) -> str:
@@ -343,7 +354,7 @@ async def test_a_refused_dry_run_has_a_row_that_says_it_was_asked_for_all_the_sa
     await ask(rig, NAME, {**WRONG, "dry_run": True})
     [(event, detail, planned)] = rows(rig)
     assert (event, detail) == ("refused", "gate")
-    assert planned.endswith(f"tvdb_id: {TVDB_ID + 1}"), planned
+    assert planned.endswith(f"tvdb_id: {TVDB_ID + 1}; monitored: no"), planned
     assert "dry_run" not in planned
 
 
@@ -354,17 +365,18 @@ class Sample(ToolInput):
     blank: str = ""
     none_of: tuple[int, ...] = ()
     zero: int = 0
+    asked_off: bool
     on: bool = True
     some: tuple[str, ...] = ("a", "b")
     dry_run: bool = True
     confirm_token: str | None = "x"
 
 
-def test_what_is_null_false_or_empty_is_left_out_of_what_was_asked_for() -> None:
-    said_of = row_words("No. Nothing was sent.", Sample())
-    assert said_of == "No. Asked for: zero: 0; on: yes; some: a, b"
-    bare = Sample(zero=0, on=False, some=())
-    assert row_words("No.", bare) == "No. Asked for: zero: 0"
+def test_an_optional_argument_that_is_null_false_or_empty_is_left_out() -> None:
+    said_of = row_words("No. Nothing was sent.", Sample(asked_off=False))
+    assert said_of == "No. Asked for: zero: 0; asked_off: no; on: yes; some: a, b"
+    bare = Sample(asked_off=True, on=False, some=())
+    assert row_words("No.", bare) == "No. Asked for: zero: 0; asked_off: yes"
 
 
 def test_a_call_that_asked_for_nothing_more_says_only_why() -> None:

@@ -1260,13 +1260,14 @@ def _plain(value: object) -> str:
 
 def row_words(why: str, arguments: ToolInput) -> str:
     """What the journal's row says of an :class:`Unmade` change, for the journal to mask: why,
-    and what was asked for, as the caller wrote it. An argument that is null, false or empty is
-    left out."""
+    and what was asked for, as the caller wrote it. An optional argument that is null, false or
+    empty is left out; a required one is kept, false too."""
     sent = arguments.model_dump(mode="json", exclude={"instance", "dry_run", "confirm_token"})
     wanted = "; ".join(
         f"{name}: {_plain(tuple(value) if isinstance(value, list) else value)}"
         for name, value in sent.items()
-        if not (value is None or value is False or value == "" or value == [])
+        if type(arguments).model_fields[name].is_required()
+        or not (value is None or value is False or value == "" or value == [])
     )
     why = why.replace(f" {NOTHING}", "")
     return f"{why} Asked for: {wanted}" if wanted else why

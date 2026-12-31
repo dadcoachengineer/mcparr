@@ -1263,7 +1263,7 @@ async def test_a_change_a_person_confirms_is_refused_before_anything_is_read(
     # One row for each call, with the answer's words and what was asked for.
     row = (
         f"{told.replace(' Nothing was sent.', '')} Asked for: series_id: {SERIES_ID}; "
-        f"tvdb_id: {TVDB_ID}"
+        f"tvdb_id: {TVDB_ID}; monitored: no"
     )
     assert refused_rows(rig) == [("refused", "gate", row)] * 2
     nothing_given(rig)
@@ -1432,7 +1432,7 @@ async def test_a_plan_that_refuses_says_why(
     assert (event, detail) == ("refused", "gate")
     assert str(planned) == (
         "The series with this series_id has another TheTVDB id than tvdb_id. Look the series up "
-        f"again. Asked for: series_id: {SERIES_ID}; tvdb_id: {TVDB_ID + 1}"
+        f"again. Asked for: series_id: {SERIES_ID}; tvdb_id: {TVDB_ID + 1}; monitored: no"
     )
     assert rig.db.recent_activity()[0].outcome == "refused"
 
