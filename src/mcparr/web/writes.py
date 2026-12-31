@@ -17,6 +17,7 @@ import logging
 import sys
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
+from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast
 
@@ -54,15 +55,18 @@ from mcparr.writes.limits import (
     LimitSettings,
 )
 from mcparr.writes.settings import (
+    DURATIONS,
     MAX_PREVIEW_MINUTES,
     MIN_PREVIEW_MINUTES,
     PREVIEW_MINUTES,
     RESTART_LISTS,
     TAG_LISTS,
     TARGET_KEY,
+    UNTIL_KEY,
     WriteSettings,
     lists_of,
     name_list_fault,
+    new_end,
     resolve,
     weakened,
 )
@@ -564,6 +568,23 @@ def _mark_refused(
         one["refused"] = refused_names(one["restartable"], held)
 
 
+def _main_switch(section: Mapping[Any, Any], settings: WriteSettings) -> dict[str, Any]:
+    """The main switch as the page is given it. It is as the file has it, except that one that
+    its time limit keeps off reads as off, so that turning it on is a change to save."""
+    ended = settings.ended
+    unread = UNTIL_KEY in section and settings.until is None
+    until = settings.until if settings.switch_on else None
+    return {
+        "enabled": section.get("enabled") is True and not (ended or unread),
+        # The end of the limit, whether or not it has passed; None where there is none.
+        "enabled_until": None
+        if until is None
+        else f"{datetime.fromtimestamp(until, UTC).replace(tzinfo=None).isoformat()}Z",
+        "seconds_left": settings.seconds_left,
+        "time_limit_ended": ended,
+    }
+
+
 def page_view(
     ws: Workspace,
     actions: Mapping[str, ActionSpec],
@@ -628,7 +649,7 @@ def page_view(
         **lists,
         "revision": view["revision"],
         "has_actions": bool(actions),
-        "enabled": section.get("enabled") is True,
+        **_main_switch(section, settings),
         "instances": listed,
         "confirmers": _confirmers_view(ws, actions, settings),
         # True where writes.confirmers cannot be read: then no choice of the assistant counts.
@@ -766,12 +787,42 @@ def _set_containers(
     _keep(section, "docker", docker)
 
 
+def _set_main(
+    ws: Workspace,
+    section: dict[Any, Any],
+    top: Mapping[str, Any],
+    actions: Mapping[str, ActionSpec],
+) -> None:
+    """The main switch and its time limit. A save that does not name the switch leaves both as
+    they are. Turned on with a ``duration``, it gets an end that far from now, or none where the
+    duration is None. Turned on without one, a limit still running stays."""
+    if "duration" in top and top.get("enabled") is not True:
+        raise _refuse("a duration goes with turning Allow changes on")
+    if "enabled" not in top:
+        return
+    before = _settings(ws.config, actions)
+    _switch(section, "enabled", top["enabled"])
+    if top["enabled"] is False:
+        section.pop(UNTIL_KEY, None)
+    elif "duration" in top:
+        duration = top["duration"]
+        if duration is None:
+            section.pop(UNTIL_KEY, None)
+        elif type(duration) is int and duration in DURATIONS:
+            section[UNTIL_KEY] = new_end(duration)
+        else:
+            allowed = ", ".join(map(str, DURATIONS))
+            raise _refuse(f"duration is one of {allowed} seconds, or null for no limit")
+    elif not (before.enabled and before.until is not None):
+        section.pop(UNTIL_KEY, None)
+
+
 def plan_patch(ws: Workspace, patch: object, actions: Mapping[str, ActionSpec]) -> dict[Any, Any]:
     """The ``writes`` section as it would be with ``patch``, the changes made on the page: the
-    main switch, the switches of instances and actions of this build, who confirms the actions
-    that can be delegated, its numbers, and the lists of tags and containers that an action of
-    this build reads. Raises InstanceError (400) for anything else."""
-    offers = {"enabled", "instances", "limits", "confirmers", "tags", "containers"}
+    main switch and how long it is on for, the switches of instances and actions of this build,
+    who confirms the actions that can be delegated, its numbers, and the lists of tags and
+    containers that an action of this build reads. Raises InstanceError (400) for anything else."""
+    offers = {"enabled", "duration", "instances", "limits", "confirmers", "tags", "containers"}
     top = _asked(patch, offers, "the change")
     if not actions:
         raise _refuse("this version has no change to switch on")
@@ -781,8 +832,7 @@ def plan_patch(ws: Workspace, patch: object, actions: Mapping[str, ActionSpec]) 
     if before is not None and not isinstance(before, Mapping):
         raise _refuse(_CANNOT_REPLACE)
     section: dict[Any, Any] = copy.deepcopy(dict(before or {}))
-    if "enabled" in top:
-        _switch(section, "enabled", top["enabled"])
+    _set_main(ws, section, top, actions)
     kinds = {instance.name: instance.kind for instance in ws.config.instances}
     wanted = _asked(top.get("instances", {}), set(kinds), "instances")
     instances = _child(section, "instances") if wanted else {}

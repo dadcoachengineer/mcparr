@@ -60,7 +60,14 @@ from mcparr.writes.journal import (
     Refused,
     _is_full,
 )
-from mcparr.writes.settings import TARGET_KEY, Policy, PolicyValue, WriteSettings
+from mcparr.writes.settings import (
+    ENDED_VALUE,
+    TARGET_KEY,
+    UNTIL_KEY,
+    Policy,
+    PolicyValue,
+    WriteSettings,
+)
 
 _log = logging.getLogger("mcparr.writes.changes")
 
@@ -75,8 +82,10 @@ _CUT: Final = " [cut]"
 _CLIENT_CHARS: Final = 100
 # The words a change is written in, which are MCParr's own and no value of anyone's.
 _OWN_VALUES: Final = frozenset(
-    {"person", "model", "every tag", "person for every action", "cannot be read"}
+    {"person", "model", "every tag", "person for every action", "cannot be read", ENDED_VALUE}
 )
+_SWITCH: Final = "writes.enabled"
+_UNTIL: Final = f"writes.{UNTIL_KEY}"
 # The settings whose key names an instance, after the section's name.
 _BY_INSTANCE: Final = frozenset(
     {"instances", "instance_is", "docker", "acting_user", "notify_confirm"}
@@ -522,6 +531,37 @@ class ChangeLog:
             self._said = None
         return True
 
+    def record_end(self, settings: WriteSettings, current: Callable[[], bool]) -> bool:
+        """Record that the main switch of ``settings`` turned off at its time limit, where the
+        journal still holds it as on until then. False where there was nothing to record or it
+        could not be: one that waits is tried again by :meth:`retry`.
+
+        ``current`` says whether the file is as it was, as for :meth:`record`. A process whose
+        settings are older than what another recorded since writes nothing."""
+        if not settings.ended:
+            return False
+        with self._lock:
+            new = settings.policy()
+            until = new[_UNTIL]
+
+            def stands() -> bool:
+                # The end changes the switch and nothing else. Where the journal holds anything
+                # else that differs, another process recorded it since: a row from here would
+                # say that it was changed back, which nobody did.
+                stored = _read(self._db.writes_snapshot(busy=RECORD_WAIT_SECONDS))
+                differ = {k for k in stored.keys() | new.keys() if stored.get(k) != new.get(k)}
+                return differ <= {_SWITCH} and current()
+
+            if self._recorded.get(_UNTIL) != until or self._recorded.get(_SWITCH) is not True:
+                return False
+            try:
+                return self.record(settings, current=stands)
+            except (DatabaseError, sqlite3.Error) as error:
+                # stands() could not read the journal, also while a failed record was being set
+                # to wait. Nothing counts as recorded, so the next look tries again.
+                _log.debug("the end of the time limit is not recorded yet: %s", error)
+                return False
+
     def _row(
         self, conn: sqlite3.Connection, settings: WriteSettings, new: Policy, who: _Source
     ) -> Entry | None:
@@ -629,7 +669,12 @@ def _next_row(
     old = _read(None if stored is None else str(stored[0]))
     taken: list[str] = []
     size = 0
-    for key, text, stands in _differences(old, new, part, actions):
+    found = _differences(old, new, part, actions)
+    # The end of a time limit is nobody's save: a row of its own, said to be what it is.
+    if old.get(_SWITCH) is True and new.get(_SWITCH) == ENDED_VALUE:
+        found = [one for one in found if one[0] == _SWITCH]
+        who = _Source("time limit")
+    for key, text, stands in found:
         if taken and size + len(text) > _ROW_CHARS:
             break
         taken.append(text)

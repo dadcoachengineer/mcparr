@@ -5,6 +5,14 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+**Added:**
+
+- **Allow changes** can have a time limit: `writes.enabled_until` in `config.yaml`, a UTC time, or a
+  `duration` of 1, 4 or 24 hours in the web interface's API. The page offers no choice yet. When the
+  time runs out only that switch turns off, and nothing previewed or asked before then is sent.
+  MCParr 0.8.1 switches nothing on while the key is there
+  ([changes](docs/changes.md#a-time-limit)).
+
 **Fixed:**
 
 - **Test** of an app that can't be reached now writes the "can't be reached" line alone, not a

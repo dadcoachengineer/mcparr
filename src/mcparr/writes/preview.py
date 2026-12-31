@@ -66,7 +66,13 @@ from mcparr.writes.guard import (
 from mcparr.writes.journal import HELD_REMOVED, WITHHELD, Code, Entry, Journal
 from mcparr.writes.lease import Lease
 from mcparr.writes.limits import Limits, Reason, Refusal, Subject, target_reference
-from mcparr.writes.settings import Restarts, Tags, WriteSettings
+from mcparr.writes.settings import (
+    ENDED_AT_LIMIT,
+    Restarts,
+    Tags,
+    WriteSettings,
+    ends_seen,
+)
 from mcparr.writes.spec import (
     FIELD_NAME,
     ActionSpec,
@@ -134,6 +140,7 @@ INTERNAL: Final = "internal error; nothing was sent"
 NOT_HERE: Final = f"changes are not available on this server now. {NOTHING}"
 NOT_FOR_CALLER: Final = f"this action is not available to this caller. {NOTHING}"
 NOT_ON: Final = f"this action is not switched on for this instance. {NOTHING}"
+TIME_LIMIT: Final = f"{ENDED_AT_LIMIT} {NOTHING}"
 NO_SUCH_INSTANCE: Final = f"there is no enabled instance of that name for this action. {NOTHING}"
 UNCONFIRMED: Final = (
     "the instance's credential is not yet confirmed for its URL; confirm it in MCParr's "
@@ -262,6 +269,8 @@ class Kept:
     instance: str
     action: ActionSpec = field(repr=False)
     identity: str = field(repr=False)
+    # :func:`~mcparr.writes.settings.ends_seen` when it was made.
+    ends: int
 
 
 @dataclass(frozen=True)
@@ -631,6 +640,9 @@ class Previews:
                 await self.record(call, Reason.GATE, token_id, tier)
             return refused(text, reason)
 
+        # Before the lease, which is let go at the end: that is not the reason to give.
+        if runtime.writes.ended:
+            raise await deny(TIME_LIMIT, reasons.SWITCHED_OFF)
         if not self._lease.held:
             raise await deny(NOT_HERE, reasons.SWITCHED_OFF)
         enabled = [i for i in runtime.config.instances if i.kind == action.service and i.enabled]
@@ -674,6 +686,8 @@ class Previews:
         self._running()
         if self._service.runtime is not gate.runtime:
             raise refused(CHANGED)
+        if gate.runtime.writes.ended:
+            raise Unmade(Reply("refused", reasons.SWITCHED_OFF, TIME_LIMIT), TIME_LIMIT)
         if not self._lease.held:
             raise refused(NOT_HERE, reasons.SWITCHED_OFF)
         tier = self.tier(call)
@@ -681,6 +695,16 @@ class Previews:
             if allows(tier, call.action.cls):
                 raise refused(LEVEL_CHANGED)
             raise refused(NOT_FOR_CALLER, reasons.SWITCHED_OFF)
+
+    def lapsed(self, kept: Kept | None) -> bool:
+        """Whether the main switch has turned off at its time limit since the preview of ``kept``
+        was made, or has by now: what was previewed or asked before the end is not sent, also
+        where the switch is on again."""
+        # Asked first: it also sees an end that nothing has looked at yet, which is then
+        # counted.
+        if self._service.runtime.writes.ended:
+            return True
+        return kept is not None and kept.ends != ends_seen()
 
     def confirmer_of(self, action: ActionSpec, runtime: Runtime, *, plan: Plan | None) -> Confirmer:
         """Who confirms: ``plan`` is the change's, or None where there is none yet."""
@@ -1042,6 +1066,7 @@ class Previews:
             instance=gate.instance,
             action=call.action,
             identity=plan.target.identity,
+            ends=ends_seen(),
         )
         return issued, binding, kept
 
