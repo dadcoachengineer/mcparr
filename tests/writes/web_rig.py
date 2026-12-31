@@ -39,10 +39,12 @@ class Site:
         kinds: Mapping[str, ServiceKind] = FAKE_SERVICE_KINDS,
         instances: list[dict[str, Any]] | None = None,
         lease: bool = True,
+        env: Mapping[str, str] | None = None,
         **config: Any,
     ) -> None:
         self.data_dir = data_dir
         self.kinds = kinds
+        self.env = {"ARR_KEY": FAKE_KEY, **(env or {})}
         written = {
             "instances": instances or [ARR],
             "server": {"http_transport": {"enabled": True}},
@@ -75,7 +77,7 @@ class Site:
             health=self.health,
             kinds=kinds,
             tools=tool_names(kinds),
-            env={"ARR_KEY": FAKE_KEY},
+            env=self.env,
             changes=self.log,
             actions=self.service.actions.actions,
             apply=self.reload,
@@ -95,7 +97,7 @@ class Site:
             self.data_dir,
             kinds={k: v.schema for k, v in self.kinds.items()},
             tools=tool_names(self.kinds),
-            env={"ARR_KEY": FAKE_KEY},
+            env=self.env,
             create_credentials=create,
         )
 
