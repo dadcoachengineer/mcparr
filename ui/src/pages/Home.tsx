@@ -19,6 +19,7 @@ import { ClientPicker } from "../components/ClientPicker";
 import { CopyButton } from "../components/CopyButton";
 import { Instructions, TokenDialog } from "../components/Token";
 import { formatTime, useStates } from "../hooks";
+import { problemSentence } from "../problem";
 import { TOKEN_UNKNOWN, TOKENS_UNKNOWN, tokenCountLine, tokenState } from "../token";
 
 // Home (#460): is it working, what may the assistant see, and how do I connect it. Everything but
@@ -84,13 +85,22 @@ function appOf(key: string): string {
     : "MCParr";
 }
 
+// The states that need attention for want of a probe's answer; problemSentence() words the rest.
 const SENTENCE: Partial<Record<StateRow["state"], string>> = {
-  unreachable: "MCParr could not reach it.",
-  refused: "It refused the login or the key.",
-  error: "It answered, but not in a way MCParr can use.",
   not_confirmed: "Nothing is sent to it until its address is confirmed.",
   late: "MCParr asked and got no answer in time. Refresh asks again.",
 };
+
+function sentenceOf(row: StateRow): string | undefined {
+  if (row.state === "unreachable" || row.state === "refused" || row.state === "error") {
+    return problemSentence(row.state, row.detail);
+  }
+  const sentence = SENTENCE[row.state];
+  if (sentence === undefined || row.detail === null) {
+    return sentence;
+  }
+  return `${sentence} ${row.detail}`;
+}
 
 // Each app shows its first few warnings, then one line for the rest, so one noisy app (40 of them)
 // does not push everything else off the page. The apps' own texts are shown as text.
@@ -197,7 +207,7 @@ function concerns(
     });
   }
   for (const row of rows) {
-    const sentence = SENTENCE[row.state];
+    const sentence = sentenceOf(row);
     if (sentence !== undefined) {
       found.push({
         key: `state:${row.instance}`,
@@ -208,11 +218,7 @@ function concerns(
           row.state === "late" || noAnswer(row.state, row.detail)
             ? "status"
             : stateWord(row.state).toLowerCase(),
-        message: noAnswer(row.state, row.detail)
-          ? "MCParr asked and got no answer in time."
-          : row.detail !== null
-            ? `${sentence} ${row.detail}`
-            : sentence,
+        message: sentence,
         fix: INSTANCES,
       });
     }

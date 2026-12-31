@@ -43,7 +43,8 @@ since and data directory, so Status is gone from the sidebar.
   can't be reached, refused its login or has an address not yet confirmed, and the warnings an app
   gives of itself, three for each app and then one line for the rest, inside a list that scrolls so a noisy
   app cannot push the others away. Each row has the severity, the app, a short name for the check, the sentence, and
-  a link to the page where it is fixed. The section is gone when there is nothing.
+  a link to the page where it is fixed. The section is gone when there is nothing. **Test** on
+  an instance says the same as Home of an app that isn't working.
   A tool that is switched on and cannot be used until an option of its instance is filled in
   (#479) is listed last, labeled *Setup*, with the sentence `stack_health` gives (`incomplete`)
   and a link that opens the instance. It is no error and no warning of the app: the Warnings figure
@@ -111,6 +112,12 @@ since and data directory, so Status is gone from the sidebar.
 - **What may it see** says how many tools are on and which apps show more than their defaults.
 - **System** has the version, how long MCParr has run, the state of log export and the data
   directory.
+
+**The log and an app that is down.** Where the connection itself fails (refused, name not found,
+network unreachable, timed out, TLS, dropped), the application log has one warning, such as
+`Sonarr (shows): can't be reached: connection refused`, at most one a minute for each app and
+cause. The next such line says how many there were since. Set the log level to `debug` for the
+full error, masked like every line. Other errors are logged as before.
 
 On an install with no app, Home shows three first steps instead of the figures and the table: add
 an app, make a token, connect an assistant. The page is there at once, and the states fill in.
@@ -290,8 +297,8 @@ The Instances page edits `config.yaml` and the credential file for you.
   advanced** and set its **Source** to **Not set**. A required login can't be removed. A change to
   an environment variable or a file removes the stored value too. The page warns you before such a
   save. To change qBittorrent from a user name and password to an API key, or back, type the new
-  one. Saving replaces the stored one. If the old one comes from an environment variable or a file,
-  use **Show advanced** and set it to **Not set**.
+  one with **Show advanced** off. Saving replaces the stored one. If the old one comes from an
+  environment variable or a file, turn **Show advanced** on and set it to **Not set**.
 
 **Saving.** Each change is checked the way a start would check it before it's written, and the
 previous file is kept as `config.yaml.bak`. Saving rewrites `config.yaml`, so **comments in it are
@@ -497,8 +504,9 @@ for changes, and token levels changed in this interface. A fresh install's journ
 [Changes](changes.md#the-journal) says more.
 
 The newest entry is first, with **Load older entries** below and filters by event and by **Needs a
-look**. An entry opens to its steps, with the values as they were stored, masked. **Check the
-journal** reads the whole record and says whether it holds together. **I've looked at it** marks a
+look**. An entry opens to its steps, with the values as they were stored, masked. A change of
+settings names switches, lists and limits as the Changes page does, and an action by its tool.
+**Check the journal** reads the whole record and says whether it holds together. **I've looked at it** marks a
 change whose outcome is not known. It changes nothing in the app. After a backup was restored on
 purpose, the page has a button to say so. An altered or damaged journal has no repair here: restore
 a backup of the data folder from before it happened.

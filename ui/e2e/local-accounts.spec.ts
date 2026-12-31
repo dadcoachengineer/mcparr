@@ -91,7 +91,7 @@ test("the basic view has no list and no Options heading, and keeps the rows", as
   await expect(dialog.getByText("Options")).toHaveCount(0);
   await expect(dialog.locator("textarea")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Test" }).click();
-  await expect(dialog.getByText("Test: error")).toBeVisible();
+  await expect(dialog.getByText("Test: Can't reach it.")).toBeVisible();
   expect(sentOptions(fake, 0)).toEqual({ local_accounts: ROWS });
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toBeHidden();
@@ -164,7 +164,7 @@ test("an empty row that was added and not filled in is no change", async ({ page
   const { dialog } = await open(page, true);
   await dialog.getByRole("button", { name: "Add account" }).click();
   await dialog.getByRole("button", { name: "Test" }).click();
-  await expect(dialog.getByText("Test: error")).toBeVisible();
+  await expect(dialog.getByText("Test: Can't reach it.")).toBeVisible();
   await expect(id(dialog, 3)).toHaveCount(0);
   await dialog.getByRole("button", { name: "Add account" }).click();
   await page.keyboard.press("Escape");

@@ -108,7 +108,7 @@ test("editing keeps a stored value it never shows, and Test results are text", a
   await expect(value).toHaveAttribute("placeholder", "set; type to replace it");
 
   await dialog.getByRole("button", { name: "Test" }).click();
-  await expect(dialog.getByRole("status")).toHaveText(`Test: error: ${fake.testDetail}`);
+  await expect(dialog.getByRole("status")).toHaveText(`Test: ${fake.testDetail}`);
   await expect(dialog.locator("img")).toHaveCount(0);
 
   await dialog.getByRole("button", { name: "Save" }).click();
@@ -257,7 +257,7 @@ test("a Test of a changed address names it first, and confirms nothing", async (
   await dialog.getByLabel("URL").fill("http://198.51.100.9:8989");
   await expect(dialog.getByRole("note")).toContainText("http://198.51.100.9:8989");
   await dialog.getByRole("button", { name: "Test" }).click();
-  await expect(dialog.getByRole("status")).toHaveText("Test: error: unreachable");
+  await expect(dialog.getByRole("status")).toHaveText("Test: Can't reach it. Check the address and that it's running.");
   expect(fake.writes().map((call) => [call.method, call.path])).toEqual([
     ["POST", "instances/test"],
   ]);

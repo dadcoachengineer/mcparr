@@ -17,6 +17,10 @@ heading to the next, as the notes of that version's GitHub Release.
 
 **Changed:**
 
+- An app that can't be reached now gets one short line in the log, at most once a minute, that says
+  which app and what failed. The full error is there at debug level.
+- **Home**, the instance **Test** and the **Journal** say what is wrong, or what was changed, in
+  plainer words.
 - A change refused for its text now says that the text may contain a user name, password or key
   that MCParr stores, or characters or a size it does not accept, so your allowed lists may not be
   the cause
