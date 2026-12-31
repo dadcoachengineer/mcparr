@@ -114,6 +114,8 @@ function besideField(message: string): string {
 // What a list lets happen once it is saved, or a line under a list on what does nothing.
 interface Told {
   warning?: string | undefined;
+  // Of names a change can be refused for.
+  stuck?: string | undefined;
   notes?: string[] | undefined;
 }
 
@@ -127,7 +129,7 @@ function NameList(
     edit: ListEdit;
   },
 ): ReactNode {
-  const { field, words, saved, edit, warning } = props;
+  const { field, words, saved, edit, warning, stuck } = props;
   const id = useId();
   const text = edit.drafts[field] ?? saved.join("\n");
   const unsaved = edit.edited.includes(field);
@@ -142,7 +144,7 @@ function NameList(
     `${id}-hint`,
     ...(refused === null ? [] : [`${id}-error`]),
     ...(notes.length === 0 ? [] : [`${id}-notes`]),
-    ...(warning === undefined ? [] : [`${id}-warning`]),
+    ...(warning === undefined && stuck === undefined ? [] : [`${id}-warning`]),
   ];
   return (
     <div className="name-list">
@@ -185,6 +187,7 @@ function NameList(
         </div>
       )}
       <div id={`${id}-warning`} aria-live="polite">
+        {stuck !== undefined && <p className="warn">{stuck}</p>}
         {warning !== undefined && <p className="warn">{warning}</p>}
       </div>
     </div>
@@ -197,6 +200,13 @@ const without = (names: string[], others: string[]): string[] =>
 // ``words`` and the names, or nothing where there is no name.
 const naming = (words: string, names: string[]): string | undefined =>
   names.length === 0 ? undefined : `${words}: ${names.join(", ")}.`;
+
+// The names still typed that a change can be refused for, of those the server has read.
+function stuckNames(refused: string[] | undefined, now: string[]): string | undefined {
+  const names = now.filter((name) => refused?.includes(name));
+  const holds = names.length === 1 ? "it contains" : "each contains";
+  return naming(`May be refused, since ${holds} a user name MCParr stores`, names);
+}
 
 const notes = (...lines: (string | undefined)[]): string[] =>
   lines.filter((line): line is string => line !== undefined);
@@ -231,6 +241,7 @@ function tagsTold(
   now: Record<TagList, string[]>,
   notIn: NotIn,
   on: boolean,
+  refused: string[] | undefined,
 ): Record<TagList, Told> {
   // The tags that can be changed with these lists.
   const changeable = (lists: Record<TagList, string[]>): string[] =>
@@ -242,6 +253,7 @@ function tagsTold(
   return {
     allowed: {
       warning: naming(`${lead(on)}, MCParr can also change`, added),
+      stuck: stuckNames(refused, now.allowed),
       notes: [...oneTag(now.allowed), ...notes(naming("Never changed (listed below)", both))],
     },
     protected: {
@@ -281,6 +293,7 @@ function containersTold(
   return {
     restartable: {
       warning: naming(`${lead(on)}, MCParr may also restart`, added),
+      stuck: stuckNames(one.refused, now.restartable),
       notes: notes(
         naming("Never restarted (listed below)", essential),
         naming("Never restarted (this instance's own proxy)", own(now.restartable)),
@@ -327,6 +340,7 @@ export function TagLists(props: { settings: ChangeSettings; edit: ListEdit; on: 
     },
     notInBy(settings.fold ?? {}),
     props.on(tags.actions),
+    tags.refused,
   );
   return (
     <section className="card" aria-labelledby={heading}>

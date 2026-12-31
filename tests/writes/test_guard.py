@@ -680,7 +680,53 @@ async def test_the_refusal_names_the_argument_and_never_the_value() -> None:
     with pytest.raises(GuardRefused) as refused:
         await check_arguments(Movie(movie_id=1, tags=[K]), held=HELD, authorization=AUTH)
     assert refused.value.where == "the argument tags"
-    assert str(refused.value) == "Not allowed in the argument tags. Nothing was sent."
+    assert str(refused.value) == f"Not allowed in the argument tags. {WHY} Nothing was sent."
+
+
+WHY = (
+    "The text there may contain a user name, password or key that MCParr stores, or characters "
+    "or a size it does not accept. The owner's allowed lists may not be the cause."
+)
+
+
+@pytest.mark.parametrize(
+    "tags",
+    [[f"{QB_USER}-test"], [RADARR_KEY], [TOKEN], ["an\u200bunseen character"], ["x"] * 300],
+    ids=["a stored user name", "a stored key", "the token", "unseen", "too many"],
+)
+async def test_every_cause_is_told_in_the_same_words(tags: list[str]) -> None:
+    with pytest.raises(GuardRefused) as refused:
+        await check_arguments(Movie(movie_id=1, tags=tags), held=HELD, authorization=AUTH)
+    assert str(refused.value) == f"Not allowed in the argument tags. {WHY} Nothing was sent."
+
+
+async def test_a_token_that_cannot_be_read_is_not_said_to_be_in_a_text() -> None:
+    with pytest.raises(GuardRefused) as refused:
+        await check_arguments(Two(reason="fine"), held=HELD, authorization=None)
+    assert str(refused.value) == (
+        "Not allowed in the request's bearer token, which could not be read. Nothing was sent."
+    )
+
+
+def test_a_failed_check_says_that_it_failed() -> None:
+    assert str(GuardRefused(guard.CHECK_FAILED)) == (
+        "Not allowed. MCParr's check of what may be sent failed, so it refused. The owner's "
+        "allowed lists may not be the cause. Nothing was sent."
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["exname-test", "my exname", b64("exname-test"), "exnames", "reviewed"],
+)
+async def test_the_names_warned_of_are_those_the_guard_refuses(name: str) -> None:
+    held = HeldSecrets(["exname"], user_names=["exname"])
+    refused = await verdict(Two(tag=name), held=held) == "refused"
+    assert guard.refused_names([name], held) == ([name] if refused else [])
+
+
+def test_no_name_is_warned_of_where_nothing_is_held() -> None:
+    assert guard.refused_names(["reviewed"], HeldSecrets([])) == []
 
 
 # ---- kinds and shapes
