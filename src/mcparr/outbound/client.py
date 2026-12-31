@@ -21,6 +21,7 @@ import anyio
 import httpx
 
 from mcparr import left_out, reasons
+from mcparr.outbound import down
 from mcparr.outbound.jsonarray import ArrayReader, NotAnArray
 from mcparr.outbound.login import (
     LoginAnswerUnexpected,
@@ -179,6 +180,8 @@ class ServiceError(Exception):
         self.reason = reason
         self.status = status
         self.code = code
+        # What failed, where the connection did and the log has its line (mcparr.outbound.down).
+        self.down: str | None = None
         # The first bytes of an error answer, kept only where a login form asks for them (see
         # LoginForm.rejected_body): never part of the message or of repr.
         self.answer_body = b""
@@ -592,7 +595,7 @@ class ServiceClient:
         for another instance's login with the same credential, which is said as that."""
         waiting = self.waiting_error()
         if waiting is None:
-            return ServiceError(self.kind, self.instance, "timed out", code=reasons.TIMED_OUT)
+            return self.timed_out()
         return waiting
 
     def waiting_error(self) -> ServiceError | None:
@@ -762,7 +765,7 @@ class ServiceClient:
         key = self._session_key(gate)
         if answer is None:
             self._pause(gate, key)
-            raise ServiceError(self.kind, self.instance, "timed out", code=reasons.TIMED_OUT)
+            raise self.timed_out()
         rejected = False
         reason = "login rejected"
         session: str | Session | None = None
@@ -938,6 +941,20 @@ class ServiceClient:
             return b""
         return bytes(content)
 
+    def _not_reached(self, failed: ServiceError, caught: httpx.HTTPError | None) -> ServiceError:
+        """``failed``, with the log's line for it where the connection itself failed."""
+        if caught is not None and (what := down.connection_failure(caught)) is not None:
+            failed.down = what
+            down.say_down(self.kind, self.instance, what, caught)
+        return failed
+
+    def timed_out(self) -> ServiceError:
+        """The error of a request that MCParr's own deadline ended, with the log's line for it."""
+        failed = ServiceError(self.kind, self.instance, "timed out", code=reasons.TIMED_OUT)
+        failed.down = down.TIMED_OUT
+        down.say_down(self.kind, self.instance, down.TIMED_OUT)
+        return failed
+
     async def _exchange(
         self,
         request: httpx.Request,
@@ -949,19 +966,23 @@ class ServiceClient:
         # Each failure is raised outside its except block, so the original httpx exception, whose
         # text holds the URL, is neither the cause nor the context of the ServiceError.
         failure: str | None = None
+        caught: httpx.HTTPError | None = None
         response: httpx.Response | None = None
         try:
             response = await self._client.send(request, stream=True, follow_redirects=False)
-        except httpx.TimeoutException:
-            failure = "timed out"
-        except httpx.HTTPError:
-            failure = "unreachable"
+        except httpx.TimeoutException as error:
+            failure, caught = "timed out", error
+        except httpx.HTTPError as error:
+            failure, caught = "unreachable", error
         if response is None:
-            raise ServiceError(
-                self.kind,
-                self.instance,
-                failure or "unreachable",
-                code=reasons.TIMED_OUT if failure == "timed out" else reasons.UNREACHABLE,
+            raise self._not_reached(
+                ServiceError(
+                    self.kind,
+                    self.instance,
+                    failure or "unreachable",
+                    code=reasons.TIMED_OUT if failure == "timed out" else reasons.UNREACHABLE,
+                ),
+                caught,
             )
         try:
             if 300 <= response.status_code < 400:
@@ -1007,16 +1028,21 @@ class ServiceClient:
                         content.extend(chunk)
                     else:
                         reader.feed(chunk)
-            except httpx.TimeoutException:
+            except httpx.TimeoutException as error:
                 interrupted = late = True
-            except httpx.HTTPError:
+                caught = error
+            except httpx.HTTPError as error:
                 interrupted = True
+                caught = error
             if interrupted:
-                raise ServiceError(
-                    self.kind,
-                    self.instance,
-                    "response interrupted",
-                    code=reasons.TIMED_OUT if late else reasons.UNREACHABLE,
+                raise self._not_reached(
+                    ServiceError(
+                        self.kind,
+                        self.instance,
+                        "response interrupted",
+                        code=reasons.TIMED_OUT if late else reasons.UNREACHABLE,
+                    ),
+                    caught,
                 )
             if size > limit:
                 raise ResponseTooLarge(self.kind, self.instance, "response too large")

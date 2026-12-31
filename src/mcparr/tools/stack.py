@@ -417,6 +417,8 @@ async def run_probe(
             # instance's login, in which case this app was never asked (#515).
             if (waited := client.waiting_error()) is not None:
                 state, detail, reason = "error", waited.reason, reasons.WAITED
+            else:
+                client.timed_out()
     except ServiceError as error:
         # A withheld or paused login, or an account that cannot log in as it is, is a known state
         # of the instance, not a failure to reach it.
@@ -462,6 +464,13 @@ class _Read:
     warnings: list[AppWarning] | None = None
 
 
+def _level(error: Exception) -> int:
+    """The level of a line about a read beside the probe: debug where the app could not be
+    reached, which has its own line (:mod:`mcparr.outbound.down`)."""
+    down = isinstance(error, ServiceError) and error.down is not None
+    return logging.DEBUG if down else logging.WARNING
+
+
 async def _probed_with_warnings(
     probe_with: ProbeFunction,
     warnings_with: WarningsFunction,
@@ -489,7 +498,12 @@ async def _probed_with_warnings(
             with listing_scope:
                 read.warnings = list(await warnings_with(client))
         except Exception as error:  # noqa: BLE001 - an unread list is a result, not a failure
-            _log.warning("the warnings of %s were not read (%s)", name, type(error).__name__)
+            _log.log(
+                _level(error),
+                "the warnings of %s were not read (%s)",
+                name,
+                type(error).__name__,
+            )
 
     async with anyio.create_task_group() as group:
         group.start_soon(probe)
@@ -651,7 +665,12 @@ async def _read_for_look[T](
         with anyio.move_on_after(PLACES_SECONDS):
             return await read(client)
     except Exception as error:  # noqa: BLE001 - a look's extra, never the answer's
-        _log.warning("%s was not read for a look (%s)", instance.name, type(error).__name__)
+        _log.log(
+            _level(error),
+            "%s was not read for a look (%s)",
+            instance.name,
+            type(error).__name__,
+        )
     finally:
         with anyio.CancelScope(shield=True):
             await client.aclose()

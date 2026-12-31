@@ -42,6 +42,7 @@ import { NameChoices } from "../components/NameChoices";
 import { RecordRows } from "../components/RecordRows";
 import { StateLabel } from "../components/StateLabel";
 import { useAdvanced, useStates } from "../hooks";
+import { problemSentence } from "../problem";
 import {
   defaultText,
   emptyRow,
@@ -1352,9 +1353,7 @@ function InstanceEditor({
       <ErrorNote message={summary} />
       {result !== null && (
         <p className={`test-result test-${result.state}`} role="status">
-          Test: {result.state}
-          {result.version !== null && `, version ${result.version}`}
-          {result.detail !== null && `: ${result.detail}`}
+          {testSays(result)}
         </p>
       )}
       {result?.login_withheld === true && (
@@ -1367,6 +1366,16 @@ function InstanceEditor({
       )}
     </Modal>
   );
+}
+
+// The Test button's line: the version and any note where it works, else what is wrong.
+function testSays(result: TestResult): string {
+  if (result.state !== "ok") {
+    const at = result.version === null ? "" : ` (version ${result.version})`;
+    return `Test: ${problemSentence(result.state, result.detail)}${at}`;
+  }
+  const version = result.version === null ? "" : `, version ${result.version}`;
+  return `Test: ok${version}${result.detail === null ? "" : `: ${result.detail}`}`;
 }
 
 interface OptionProps {

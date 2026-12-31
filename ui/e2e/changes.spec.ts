@@ -642,6 +642,45 @@ test("a row names the action, and a change of a level who made it", async ({ pag
   await expect(sent.locator(".drawer-body code")).toHaveText("sonarr_set_monitored");
 });
 
+test("a change of settings is in the Changes page's words", async ({ page }) => {
+  const config = ENTRIES[2]!;
+  const plan = [
+    "writes.instances.sonarr.local: not set -> on",
+    "writes.confirmers.sonarr_search: not set -> model",
+    "writes.tags.allowed: added kids",
+    "writes.tags.protected: every tag -> listed names",
+    "writes.docker.box.restartable: added web",
+    "writes.acting_user.seerr: not set -> 3",
+  ].join("; ");
+  const saved = { ...config, steps: [{ ...config.steps[0]!, plan }] };
+  const edited = {
+    ...config,
+    id: 9,
+    steps: [{ ...config.steps[0]!, client: null, plan: "writes.enabled: not set -> on" }],
+  };
+  await fakeJournal(page, {
+    ...JOURNAL,
+    entries: [saved, edited],
+    labels: { sonarr: "Shows", box: "Server" },
+  });
+  await logIn(page, "/journal");
+  const entries = page.locator(".drawer");
+  await entries.first().locator("summary").click();
+  await expect(entries.first().locator(".drawer-body dd > div")).toHaveText([
+    "Shows, local changes: off -> on",
+    "Who confirms, sonarr_search: A person -> The assistant",
+    "Tags MCParr may change: added kids",
+    "Protected tags: every tag -> listed names",
+    "May be restarted on Server: added web",
+    // The page has no words for this one.
+    "writes.acting_user.seerr: not set -> 3",
+  ]);
+  // Who saved it is there, so where from says nothing new; without that it stays.
+  await expect(entries.first()).not.toContainText("source: web");
+  await entries.nth(1).locator("summary").click();
+  await expect(entries.nth(1)).toContainText("source: web");
+});
+
 test("one entry for each change opens to its steps, by keyboard", async ({ page }) => {
   await fakeJournal(page);
   await logIn(page, "/journal");

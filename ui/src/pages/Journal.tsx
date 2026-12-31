@@ -18,6 +18,7 @@ import { Ago } from "../components/Ago";
 import { InstanceName } from "../components/InstanceName";
 import { ErrorNote, PageToolbar } from "../components/Layout";
 import { TIER_NAMES, TIERS } from "../token";
+import { listName } from "./ChangeLists";
 import { classWords, limitWords } from "./Changes";
 
 // The journal: every change sent to an app, refused or asked about, and every change of what may
@@ -97,21 +98,44 @@ const PROBLEMS: Record<JournalProblem, readonly [string, string]> = {
 const BEHIND = "writes.instance_is.";
 const CLASS_KEY = /^writes\.instances\.(.+)\.(local|external|indexer|destructive)$/;
 const ACTION_KEY = /^writes\.instances\.(.+)\.actions\.([a-z0-9_]+)$/;
+const CONFIRMER_KEY = /^writes\.confirmers\.([a-z0-9_]+)$/;
+const LIST_KEY = /^writes\.(tags\.(?:allowed|protected)|docker\.(.+)\.(?:restartable|safe_to_bounce|essential))$/;
+
+const WHO: Record<string, string> = { person: "A person", model: "The assistant" };
 
 // A setting's name in the words of the Changes page, and what it is where the journal says it
 // is not set: only what differs from the default is stored, so a switch that is "not set" is off
 // and a number that is "not set" is the default. A key this page has no words for stays.
-function settingWords(key: string): readonly [string, string | null] {
+function settingWords(
+  key: string,
+  labels: Record<string, string>,
+): readonly [string, string | null] {
   if (key === "writes.enabled") {
     return ["Allow changes", "off"];
   }
+  const named = (name: string): string => labels[name] ?? name;
   const action = ACTION_KEY.exec(key);
   if (action !== null) {
-    return [`${action[1]}, ${action[2]}`, "off"];
+    return [`${named(action[1] ?? "")}, ${action[2]}`, "off"];
   }
   const cls = CLASS_KEY.exec(key);
   if (cls !== null) {
-    return [`${cls[1]}, ${classWords(cls[2] ?? "")[0].toLowerCase()}`, "off"];
+    return [`${named(cls[1] ?? "")}, ${classWords(cls[2] ?? "")[0].toLowerCase()}`, "off"];
+  }
+  const confirmer = CONFIRMER_KEY.exec(key);
+  if (confirmer !== null) {
+    return [`Who confirms, ${confirmer[1]}`, WHO.person ?? null];
+  }
+  const list = LIST_KEY.exec(key);
+  if (list !== null) {
+    const [, field = "", instance] = list;
+    if (instance === undefined) {
+      return [listName(field, []), null];
+    }
+    // The Changes page calls these lists "containers", and names the instance.
+    const containers = field.replace(/^docker\./, "containers.");
+    const [, , which = ""] = containers.split(".");
+    return [listName(`containers.${named(instance)}.${which}`, []), null];
   }
   if (key === "writes.journal_retention_days" || key.startsWith("writes.limits.")) {
     return [limitWords(key.replace(/^writes\.(limits\.)?/, "")).label, "default"];
@@ -128,7 +152,7 @@ const levelName = (id: string): string => {
 const LEVEL = /^(.*\blevel )(.+?) -> (\S+)( was not made)?( \(token [^)]+\))$/;
 
 // A change of settings, one setting a line.
-function settingLines(plan: string): string[] {
+function settingLines(plan: string, labels: Record<string, string>): string[] {
   return plan.split("; ").flatMap((part) => {
     const level = LEVEL.exec(part);
     if (level !== null) {
@@ -147,14 +171,21 @@ function settingLines(plan: string): string[] {
         ? []
         : [`the name ${name} now stands for another app or address`];
     }
-    const [words, unset] = settingWords(key);
-    const shown = values.map((value) => (value === "not set" ? (unset ?? value) : value));
+    const [words, unset] = settingWords(key, labels);
+    const who = CONFIRMER_KEY.test(key);
+    const shown = values.map((value) =>
+      value === "not set" ? (unset ?? value) : who ? (WHO[value] ?? value) : value,
+    );
     return [`${words}: ${shown.join(" -> ")}`];
   });
 }
 
-const planLines = (step: JournalStep): string[] =>
-  step.plan === null ? [] : step.event === "config" ? settingLines(step.plan) : [step.plan];
+const planLines = (step: JournalStep, labels: Record<string, string>): string[] =>
+  step.plan === null
+    ? []
+    : step.event === "config"
+      ? settingLines(step.plan, labels)
+      : [step.plan];
 
 const eventName = (event: string): string => EVENT_NAMES[event] ?? event;
 
@@ -428,7 +459,7 @@ function Entry(props: {
   const first = entry.steps[0] as JournalStep;
   const config = first.event === "config";
   const end = ending(entry);
-  const subject = [first.target ?? "", planLines(first).join("; ")].filter((part) => part !== "");
+  const subject = [first.target ?? "", planLines(first, labels).join("; ")].filter((part) => part !== "");
   return (
     <details className="drawer">
       <summary className="drawer-summary entry-summary">
@@ -470,6 +501,7 @@ function Entry(props: {
               step={step}
               before={index === 0 ? null : first}
               label={labels[step.instance ?? ""]}
+              labels={labels}
             />
           ))}
         </ol>
@@ -496,8 +528,9 @@ function Step(props: {
   step: JournalStep;
   before: JournalStep | null;
   label: string | undefined;
+  labels: Record<string, string>;
 }): ReactNode {
-  const { before, label } = props;
+  const { before, label, labels } = props;
   const step = { ...props.step };
   for (const key of REPEATED) {
     if (before !== null && step[key] === before[key]) {
@@ -518,7 +551,7 @@ function Step(props: {
       step.event === "config" ? "Changed" : "Change",
       step.plan === null
         ? null
-        : planLines(step).map((line, index) => <div key={index}>{line}</div>),
+        : planLines(step, labels).map((line, index) => <div key={index}>{line}</div>),
     ],
     ["Token", step.token ?? step.token_id],
     ["Level", tier === undefined ? step.tier : TIER_NAMES[tier]],
@@ -531,7 +564,13 @@ function Step(props: {
     ["Outcome", step.outcome === null ? null : (OUTCOMES[step.outcome] ?? step.outcome)],
     ["App's answer", step.status === null ? null : `HTTP ${step.status}`],
     ["Took", step.latency_ms === null ? null : `${step.latency_ms} ms`],
-    ["Note", step.detail],
+    // A save here has who saved it, so "from the interface" says nothing new.
+    [
+      "Note",
+      step.event === "config" && step.detail === "source: web" && props.step.client !== null
+        ? null
+        : step.detail,
+    ],
   ];
   return (
     <li>
