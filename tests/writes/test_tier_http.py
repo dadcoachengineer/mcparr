@@ -719,12 +719,14 @@ def test_only_the_signed_in_interface_gives_a_level() -> None:
     assert users("set_token_tier") == users("new_token_id") == {"tokens.py", "web/api.py"}
     assert users("make_token") == {"tokens.py", "web/api.py", "token_cli.py"}
     for name, where in (("set_token_tier", "_set_tier"), ("make_token", "_make_token")):
-        assert len(re.findall(rf"tokens_mod\.{name}\b", texts["web/api.py"])) == 1
+        assert len(re.findall(rf"\b{name}\b", texts["web/api.py"])) == 1
         assert f"tokens_mod.{name}" in route(where)
     nodes = list(ast.walk(ast.parse(texts["token_cli.py"])))
     named = [node for node in nodes if isinstance(node, ast.Name) and node.id == "make_token"]
     made = [node for node in nodes if isinstance(node, ast.Call) and node.func in named]
     assert len(named) == len(made) == 1
+    # The import and the one call: no other way to it, such as through the module.
+    assert len(re.findall(r"\bmake_token\b", texts["token_cli.py"])) == 2
     assert [keyword.arg for keyword in made[0].keywords] == ["now"]
     assert len(made[0].args) == 3
 
