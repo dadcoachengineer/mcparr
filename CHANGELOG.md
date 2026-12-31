@@ -11,7 +11,8 @@ heading to the next, as the notes of that version's GitHub Release.
   second line after it. A Test soon after, within that line's minute, still writes its own
   ([#688](https://github.com/dadcoachengineer/mcparr/issues/688)).
 - A refused change that lists allowed names, such as tags or containers, now leaves out a name
-  that holds a value MCParr stores or that it would partly hide, and only counts it
+  that MCParr would refuse for a stored user name, password or key in it, or would partly hide, and
+  only counts it
   ([#689](https://github.com/dadcoachengineer/mcparr/issues/689)).
 
 ## 0.8.1

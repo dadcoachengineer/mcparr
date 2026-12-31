@@ -332,9 +332,10 @@ again.
 ### Names MCParr can't show
 
 Some refusals list names the assistant can use, from your lists or from the app: tags, containers,
-categories, quality profiles. A name that contains a user name, password or key MCParr holds, or
-that it would hide in part, is left out and only counted, as in
-`and 1 more that MCParr can't show`.
+categories, quality profiles. A name that MCParr would refuse for what it contains, as described
+above, or that it would hide in part, is left out and only counted, as in
+`and 1 more that MCParr can't show`. A short user name inside a longer word is not found: with the
+user name `alex`, the tag `alex-picks` is left out and `alexpicks` is listed.
 
 ## Sonarr, Radarr and Lidarr
 
