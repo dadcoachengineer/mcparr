@@ -161,6 +161,26 @@ test("a token made on Home stands in Access at once, and Home counts it", async 
   await expect(ROW(page, name)).toHaveCount(1);
 });
 
+test("the dialog is short, and a name that breaks the rule is told the whole rule", async ({
+  page,
+}) => {
+  await openAccess(page);
+  await page.getByRole("button", { name: "Make a token" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Give each assistant its own token. It's shown only once.")).toBeVisible();
+  const name = dialog.getByRole("textbox", { name: /^Name/ });
+  await expect(name).toHaveAccessibleDescription("Lowercase, no spaces, up to 24 characters.");
+  await expect(dialog.getByText(/^Stops working on \w+ \d+, \d{4}\.$/)).toBeVisible();
+  await dialog.getByLabel("Expires").selectOption("never");
+  await expect(dialog.getByText("It works until you revoke it.")).toBeVisible();
+  await name.fill("No Good");
+  await dialog.getByRole("button", { name: "Make the token" }).click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "a token's name is 1 to 24 characters: lower-case letters and digits, then also dots, " +
+      "dashes and underscores",
+  );
+});
+
 test("a level that cannot be recorded is said, and read only still makes the token", async ({
   page,
 }) => {
@@ -437,8 +457,7 @@ test("default keeps its name and stays read-only, each with its reason", async (
   const level = dialog.getByRole("combobox", { name: /^Level/ });
   await expect(level).toBeDisabled();
   await expect(level).toHaveAccessibleDescription(
-    "Can look at your stack, and changes nothing. default stays read-only: it is from before " +
-      "tokens had names, and is likely in more than one client. For changes, make a new token.",
+    "Can't change anything. default stays read-only. For changes, make a new token.",
   );
   await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
 });

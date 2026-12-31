@@ -34,12 +34,11 @@ export function LevelField({
   const actions = levels.find((level) => level.tier === value)?.actions ?? [];
   const usable = levels.some((level) => level.actions.length > 0);
 
-  let about = "Can look at your stack, and changes nothing.";
+  let about = "Can't change anything.";
   if (value !== "read") {
     about =
       actions.length > 0
-        ? `Can look, and can also ask for: ${actions.join(", ")}. Only where that is switched ` +
-          "on under Changes."
+        ? "Can make the changes you've switched on under Changes."
         : "No change needs this level.";
   }
   if (levels.length > 0 && !usable) {
@@ -71,11 +70,10 @@ export function LevelField({
 }
 
 // Said before a token is given more than read-only.
-export function RaiseWarning({ who }: { who: ReactNode }): ReactNode {
+export function RaiseWarning(): ReactNode {
   return (
     <p className="warn" role="status">
-      {who} can ask for these changes. Give it to one assistant, and keep that assistant asking you
-      before it runs a tool: don&apos;t set it to always allow.
+      Keep your assistant asking before it runs a tool. Don&apos;t set it to always allow.
     </p>
   );
 }

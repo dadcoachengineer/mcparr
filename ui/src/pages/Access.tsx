@@ -436,8 +436,7 @@ function EditDialog({
         }}
       >
         <p>
-          The token itself does not change, so nothing that uses it needs to be told. Activity shows
-          a new name for its past calls too.
+          The token itself doesn&apos;t change. Activity shows a new name for past calls too.
         </p>
         <label>
           Name
@@ -466,7 +465,7 @@ function EditDialog({
         />
         {renamed && token.tier !== "read" && (
           <p className="warn" role="status">
-            A rename sets the level back to Read only. Raise it again after saving the new name.
+            A rename sets the level back to Read only.
           </p>
         )}
         {renamed && token.tier === "read" && usable && !first && (
@@ -474,15 +473,7 @@ function EditDialog({
             Save the new name first, then set the level.
           </p>
         )}
-        {raising && (
-          <RaiseWarning
-            who={
-              <>
-                Once saved, every client that uses <strong>{token.name}</strong>
-              </>
-            }
-          />
-        )}
+        {raising && <RaiseWarning />}
         <ErrorNote message={error} />
       </form>
     </Modal>

@@ -21,7 +21,6 @@ import {
   longDate,
   NAME_HINT,
   TOKEN_STALE,
-  WARN_DAYS,
 } from "../token";
 import { ClientPicker } from "./ClientPicker";
 import { CopyButton, selectContents } from "./CopyButton";
@@ -235,11 +234,7 @@ export function TokenDialog({
             void make();
           }}
         >
-          <p>
-            Your assistant sends a bearer token to reach MCParr over HTTP. Give each assistant its
-            own, so Activity can say which one made a call. The token is shown once, and only its
-            hash is kept.
-          </p>
+          <p>Give each assistant its own token. It&apos;s shown only once.</p>
           <fieldset>
             <label>
               Name
@@ -298,7 +293,7 @@ export function TokenDialog({
               onChange={setTier}
             />
           </fieldset>
-          {tier !== "read" && <RaiseWarning who="Every client that uses this token" />}
+          {tier !== "read" && <RaiseWarning />}
           {list === null && error === null && (
             <p className="hint" role="status">
               Reading the list of tokens. Pressing Make the token waits for it.
@@ -371,17 +366,14 @@ export function TokenDialog({
   );
 }
 
-function expiryHint(choice: ExpiryChoice, date: string): string {
-  return choice === "never"
-    ? "It works until you revoke it."
-    : `${expiryLine(choice, date)} MCParr warns ${WARN_DAYS} days before.`;
-}
-
 // The sentence under the expiry: the day it stops working.
-function expiryLine(choice: ExpiryChoice, date: string): string {
+function expiryHint(choice: ExpiryChoice, date: string): string {
+  if (choice === "never") {
+    return "It works until you revoke it.";
+  }
   const days = choice === "30d" ? 30 : choice === "90d" ? 90 : choice === "1y" ? 365 : null;
   if (days !== null) {
-    return `It stops working on ${longDate(Date.now() / 1000 + days * DAY_SECONDS)}.`;
+    return `Stops working on ${longDate(Date.now() / 1000 + days * DAY_SECONDS)}.`;
   }
   return date === "" ? "Pick the last day it works." : `It works through ${date}.`;
 }
