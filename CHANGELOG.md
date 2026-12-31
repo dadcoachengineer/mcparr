@@ -5,17 +5,32 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+**Added:**
+
 - **Settings, Changes** is new. At the top: **Allow changes**, what is on now, and **Turn
   everything off**, which saves at once. Below, one line for each app opens to its changes, who
   confirms each, and its tags or containers. Protected tags and limits are under **Advanced**.
 - **Allow changes** can turn itself off after 1, 4 or 24 hours, or stay on until you turn it off.
   The page offers 1 hour first. MCParr 0.8.1 switches nothing on while a time limit is set
   ([changes](docs/changes.md#a-time-limit)).
+
+**Changed:**
+
 - The switch for each kind of change is gone from the page: switching on a change now switches on
   its kind too. A change that was on under a kind that was off shows as off, and stays off until you
   switch it on.
 - **Tags MCParr may change** is now **Tags it may use**, and **A person** under **Who confirms** is
   now **Me**.
+
+**Fixed:**
+
+- **Test** of an app that can't be reached now writes the "can't be reached" line alone, not a
+  second line after it. A Test soon after, within that line's minute, still writes its own
+  ([#688](https://github.com/dadcoachengineer/mcparr/issues/688)).
+- A refused change that lists allowed names, such as tags or containers, now leaves out a name
+  that MCParr would refuse for a stored user name, password or key in it, or would partly hide, and
+  only counts it
+  ([#689](https://github.com/dadcoachengineer/mcparr/issues/689)).
 
 ## 0.8.1
 

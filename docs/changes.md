@@ -67,7 +67,8 @@ containers it may then restart without asking you.
 MCParr refuses, and sends nothing, for:
 
 - a name that is not under **May be restarted**, or is under **Never restart**, or looks like a
-  container's id. For a name that is not listed, the answer lists the ones that are.
+  container's id. For a name that is not listed, the answer lists the ones that are, and
+  only counts one it [can't show](#names-mcparr-cant-show).
 - MCParr's own container, and one whose network MCParr may share. In a container that cannot tell
   its own id, it restarts none.
 - the proxy this instance talks to: a container that answers to the host of the instance's URL (its
@@ -382,6 +383,14 @@ also a user name, since that would confirm a guess. A user name you changed stil
 If MCParr can't read the tag lists, it changes no tags. If it can't read a Docker instance's lists,
 it restarts nothing there. The page says which list and why, and you fix `config.yaml` to set them
 again.
+
+### Names MCParr can't show
+
+Some refusals list names the assistant can use, from your lists or from the app: tags, containers,
+categories, quality profiles. A name that MCParr would refuse for what it contains, as described
+above, or that it would hide in part, is left out and only counted, as in
+`and 1 more that MCParr can't show`. A short user name inside a longer word is not found: with the
+user name `alex`, the tag `alex-picks` is left out and `alexpicks` is listed.
 
 ## Sonarr, Radarr and Lidarr
 

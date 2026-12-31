@@ -182,6 +182,8 @@ class ServiceError(Exception):
         self.code = code
         # What failed, where the connection did and the log has its line (mcparr.outbound.down).
         self.down: str | None = None
+        # Whether that line was written for this failure, and not only counted.
+        self.down_said = False
         # The first bytes of an error answer, kept only where a login form asks for them (see
         # LoginForm.rejected_body): never part of the message or of repr.
         self.answer_body = b""
@@ -945,14 +947,14 @@ class ServiceClient:
         """``failed``, with the log's line for it where the connection itself failed."""
         if caught is not None and (what := down.connection_failure(caught)) is not None:
             failed.down = what
-            down.say_down(self.kind, self.instance, what, caught)
+            failed.down_said = down.say_down(self.kind, self.instance, what, caught)
         return failed
 
     def timed_out(self) -> ServiceError:
         """The error of a request that MCParr's own deadline ended, with the log's line for it."""
         failed = ServiceError(self.kind, self.instance, "timed out", code=reasons.TIMED_OUT)
         failed.down = down.TIMED_OUT
-        down.say_down(self.kind, self.instance, down.TIMED_OUT)
+        failed.down_said = down.say_down(self.kind, self.instance, down.TIMED_OUT)
         return failed
 
     async def _exchange(

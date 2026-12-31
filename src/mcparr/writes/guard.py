@@ -232,7 +232,8 @@ def _holds_stored(views: Sequence[str], held: HeldSecrets) -> bool:
 
 def refused_names(names: Sequence[str], held: HeldSecrets) -> list[str]:
     """Those of ``names`` that are refused as an argument for holding a value of ``held``: what
-    the interface warns the owner of. It reads each name as :func:`check_arguments` does. It
+    the interface warns the owner of, and what a refusal leaves out of the names it lists. It
+    reads each name as :func:`check_arguments` does. It
     answers whether a text holds a value, so give it only values that a yes may tell of."""
     return [name for name in names if held and _holds_stored(_views(name), held)]
 

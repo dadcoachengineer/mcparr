@@ -76,12 +76,14 @@ def connection_failure(error: httpx.HTTPError) -> str | None:
     return None
 
 
-def say_down(kind: str, instance: str, what: str, error: BaseException | None = None) -> None:
-    """Log that ``instance`` could not be reached, ``what`` being one of the words above."""
+def say_down(kind: str, instance: str, what: str, error: BaseException | None = None) -> bool:
+    """Log that ``instance`` could not be reached, ``what`` being one of the words above. Whether
+    this failure's line was written, and not only counted."""
     # Imported here: the interface's names for the apps import this package's client.
     from mcparr.web.instances import app_name
 
     app = f"{app_name(kind)} ({instance})"
-    line(f"{app}: can't be reached: {what}")
+    written = line(f"{app}: can't be reached: {what}")
     if error is not None:
         _log.debug("%s: the full error", app, exc_info=error)
+    return written
