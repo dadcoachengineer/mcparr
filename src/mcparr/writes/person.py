@@ -88,7 +88,7 @@ from mcparr.writes.preview import (
     ToAsk,
     declared_now,
     may_delegate,
-    refused,
+    unmade,
 )
 from mcparr.writes.token import (
     Binding,
@@ -262,7 +262,8 @@ class PersonConfirms:
             person_clients=writes.person_clients,
             may_delegate=may_delegate(call.action, ask.plan),
         )
-        prompt = self._question(call, ask)
+        async with self._previews.recording(call, ask.gate, ask.arguments):
+            prompt = self._question(call, ask)
         await self._end_voided(ask.gate.principal, ask.gate.tier)
         async with self._previews.recording(call, ask.gate, ask.arguments):
             issued, binding, kept = self._previews.issue(
@@ -475,7 +476,7 @@ class PersonConfirms:
                     own=lambda text: plain_markers(self._service.mask_own(text)),
                 )
             except PromptTooLong as error:
-                raise refused(str(error)) from None
+                raise unmade(str(error)) from None
 
     async def _turn(self, call: Call, question: _Question, turn: Turn, prompt: str) -> Reply:
         """Ask, or judge the answer that came, and act on it."""

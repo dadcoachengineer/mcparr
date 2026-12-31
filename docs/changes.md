@@ -183,8 +183,9 @@ The **Journal** page lists each question and change and how it ended, for 90 day
 another time. Look at it now and then.
 
 A **Refused** entry says why MCParr would not make a change, such as a tag or a container that is
-not on your lists, and what was asked for. A refusal that comes before a code or a question counts
-toward no limit or pause, and each token adds at most 60 of those an hour.
+not on your lists, and what was asked for. An entry for a refusal that comes before a code or a
+question counts toward no limit or pause. Each token adds at most 60 of those an hour, and later
+ones are not recorded.
 
 **MCParr took over changes** is normal if MCParr was restarted or upgraded before that entry. If
 it wasn't, a second MCParr may be using the same data folder. Only one of them makes changes at a

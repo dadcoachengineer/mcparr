@@ -18,6 +18,7 @@ from mcparr.writes import preview
 from mcparr.writes.actions.docker import RESTART_CONTAINER
 from mcparr.writes.actions.sonarr import SET_MONITORED
 from mcparr.writes.classes import MAX_ITEMS, PersonReason, reason_sentences
+from mcparr.writes.elicit import PromptTooLong
 from mcparr.writes.preview import (
     QUIET_ROWS_PER_HOUR,
     TOO_MANY_ITEMS,
@@ -25,7 +26,7 @@ from mcparr.writes.preview import (
     row_words,
 )
 from mcparr.writes.spec import PlanRefused
-from mcparr.writes.token import PreviewError, TooManyPreviews
+from mcparr.writes.token import PreviewError, PreviewInvalid, TooManyPreviews
 from writes import preview_rig
 from writes.arr_rig import ArrRig
 from writes.confirm_rig import at_read, confirmed, events, running
@@ -312,11 +313,20 @@ async def test_a_change_that_cannot_be_previewed_has_one_row(
 
 
 @pytest.mark.parametrize("asked", [False, True], ids=["code", "question"])
+@pytest.mark.parametrize(
+    ("fault", "why"),
+    [(TooManyPreviews, str(TooManyPreviews())), (PreviewInvalid, UNPREVIEWABLE)],
+    ids=["full", "invalid"],
+)
 async def test_a_preview_the_store_will_not_keep_has_one_row(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asked: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    asked: bool,
+    fault: type[PreviewError],
+    why: str,
 ) -> None:
     def full(*args: Any, **kwargs: Any) -> Any:
-        raise TooManyPreviews
+        raise fault
 
     rig = make_rig(tmp_path, monkeypatch) if asked else Rig(tmp_path, monkeypatch)
     monkeypatch.setattr(rig.previews.store, "issue", full)
@@ -327,7 +337,20 @@ async def test_a_preview_the_store_will_not_keep_has_one_row(
         assert person.asked == []
     else:
         await ask(rig, NAME, ARGUMENTS)
-    assert rows(rig) == [("refused", "gate", f"{without_nothing(str(TooManyPreviews()))} {ASKED}")]
+    assert rows(rig) == [("refused", "gate", f"{without_nothing(why)} {ASKED}")]
+
+
+async def test_a_change_too_long_for_the_question_has_one_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = make_rig(tmp_path, monkeypatch, action=spec(Reads(*titles(25, 150))))
+    person = Person()
+    async with serving(rig) as served, served.client(person) as c:
+        assert (await served.ask(c)).is_error
+    assert person.asked == []
+    assert rig.sonarr.writes == []
+    why = without_nothing(str(PromptTooLong(" Send fewer items in one call.")))
+    assert rows(rig) == [("refused", "gate", f"{why} {ASKED}")]
 
 
 async def test_a_change_that_turns_out_to_need_a_person_has_one_row(
