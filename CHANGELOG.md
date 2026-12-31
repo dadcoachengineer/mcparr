@@ -21,6 +21,12 @@ heading to the next, as the notes of that version's GitHub Release.
   the cause
   ([#678](https://github.com/dadcoachengineer/mcparr/issues/678)).
 
+**Fixed:**
+
+- The Journal now records a change refused because a tag or a container is not on your lists, with
+  the reason and what was asked for, masked
+  ([#677](https://github.com/dadcoachengineer/mcparr/issues/677)).
+
 ## 0.8.0
 
 More changes your assistant can make: in Sonarr, Radarr, Lidarr, qBittorrent, Docker and Seerr.

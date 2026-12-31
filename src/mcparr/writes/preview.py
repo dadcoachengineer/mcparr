@@ -19,6 +19,7 @@ of its own, so that a held lock on the data directory does not hold up the calls
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hmac
 import json
@@ -27,7 +28,7 @@ import secrets
 import time
 import unicodedata
 from collections import deque
-from collections.abc import Callable, Collection
+from collections.abc import AsyncIterator, Callable, Collection
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final, Literal
 from urllib.parse import parse_qsl
@@ -292,8 +293,24 @@ class Stop(Exception):
         self.reply = reply
 
 
+class Unmade(Stop):
+    """MCParr will not make the change that was asked for, and no row says so yet: whoever
+    catches it writes one (:meth:`Previews.recording`, or the end of a call with a code).
+    ``why`` is MCParr's own sentence, without any text of the app."""
+
+    def __init__(self, reply: Reply, why: str) -> None:
+        super().__init__(reply)
+        self.why = why
+
+
 def refused(text: str, reason: str = reasons.REFUSED) -> Stop:
     return Stop(Reply("refused", reason, text))
+
+
+def unmade(text: str, why: str | None = None) -> Unmade:
+    """:func:`refused` for a change that gets a row; ``why`` is the row's sentence where it is
+    not the answer's."""
+    return Unmade(Reply("refused", reasons.REFUSED, text), text if why is None else why)
 
 
 class PlanContext:
@@ -454,6 +471,22 @@ class Previews:
         # uses up this budget like any preview.
         await self.limit(call, gate, self._limits.preview, subject)
         await self._guard_arguments(call, gate, arguments)
+        async with self.recording(call, gate, arguments):
+            return await self._previewed(call, gate, arguments)
+
+    @contextlib.asynccontextmanager
+    async def recording(self, call: Call, gate: Gate, arguments: ToolInput) -> AsyncIterator[None]:
+        """Around a preview after its guard: the one place that writes the row of a change that
+        is :class:`Unmade`. No code or question is out yet, so the row counts toward no limit."""
+        try:
+            yield
+        except Unmade as stop:
+            said = row_words(stop.why, arguments)
+            await self.record(call, Reason.GATE, gate.token_id, gate.tier, said=said)
+            raise
+
+    async def _previewed(self, call: Call, gate: Gate, arguments: ToolInput) -> Reply | ToAsk:
+        """:meth:`_answer` from the guard on."""
         confirmer = self.confirmer_of(call.action, gate.runtime, plan=None)
         dry_run = arguments.model_dump()["dry_run"]
         # Refused before anything is read, unless the plan may have a reason of its own: then
@@ -464,7 +497,7 @@ class Previews:
         try:
             state = fingerprint(plan)
         except PreviewError:
-            raise refused(UNPREVIEWABLE) from None
+            raise unmade(UNPREVIEWABLE) from None
         confirmer = self.confirmer_of(call.action, gate.runtime, plan=plan)
         if plan.no_change:
             self.still(call, gate)
@@ -512,7 +545,7 @@ class Previews:
                 () if plan is None else reason_sentences(person_reasons(call.action, plan))
             )
             said = " ".join([*reasons_of_plan, said])
-            raise refused(with_way_out(said, may_delegate(call.action, plan)))
+            raise unmade(with_way_out(said, may_delegate(call.action, plan)))
 
     def why_not_asked(self, call: Call, gate: Gate) -> str | None:
         """Why nobody can be asked through this call's client; None where somebody can."""
@@ -916,7 +949,7 @@ class Previews:
             await self.build_maskers(call)
             with holding(self._service.held_since(call.began)):
                 words = refusal_words(action.service, found)
-            raise refused(f"{words} {NOTHING}") from None
+            raise unmade(f"{words} {NOTHING}", found.message) from None
         except (ToolError, ServiceError) as error:
             raise Stop(Reply("error", reasons.of(error), str(error))) from None
         except RequestNotAllowed as error:
@@ -959,7 +992,7 @@ class Previews:
             _log.error("%s: its plan speaks of a tracker, and it acts on no torrent", action.name)
             raise Stop(Reply("error", reasons.INTERNAL, INTERNAL))
         if len(plan.items) > MAX_ITEMS:
-            raise refused(TOO_MANY_ITEMS)
+            raise unmade(TOO_MANY_ITEMS)
         return replace(plan, person_reasons=person_reasons(action, plan))
 
     # --- the preview -----------------------------------------------------------------------------
@@ -994,9 +1027,9 @@ class Previews:
             )
             issued = self.store.issue(binding, plan, confirmer=confirmer)
         except PreviewInvalid:
-            raise refused(UNPREVIEWABLE) from None
+            raise unmade(UNPREVIEWABLE) from None
         except PreviewError as error:
-            raise refused(str(error)) from None
+            raise unmade(str(error)) from None
         kept = Kept(
             issued=time.time(),
             fingerprint=issued.fingerprint,
@@ -1053,7 +1086,7 @@ class Previews:
         kept = plain_markers({"text": text, "shown": shown, "read_back": said.changes})
         room = _KEPT_ROOM + 100 * len(said.changes)
         if len(canonical(kept)) + room > MAX_ANSWER_BYTES:
-            raise refused(TOO_MANY_ITEMS)
+            raise unmade(TOO_MANY_ITEMS)
 
     def _words(self, action: ActionSpec, sentence: str) -> str:
         """A sentence of the action's (its meaning, one of ``before_send``), masked: without the
@@ -1228,6 +1261,21 @@ def _plain(value: object) -> str:
     if isinstance(value, tuple):
         return ", ".join(_plain(item) for item in value) or "(nothing)"
     return str(value)
+
+
+def row_words(why: str, arguments: ToolInput) -> str:
+    """What the journal's row says of an :class:`Unmade` change, for the journal to mask: why,
+    and what was asked for, as the caller wrote it. An optional argument that is null, false or
+    empty is left out; a required one is kept, false too."""
+    sent = arguments.model_dump(mode="json", exclude={"instance", "dry_run", "confirm_token"})
+    wanted = "; ".join(
+        f"{name}: {_plain(tuple(value) if isinstance(value, list) else value)}"
+        for name, value in sent.items()
+        if type(arguments).model_fields[name].is_required()
+        or not (value is None or value is False or value == "" or value == [])
+    )
+    why = why.replace(f" {NOTHING}", "")
+    return f"{why} Asked for: {wanted}" if wanted else why
 
 
 def declared_now(plan: Plan | None = None) -> tuple[Sensitive, ...]:
