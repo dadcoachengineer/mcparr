@@ -15,9 +15,11 @@ switch alone, so an action that a later release adds stays off.
 ``writes.enabled_until`` limits the main switch in time: a UTC time at which changes turn off, the
 other switches left as they are. Whether it has passed is asked of the clock each time the switch is
 read (:attr:`WriteSettings.enabled`), and an end once seen stays ended for this process, so a clock
-set back does not switch changes on again. One that cannot be read keeps changes off.
+set back does not switch changes on again. A quoted time that cannot be read keeps changes off. An
+impossible one without quotes (30 February, 24:00) is a YAML mistake: the whole file is refused
+before this reader sees it, as with any other.
 
-Nothing in the section stops a start (PRD rule R6). A ``model`` confirmer for an action that
+Nothing :func:`resolve` reads stops a start (PRD rule R6). A ``model`` confirmer for an action that
 cannot be delegated, a destructive one included, leaves the person to confirm, and a restart target
 that is the instance's own proxy is never restarted. Both are named as problems.
 """

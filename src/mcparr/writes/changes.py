@@ -554,7 +554,13 @@ class ChangeLog:
 
             if self._recorded.get(_UNTIL) != until or self._recorded.get(_SWITCH) is not True:
                 return False
-            return self.record(settings, current=stands)
+            try:
+                return self.record(settings, current=stands)
+            except (DatabaseError, sqlite3.Error) as error:
+                # stands() could not read the journal, also while a failed record was being set
+                # to wait. Nothing counts as recorded, so the next look tries again.
+                _log.debug("the end of the time limit is not recorded yet: %s", error)
+                return False
 
     def _row(
         self, conn: sqlite3.Connection, settings: WriteSettings, new: Policy, who: _Source

@@ -20,11 +20,12 @@ from test_stop import _Captured, _free_port, _write_server
 
 from mcparr import cli, reasons, yamlstrict
 from mcparr.cli import tool_names
-from mcparr.config import Instance
+from mcparr.config import ConfigError, Instance
 from mcparr.credentials import open_credential_file
-from mcparr.db import Database
+from mcparr.db import Database, DatabaseError
 from mcparr.health import Health
 from mcparr.kinds import KINDS
+from mcparr.reload import Reloader
 from mcparr.service import McpService
 from mcparr.web import instances as inst
 from mcparr.web.instances import InstanceError
@@ -1101,3 +1102,84 @@ def test_turning_off_after_the_end_removes_it(
     assert written(rig)["enabled"] is False
     assert "enabled_until" not in written(rig)
     assert switch(rig) == (False, None, None, False)
+
+
+# --- a mistake in the file, and a journal that is not read ----------------------------------------
+
+
+def reloader_of(rig: Rig) -> Reloader:
+    return Reloader(rig.service.runtime, rig.load, rig.service.use, rig.health)
+
+
+@pytest.mark.parametrize(
+    "written_as",
+    [
+        "2027-02-30T18:00:00Z",
+        "2027-13-01T18:00:00Z",
+        "2027-01-31T24:00:00Z",
+        "2027-01-31T23:59:60Z",
+        "0000-01-01T00:00:00Z",
+    ],
+)
+def test_an_impossible_time_refuses_the_file_without_quotes_and_the_switch_with_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock, written_as: str
+) -> None:
+    rig = Rig(tmp_path, monkeypatch, config=document(SWITCHES))
+    reloader = reloader_of(rig)
+    path = tmp_path / "config.yaml"
+    path.write_text(with_until(document(SWITCHES), written_as), encoding="utf-8")
+    # A start reads the file with the same call, and a running server keeps what it had.
+    with pytest.raises(ConfigError, match="YAML"):
+        rig.load()
+    assert not reloader.check()
+    assert rig.service.runtime.writes.enabled
+    path.write_text(with_until(document(SWITCHES), f"'{written_as}'"), encoding="utf-8")
+    assert reloader.check()
+    writes = rig.service.runtime.writes
+    assert not writes.enabled
+    assert [p.split(":")[0] for p in writes.problems] == ["writes.enabled_until"]
+
+
+async def test_a_journal_that_is_not_read_at_the_end_is_tried_again(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: Clock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    rig = rig_of(tmp_path, monkeypatch, clock)
+    monkeypatch.setattr(cli, "LIMIT_LOOK_SECONDS", 0.001)
+    log = rig.service.change_log
+    assert log is not None
+    real = log._db.writes_snapshot
+    failing = True
+    reads = []
+
+    def snapshot(**kwargs: Any) -> str | None:
+        reads.append(1)
+        if failing:
+            raise DatabaseError("not read")
+        return real(**kwargs)
+
+    monkeypatch.setattr(log._db, "writes_snapshot", snapshot)
+    told = []
+
+    async def notify() -> None:
+        told.append(1)
+
+    monkeypatch.setattr(rig.service, "notify_tools_changed", notify)
+    before = len(settings_rows(rig))
+    lapse(clock)
+    assert not log.record_end(rig.service.runtime.writes, lambda: True)
+    async with anyio.create_task_group() as group:
+        group.start_soon(cli._watch_limit_forever, rig.service, tmp_path)
+        with anyio.fail_after(10):
+            while not told or len(reads) < 8:
+                await anyio.sleep(0.005)
+            assert len(settings_rows(rig)) == before
+            failing = False
+            while len(settings_rows(rig)) == before:
+                await anyio.sleep(0.005)
+        group.cancel_scope.cancel()
+    assert told == [1]
+    assert "was not looked at" not in caplog.text
+    assert len(settings_rows(rig)) == before + 1

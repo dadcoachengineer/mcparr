@@ -279,12 +279,17 @@ When the time comes:
 - Only **Allow changes** turns off. The switches for each app and change stay as they are.
 - A change previewed or asked before then is not sent, even if you confirm it later or turn the
   switch on again. A change already on its way is finished and recorded.
-- A change that the end stops starts no pause for its target or its tool.
+- A change refused because the time is up starts no pause for its target or its tool. A question
+  that you leave unanswered counts as it always does.
 - The change tools leave your assistant's list, and the **Journal** says that the switch turned off
   at its time limit. `config.yaml` is left as it is.
 
-A time that MCParr cannot read keeps changes off, and the **Changes** page shows the mistake. A
-running MCParr that has seen the time pass stays off if the clock is set back. One started after
+Put the time in quotes. A quoted time that MCParr cannot read keeps changes off, and the
+**Changes** page shows the mistake. An impossible time without quotes, such as
+`2027-02-30T18:00:00Z`, makes the whole file unreadable, as any mistake in the file can: MCParr does
+not start, and one that is running keeps the settings it had, with changes on if they were.
+
+A running MCParr that has seen the time pass stays off if the clock is set back. One started after
 that reads the clock as it finds it.
 
 MCParr 0.8.1 does not know `enabled_until` and switches nothing on while it is there. Turning
