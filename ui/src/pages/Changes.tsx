@@ -479,14 +479,17 @@ export function ChangesPage(): ReactNode {
 
   // Where Allow changes has a time limit, the page is read again when it is up, and when it is
   // seen again. The wait is the server's own count of seconds, so the browser's clock has no part.
+  // While the page is behind config.yaml it is read again when it is seen, with a limit or without:
+  // what changed elsewhere can change once more.
   const current_ = useRef<ChangeSettings | null>(null);
   current_.current = settings;
   const drafted = useRef(draft);
   drafted.current = draft;
   const until = settings?.enabled === true ? settings.enabled_until : null;
-  const secondsLeft = settings?.seconds_left ?? null;
+  const secondsLeft = until === null ? null : (settings?.seconds_left ?? null);
+  const behind = settings?.elsewhere === true;
   useEffect(() => {
-    if (until === null || secondsLeft === null) {
+    if (secondsLeft === null && !behind) {
       return undefined;
     }
     let asking = false;
@@ -546,7 +549,7 @@ export function ChangesPage(): ReactNode {
       } finally {
         window.clearTimeout(giveUp);
         asking = false;
-        if (!left) {
+        if (!left && secondsLeft !== null) {
           wait(next);
         }
       }
@@ -556,14 +559,16 @@ export function ChangesPage(): ReactNode {
         void ask();
       }
     };
-    wait(secondsLeft + 1);
+    if (secondsLeft !== null) {
+      wait(secondsLeft + 1);
+    }
     document.addEventListener("visibilitychange", seen);
     return () => {
       left = true;
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", seen);
     };
-  }, [until, secondsLeft]);
+  }, [until, secondsLeft, behind]);
 
   const usable = settings !== null && settings.revision !== null;
   const edited = usable ? editedKeys(settings, draft) : [];
@@ -629,8 +634,9 @@ export function ChangesPage(): ReactNode {
           const check = refusedAsOld ? "check it" : "check the page";
           const next =
             what === "turn off" ? "try again" : remaining ? `${check}, then save` : check;
-          add(` ${said}: ${next}.`);
+          // With a file that can't be read there is no page to check: that is said by itself.
           if (read.revision !== null) {
+            add(` ${said}: ${next}.`);
             const changed = movedFields(before, read);
             setMoved((old) => [...new Set([...old, ...changed])]);
             message += movedWords(changed, read.containers ?? []);
@@ -867,6 +873,8 @@ export function ChangesPage(): ReactNode {
         </button>
       </PageToolbar>
       <ErrorNote message={error} />
+      {/* Its place is in the box, which is not there without a file that can be read. */}
+      {!(usable && settings.has_actions) && <ErrorNote message={offError} />}
       {settings !== null && settings.revision === null && (
         <>
           <ErrorNote message={settings.error ?? "config.yaml cannot be used"} />

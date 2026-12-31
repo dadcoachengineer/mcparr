@@ -791,8 +791,13 @@ for (const [why, after] of Object.entries(OVER)) {
     await page.getByRole("combobox", { name: "Change when it turns off" }).selectOption("14400");
     state.now = after;
     await comeBack(page);
-    await expect(page.getByText("The time you chose was dropped.")).toBeVisible();
+    const said = page.getByText("The time you chose was dropped.");
+    await expect(said).toBeVisible();
     await expect(save(page)).toBeDisabled();
+    // Old news once something else is done.
+    await openAll(page);
+    await page.getByLabel("Previews per hour").fill("20");
+    await expect(said).toHaveCount(0);
   });
 }
 
@@ -819,7 +824,57 @@ test("an end that nothing runs to is said, and can be taken away", async ({ page
   expect(state.puts[0]?.changes).toEqual({ enabled: true, duration: null });
 });
 
+const BROKEN = {
+  ...CHANGES,
+  revision: null,
+  error: "config.yaml is not valid YAML",
+  enabled: false,
+  instances: [],
+  limits: [],
+  offered: ON.offered,
+};
+
+test("everything off with a file that cannot be read says that it is not off", async ({ page }) => {
+  await fake(page, ON, async (state, route) => {
+    state.now = BROKEN;
+    await route.fulfill({ status: 409, json: { error: "fix config.yaml first", code: "stale" } });
+  });
+  await allOff(page).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Not turned off." })).toHaveText(
+    "Not turned off. fix config.yaml first",
+  );
+  await expect(onNow(page)).toHaveCount(3);
+});
+
+test("a save with a file that cannot be read names no page to check", async ({ page }) => {
+  await fake(page, ON, async (state, route) => {
+    state.now = BROKEN;
+    await route.fulfill({ status: 409, json: { error: "fix config.yaml first", code: "stale" } });
+  });
+  await openAll(page);
+  await page.getByLabel("Previews per hour").fill("20");
+  await save(page).click();
+  await expect(page.getByRole("alert").filter({ hasText: "fix config.yaml" })).toHaveText(
+    "fix config.yaml first",
+  );
+});
+
 // --- the reading at the end of the time, and on coming back --------------------------------------
+
+test("behind the file and off, the page still sees changes turned on again", async ({ page }) => {
+  const state = await fake(page, ON);
+  await openAll(page);
+  await page.getByLabel("Previews per hour").fill("20");
+  state.now = OVER["another save turned changes off"];
+  await comeBack(page);
+  await expect(page.getByText("Off. No change can be made.")).toBeVisible();
+  state.now = { ...THEIRS, revision: "r3" };
+  await comeBack(page);
+  await expect(main(page)).toHaveAttribute("aria-checked", "true");
+  await expect(onNow(page)).toHaveCount(3);
+  await expect(page.getByText("Changed elsewhere.")).toBeVisible();
+  await expect(page.getByLabel("Previews per hour")).toHaveValue("20");
+});
 
 test("a reading leaves what is typed in a list as typed", async ({ page }) => {
   const state = await fake(page, ON);
