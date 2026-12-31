@@ -47,7 +47,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from mcparr import __version__, reasons
 from mcparr import tokens as tokens_mod
 from mcparr.applog import REFUSAL_LOG_SECONDS, CoalescedLog
-from mcparr.config import NAME_RULE, Config, ConfigError
+from mcparr.config import NAME_RULE, Config, ConfigError, part_label
 from mcparr.credentials import (
     CredentialError,
     CredentialFile,
@@ -1855,6 +1855,12 @@ async def _save(request: Request, state: WebState, previous: str | None) -> Resp
         return _instance_error(error)
     assert change.instance is not None  # noqa: S101 - plan_save always returns the instance
     _log.info("instance %s saved", change.instance.name)
+    # A stored value the save took away is said, by its part's label and never its value (#682).
+    had = ws.credentials.stored.get(previous, {}) if previous is not None else {}
+    for part in sorted(set(had) - set(change.stored)):
+        _log.info(
+            "instance %s: the save removed its stored %s", change.instance.name, part_label(part)
+        )
     return JSONResponse(
         {
             "revision": revision,
@@ -2074,7 +2080,16 @@ async def _test_instance(request: Request, state: WebState) -> Response:
             # The word Activity records for the same failures (mcparr.reasons), then the page's.
             why = f" [{result.reason}]" if result.reason else ""
             reason = f" ({mask_for_log(result.detail)})" if result.detail else ""
-            _log.info("instance %s tested: %s%s%s", plan.instance.name, result.state, why, reason)
+            # Debug where the "can't be reached" line of this very failure says it all (#688).
+            # That line is one a minute, so a Test whose own was only counted keeps this one.
+            _log.log(
+                logging.DEBUG if result.logged_down else logging.INFO,
+                "instance %s tested: %s%s%s",
+                plan.instance.name,
+                result.state,
+                why,
+                reason,
+            )
     finally:
         state.test_slots.release()
     return JSONResponse(

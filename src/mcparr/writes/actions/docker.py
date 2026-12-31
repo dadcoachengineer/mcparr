@@ -327,7 +327,11 @@ async def plan(context: PlanContext, arguments: RestartInput) -> Plan:
             names=() if bad is None else (bad,),
         )
     if name.casefold() in {one.casefold() for one in restarts.essential}:
-        raise PlanRefused("essential", "The owner lists this container as essential.")
+        raise PlanRefused(
+            "essential",
+            "The owner lists this container under Never restart "
+            "(Settings, Changes, or writes.docker in config.yaml).",
+        )
     if name not in restarts.restartable:
         raise PlanRefused(
             "not_restartable",

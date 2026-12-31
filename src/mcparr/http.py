@@ -135,8 +135,8 @@ class _RefusalLog(CoalescedLog):
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         super().__init__(_log, REFUSAL_LOG_SECONDS, clock)
 
-    def __call__(self, message: str) -> None:
-        super().__call__(f"request refused: {message}")
+    def __call__(self, message: str) -> bool:
+        return super().__call__(f"request refused: {message}")
 
 
 class HttpApp:

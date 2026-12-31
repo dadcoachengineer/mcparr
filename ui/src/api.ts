@@ -1144,12 +1144,17 @@ export interface ChangeTags {
   readable: boolean;
   allowed: string[];
   protected: string[];
+  // Saved names under allowed that hold a stored user name, as written or as an app stores them.
+  // A change that writes one so is refused; with other capitals it can pass in an arr.
+  refused?: string[];
 }
 
 export type ContainerList = "restartable" | "safe_to_bounce" | "essential";
 
 // The lists of containers of one instance, as config.yaml has them.
 export interface ChangeContainers extends Record<ContainerList, string[]> {
+  // As ChangeTags.refused, of the names under restartable.
+  refused?: string[];
   name: string;
   label: string;
   app: string;
@@ -1168,7 +1173,13 @@ export interface ChangeSettings extends ChangeRunning {
   revision: string | null;
   error?: string;
   has_actions: boolean;
+  // Allow changes as config.yaml has it, but off where its time limit keeps it off.
   enabled: boolean;
+  // The end of the time limit, a UTC time, whether or not it has passed; null where none.
+  enabled_until: string | null;
+  // The whole seconds to it by the server's clock, 0 once it has passed; null where none.
+  seconds_left: number | null;
+  time_limit_ended: boolean;
   instances: ChangeInstance[];
   confirmers: ChangeChoice[];
   // True where config.yaml holds a confirmer that cannot be read: a person confirms everything.
@@ -1186,6 +1197,8 @@ export interface ChangeSettings extends ChangeRunning {
 
 export interface ChangePatch {
   enabled?: boolean;
+  // With enabled: true, how long it is on for, in seconds; null for no limit.
+  duration?: number | null;
   instances?: Record<
     string,
     { classes?: Record<string, boolean>; actions?: Record<string, boolean> }

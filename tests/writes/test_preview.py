@@ -435,7 +435,7 @@ async def test_a_request_that_holds_a_held_value_gives_no_code(
     async with rig.running() as c:
         result = await c.call()
     assert result["isError"] is True
-    assert said(result) == f"{NAME}: Not allowed in the request body. Nothing was sent."
+    assert said(result) == f"{NAME}: {GuardRefused('the request body')}"
     nothing_given(rig)
     [row] = rig.rows()
     assert (row["event"], row["detail"], row["plan"]) == (
@@ -469,7 +469,7 @@ async def test_a_request_that_holds_a_key_replaced_during_the_plan_is_refused_an
     rig = Rig(tmp_path, monkeypatch, action=action, other_key=old)
     async with rig.running() as c:
         result = await c.call()
-    assert said(result) == f"{NAME}: Not allowed in the request body. Nothing was sent."
+    assert said(result) == f"{NAME}: {GuardRefused('the request body')}"
     nothing_given(rig)
     [row] = rig.rows()
     assert (row["target"], row["detail"], row["plan"]) == (
@@ -1038,15 +1038,16 @@ async def test_a_failed_try_uses_up_the_preview_limit(
 
 
 async def test_a_guard_refusal_of_the_arguments_is_told_and_journaled_by_place_alone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     rig = Rig(tmp_path, monkeypatch, other_key=str(TVDB_ID))
     async with rig.running() as c:
         result = await c.call()
-    assert said(result) == f"{NAME}: Not allowed in the argument tvdb_id. Nothing was sent."
+    assert said(result) == f"{NAME}: {GuardRefused('the argument tvdb_id')}"
     assert rig.sonarr.log == []
     nothing_given(rig)
     assert refused_rows(rig) == [("refused", "gate", "guard: the argument tvdb_id")]
+    assert "check failed" not in caplog.text
     assert str(TVDB_ID) not in json.dumps(rig.rows())
     [entry] = rig.db.recent_activity()
     assert (entry.outcome, entry.arguments) == ("refused", WITHHELD)
@@ -1260,7 +1261,12 @@ async def test_a_change_a_person_confirms_is_refused_before_anything_is_read(
     assert said(handshake) == f"{NAME}: {told}"
     assert said(modern) == f"{NAME}: {told}"
     assert rig.sonarr.log == []
-    assert rig.rows() == []
+    # One row for each call, with the answer's words and what was asked for.
+    row = (
+        f"{told.replace(' Nothing was sent.', '')} Asked for: series_id: {SERIES_ID}; "
+        f"tvdb_id: {TVDB_ID}; monitored: no"
+    )
+    assert refused_rows(rig) == [("refused", "gate", row)] * 2
     nothing_given(rig)
 
 
@@ -1423,7 +1429,12 @@ async def test_a_plan_that_refuses_says_why(
     assert "has another TheTVDB id than tvdb_id" in said(result)
     assert said(result).endswith("Nothing was sent.")
     nothing_given(rig)
-    assert rig.rows() == []
+    [(event, detail, planned)] = refused_rows(rig)
+    assert (event, detail) == ("refused", "gate")
+    assert str(planned) == (
+        "The series with this series_id has another TheTVDB id than tvdb_id. Look the series up "
+        f"again. Asked for: series_id: {SERIES_ID}; tvdb_id: {TVDB_ID + 1}; monitored: no"
+    )
     assert rig.db.recent_activity()[0].outcome == "refused"
 
 

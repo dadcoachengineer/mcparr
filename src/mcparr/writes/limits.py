@@ -57,6 +57,7 @@ from mcparr.writes.journal import (
     LOW_FREE_BYTES,
     MIN_FREE_BYTES,
 )
+from mcparr.writes.settings import NOT_SENT_AT_LIMIT
 
 _log = logging.getLogger("mcparr.writes.limits")
 
@@ -782,10 +783,12 @@ class Limits:
         if restored is not None:
             return Refusal(Limit.RESTORED, restored)
         target = target_reference(subject.instance, subject.identity)
+        stopped = {one.row.attempt for one in rows if _stopped_at_the_limit(one.row)}
         recent = [
             one
             for one in rows
             if one.age < window
+            and one.row.attempt not in stopped
             and _starts_cooldown(one.row)
             and _same_class(one.row.cls, subject.action_class)
             and _may_be_target(one.row.target_ref, target)
@@ -850,8 +853,18 @@ class Limits:
 
 def _is_failure(row: _Row) -> bool:
     if row.event in ("settled", "reconciled"):
-        return row.outcome in ("failed", "drift")
+        return row.outcome in ("failed", "drift") and not _stopped_at_the_limit(row)
     return row.event == "refused" and row.reason not in _NOT_A_FAILURE | _QUIET
+
+
+def _stopped_at_the_limit(row: _Row) -> bool:
+    """The end of a change that the time limit of the main switch stopped before its request:
+    nothing was tried, so it pauses neither the target nor the tool."""
+    return (
+        row.event == "settled"
+        and row.outcome == "failed"
+        and str(row.detail).split("; ", 1)[0] == NOT_SENT_AT_LIMIT
+    )
 
 
 def _is_decline(row: _Row) -> bool:

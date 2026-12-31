@@ -142,6 +142,20 @@ def test_a_plural_field_reads_as_plural() -> None:
     assert read("category", "a", "b", "b") == "category is b"
 
 
+@pytest.mark.parametrize(
+    ("name", "ahead", "done"),
+    [
+        ("tags_to_add", "tags to add", "tags added"),
+        ("tags_to_remove", "tags to remove", "tags removed"),
+    ],
+)
+def test_a_tag_change_that_was_made_is_not_worded_as_one_to_come(
+    name: str, ahead: str, done: str
+) -> None:
+    assert _of(name, None, ["b"], made=True) == f"{done}: b"
+    assert _of(name, None, ["b"], made=False) == f"{ahead}: b"
+
+
 def test_a_hidden_name_is_still_looked_for_in_the_fields_name_alone() -> None:
     """The internal name is what is masked, as before: a word MCParr adds to it is its own."""
     made = Plan(Target("1", "Made Up"), (Change("tags_to_add", None, ("b",)),), {})
@@ -209,7 +223,7 @@ async def test_a_repeat_of_a_tag_change_keeps_its_target_and_changes(
     assert repeated["changes"][0]["field"] == "tags_to_add"
     assert repeated["target"] == done["structuredContent"]["target"]
     assert "tags_to_add" not in said(again)
-    assert "tags to add: " in repeated["message"]
+    assert "tags added: " in repeated["message"]
 
 
 def test_a_repeat_drops_the_changes_where_a_fields_name_would_be_masked() -> None:

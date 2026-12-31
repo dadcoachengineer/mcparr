@@ -746,6 +746,41 @@ label.inline {
 .spacer {
   flex: 1;
 }
+/* A footer that stays in the window while the dialog scrolls. The backdrop's room below the dialog
+   becomes the dialog's margin, so the footer sits on the window's edge, and a field that takes the
+   focus is scrolled clear of it. */
+.modal-backdrop:has(.pinned-footer) {
+  padding-bottom: 0;
+  scroll-padding-bottom: 14rem;
+}
+.pinned-footer {
+  margin-bottom: 48px;
+}
+.pinned-footer .modal-footer {
+  position: sticky;
+  bottom: 0;
+  background: var(--modal);
+  border-radius: 0 0 5px 5px;
+}
+/* Why a save failed, on lines of their own above the buttons. A long one scrolls. */
+.footer-error {
+  flex-basis: 100%;
+  max-height: 30vh;
+  overflow-y: auto;
+}
+.footer-error .error {
+  margin: 0;
+}
+/* A line of its own above the buttons. Empty, it stays for screen readers and takes no room. */
+.removal-warning {
+  flex-basis: 100%;
+}
+.removal-warning:empty {
+  position: absolute;
+}
+.removal-warning .warn-line {
+  margin: 0;
+}
 /* A form: each field on a row, its label in a column to the left of the input, and any hint
    under the input; stacked on a narrow screen. */
 .form {
@@ -1742,49 +1777,12 @@ button.danger {
   white-space: normal;
 }
 
-/* --- Settings, Changes: a list of switches, a change's under the switch of its kind ------------- */
+/* --- Settings, Changes: the box of what is on, then a drawer for each app ------------------------ */
 
-.opt-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.opt-row {
-  display: grid;
-  grid-template-columns: 44px minmax(0, 1fr);
-  align-items: start;
-  gap: 4px 12px;
-  padding: 10px 0;
-  border-top: 1px solid var(--border);
-}
-.opt-row:first-child {
-  border-top: 0;
-  padding-top: 0;
-}
-.opt-row.nested {
-  padding-left: 32px;
-}
-/* A row with a choice in its text and no switch beside it. */
-.opt-row.choice {
-  grid-template-columns: minmax(0, 1fr);
-}
-.opt-row.choice select {
-  display: block;
-  margin: 6px 0;
-}
-.opt-main {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
 .opt-title {
   margin-right: 8px;
   color: var(--text-strong);
   font-weight: 500;
-}
-.opt-title code {
-  margin-left: 4px;
-  color: var(--muted);
-  font-weight: 400;
 }
 .opt-sentence,
 .opt-state {
@@ -1796,11 +1794,130 @@ button.danger {
 .opt-state {
   color: var(--text);
 }
-.opt-main .warn {
-  max-width: 80ch;
-}
-.card h2.opt-heading {
+.top-box {
+  max-width: 1100px;
+  margin: 0 0 30px;
+  padding: 16px 20px;
+  border: 1px solid var(--border);
+  border-left-width: 4px;
+  border-radius: var(--radius);
+  background: var(--surface);
   overflow-wrap: anywhere;
+}
+.top-box.is-on {
+  border-left-color: var(--warning);
+}
+.top-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.top-title {
+  color: var(--text-strong);
+  font-size: 17px;
+}
+.top-line select {
+  min-width: 0;
+  max-width: 100%;
+}
+.all-off {
+  margin-left: auto;
+}
+.top-box p,
+.top-box ul {
+  margin: 10px 0 0;
+}
+.top-box p:empty,
+.top-box .error:empty {
+  margin: 0;
+}
+.top-box ul {
+  padding-left: 20px;
+}
+.top-box .notice {
+  margin: 10px 0 0;
+}
+.top-box .warn {
+  margin-top: 10px;
+  background: var(--surface-alt);
+}
+.change-apps {
+  max-width: 1100px;
+}
+.drawer-summary.change-summary {
+  grid-template-columns: 16px minmax(0, max-content) minmax(0, 1fr) max-content;
+}
+.change-summary .app-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.change-summary .app-tools {
+  grid-column: 4;
+}
+.flags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.flag {
+  color: var(--warning);
+  font-size: 13px;
+}
+/* What a closed part holds that asks to be looked at is said on its line. */
+.flag-moved,
+.flag-warning,
+.flag-error {
+  display: none;
+}
+.change-app:has(.moved) > summary .flag-moved,
+.advanced:has(.moved) > summary .flag-moved {
+  display: inline;
+}
+.change-app:has(.warn:not(.confirms), .app-note) > summary .flag-warning,
+.advanced:has(.warn) > summary .flag-warning {
+  display: inline;
+}
+.change-app:has(.field-error) > summary .flag-error,
+.advanced:has(.field-error) > summary .flag-error {
+  display: inline;
+  color: var(--error);
+}
+.change-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.change-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+}
+.change-row + .change-row {
+  border-top: 1px solid var(--border);
+}
+.change-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 8px;
+  font-size: 13px;
+}
+.change-who label.inline {
+  white-space: nowrap;
+}
+.change-notes {
+  grid-column: 2 / -1;
+}
+.change-notes .warn {
+  max-width: 80ch;
+  margin-top: 4px;
 }
 .advanced {
   margin: 0 0 24px;
@@ -1809,6 +1926,12 @@ button.danger {
   margin-bottom: 14px;
   color: var(--accent);
   cursor: pointer;
+}
+.advanced > summary > span {
+  margin-left: 10px;
+}
+.advanced > .name-list {
+  margin: 0 0 20px;
 }
 .form.settings .limit {
   display: block;
@@ -1949,8 +2072,37 @@ button.danger {
 }
 
 @media (width <= 720px) {
-  .opt-row.nested {
-    padding-left: 16px;
+  .all-off {
+    margin-left: 0;
+  }
+  .drawer-summary.change-summary {
+    grid-template-columns: 16px minmax(0, 1fr) max-content;
+  }
+  .drawer-summary.change-summary .app-name {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .drawer-summary.change-summary .app-tools {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .change-summary .flags {
+    grid-column: 2 / -1;
+    justify-content: flex-start;
+  }
+  .change-row {
+    grid-template-columns: 44px minmax(0, 1fr);
+  }
+  .change-who {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+  .change-notes {
+    grid-column: 1 / -1;
+  }
+  .change-who label.inline {
+    flex-wrap: wrap;
+    white-space: normal;
   }
 }
 
