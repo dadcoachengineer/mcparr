@@ -1006,3 +1006,20 @@ test("Needs attention says what is wrong in one plain sentence and keeps the cau
     ).toBeVisible();
   }
 });
+
+test("a check's name stays whole beside a long sentence", async ({ page }) => {
+  // Only "problem" rows, so that no longer name widens the column.
+  const rows = APP_SENTENCES.filter(([, state]) => state === "error");
+  await fakeHome(page, [
+    SETTLED(
+      rows.map(([name, state, detail]) => row(name, "radarr", { state, detail, version: null })),
+    ),
+  ]);
+  await logIn(page);
+  const checks = page
+    .getByRole("region", { name: "Needs attention" })
+    .getByText("problem", { exact: true });
+  await expect(checks).toHaveCount(rows.length);
+  const lines = await checks.evaluateAll((all) => all.map((one) => one.getClientRects().length));
+  expect(new Set(lines)).toEqual(new Set([1]));
+});

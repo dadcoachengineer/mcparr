@@ -43,9 +43,8 @@ since and data directory, so Status is gone from the sidebar.
   can't be reached, refused its login or has an address not yet confirmed, and the warnings an app
   gives of itself, three for each app and then one line for the rest, inside a list that scrolls so a noisy
   app cannot push the others away. Each row has the severity, the app, a short name for the check, the sentence, and
-  a link to the page where it is fixed. The section is gone when there is nothing. For an app that
-  isn't working the sentence says what to check, and gives MCParr's own words for a problem it has
-  no plainer sentence for. **Test** on an instance says the same.
+  a link to the page where it is fixed. The section is gone when there is nothing. **Test** on
+  an instance says the same as Home of an app that isn't working.
   A tool that is switched on and cannot be used until an option of its instance is filled in
   (#479) is listed last, labeled *Setup*, with the sentence `stack_health` gives (`incomplete`)
   and a link that opens the instance. It is no error and no warning of the app: the Warnings figure
