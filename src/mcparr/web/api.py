@@ -2008,7 +2008,16 @@ async def _test_instance(request: Request, state: WebState) -> Response:
             # The word Activity records for the same failures (mcparr.reasons), then the page's.
             why = f" [{result.reason}]" if result.reason else ""
             reason = f" ({mask_for_log(result.detail)})" if result.detail else ""
-            _log.info("instance %s tested: %s%s%s", plan.instance.name, result.state, why, reason)
+            # Debug where the "can't be reached" line of this very failure says it all (#688).
+            # That line is one a minute, so a Test whose own was only counted keeps this one.
+            _log.log(
+                logging.DEBUG if result.logged_down else logging.INFO,
+                "instance %s tested: %s%s%s",
+                plan.instance.name,
+                result.state,
+                why,
+                reason,
+            )
     finally:
         state.test_slots.release()
     return JSONResponse(

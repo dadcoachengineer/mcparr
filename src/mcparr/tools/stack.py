@@ -382,6 +382,9 @@ class ProbeResult:
     reason: str | None = None
     # What the app's own list held, as it wrote it; None if it was not asked for or not read.
     warnings: tuple[AppWarning, ...] | None = None
+    # The app could not be reached and the log's line for that failure was written
+    # (mcparr.outbound.down).
+    logged_down: bool = False
 
 
 async def run_probe(
@@ -402,6 +405,7 @@ async def run_probe(
     state: State = "ok"
     read = _Read()
     reason: str | None = None
+    logged_down = False
     try:
         with anyio.move_on_after(PROBE_DEADLINE_SECONDS):
             if warnings and kind.warnings is not None:
@@ -418,7 +422,7 @@ async def run_probe(
             if (waited := client.waiting_error()) is not None:
                 state, detail, reason = "error", waited.reason, reasons.WAITED
             else:
-                client.timed_out()
+                logged_down = client.timed_out().down_said
     except ServiceError as error:
         # A withheld or paused login, or an account that cannot log in as it is, is a known state
         # of the instance, not a failure to reach it.
@@ -428,6 +432,7 @@ async def run_probe(
         state = "error" if known else "unreachable"
         detail = error.reason if error.status is None else f"{error.reason} (HTTP {error.status})"
         reason = error.code
+        logged_down = error.down_said
     except (RequestNotAllowed, ValueError):
         state, detail, reason = "error", "unexpected response", reasons.INTERNAL
     except Exception as error:  # noqa: BLE001 - one odd instance must not hide the others
@@ -451,6 +456,7 @@ async def run_probe(
         detail,
         reason,
         None if read.warnings is None else tuple(read.warnings),
+        logged_down,
     )
 
 

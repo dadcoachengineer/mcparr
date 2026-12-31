@@ -273,6 +273,11 @@ async def test_a_probe_cut_by_its_deadline_is_one_line(
     )
     assert result.state == "unreachable"
     assert log.lines("warning") == ["Sonarr (shows): can't be reached: timed out"]
+    # What Test reads to leave out its own line (#688): only where the line was written.
+    assert result.logged_down
+    again = ServiceClient("shows", URL, kind.request_list)
+    counted = await stack.run_probe(dataclasses.replace(kind, probe=never), again, "shows")
+    assert (counted.state, counted.logged_down) == ("unreachable", False)
 
 
 async def test_a_call_cut_by_the_clients_deadline_is_one_line(tmp_path: Path) -> None:

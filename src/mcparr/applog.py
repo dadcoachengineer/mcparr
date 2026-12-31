@@ -374,15 +374,17 @@ class CoalescedLog:
         self._clock = clock
         self._last: dict[str, tuple[float, int]] = {}
 
-    def __call__(self, message: str) -> None:
+    def __call__(self, message: str) -> bool:
+        """Whether the line was written, and not only counted."""
         now = self._clock()
         logged = self._last.get(message)
         if logged is not None and now - logged[0] < self._seconds:
             self._last[message] = (logged[0], logged[1] + 1)
-            return
+            return False
         more = logged[1] if logged is not None else 0
         if more:
             self._logger.warning("%s (and %d more since the last such line)", message, more)
         else:
             self._logger.warning("%s", message)
         self._last[message] = (now, 0)
+        return True
