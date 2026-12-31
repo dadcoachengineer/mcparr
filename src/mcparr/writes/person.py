@@ -434,7 +434,8 @@ class PersonConfirms:
         return LEVEL_CHANGED if level is not question.binding.tier else None
 
     def _void(self, preview_id: str, turn: Turn, why: str, declared: tuple[Literal, ...]) -> Reply:
-        reply = Reply("refused", reasons.REFUSED, why)
+        reason = reasons.SWITCHED_OFF if why == TIME_LIMIT else reasons.REFUSED
+        reply = Reply("refused", reason, why)
         self._end(preview_id, "refused", detail=Reason.VOIDED.value)
         self._confirms.keep(turn, reply, declared)
         return reply

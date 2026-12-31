@@ -15,15 +15,18 @@ switch alone, so an action that a later release adds stays off.
 ``writes.enabled_until`` limits the main switch in time: a UTC time at which changes turn off, the
 other switches left as they are. Whether it has passed is asked of the clock each time the switch is
 read (:attr:`WriteSettings.enabled`), and an end once seen stays ended for this process, so a clock
-set back does not switch changes on again. One that cannot be read keeps changes off.
+set back does not switch changes on again. A quoted time that cannot be read keeps changes off. An
+impossible one without quotes (30 February, 24:00) is a YAML mistake: the whole file is refused
+before this reader sees it, as with any other.
 
-Nothing in the section stops a start (PRD rule R6). A ``model`` confirmer for an action that
+Nothing :func:`resolve` reads stops a start (PRD rule R6). A ``model`` confirmer for an action that
 cannot be delegated, a destructive one included, leaves the person to confirm, and a restart target
 that is the instance's own proxy is never restarted. Both are named as problems.
 """
 
 from __future__ import annotations
 
+import calendar
 import copy
 import hashlib
 import re
@@ -69,6 +72,9 @@ ENDED_VALUE: Final = "off at its time limit"
 ENDED_AT_LIMIT: Final = (
     "Allow changes turned off at its time limit. Turn it on again under Settings, Changes."
 )
+# What the journal says of a change that the end stopped between its row ``sending`` and its
+# request. No pause starts on it.
+NOT_SENT_AT_LIMIT: Final = f"not sent: {ENDED_AT_LIMIT.removesuffix('.')}"
 _UTC_TIME: Final = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d{1,6})?(Z|\+00:00)")
 # The end times this process has seen pass, and how many it has seen.
 _ENDED: set[float] = set()
@@ -154,12 +160,21 @@ def _utc_time(value: object) -> float | None:
             return None
     if not isinstance(value, datetime) or value.utcoffset() != timedelta(0):
         return None
-    return value.timestamp()
+    try:
+        # Whole seconds, counted as an integer: as a float, the last fraction of 9999 rounds up
+        # to the year 10000, which nothing can show.
+        until = float(calendar.timegm(value.utctimetuple()))
+        shown_time(until)
+    except (ValueError, OverflowError, OSError):
+        return None
+    return until
 
 
 def shown_time(until: float) -> str:
     """``until`` as a person reads it."""
-    return datetime.fromtimestamp(until, UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+    # Not strftime, which does not give every year four digits on every system.
+    shown = datetime.fromtimestamp(until, UTC).replace(tzinfo=None)
+    return f"{shown.isoformat(sep=' ')} UTC"
 
 
 @dataclass(frozen=True)

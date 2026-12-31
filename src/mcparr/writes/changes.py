@@ -541,15 +541,26 @@ class ChangeLog:
         if not settings.ended:
             return False
         with self._lock:
-            until = settings.policy()[_UNTIL]
+            new = settings.policy()
+            until = new[_UNTIL]
 
             def stands() -> bool:
+                # The end changes the switch and nothing else. Where the journal holds anything
+                # else that differs, another process recorded it since: a row from here would
+                # say that it was changed back, which nobody did.
                 stored = _read(self._db.writes_snapshot(busy=RECORD_WAIT_SECONDS))
-                return stored.get(_UNTIL) == until and current()
+                differ = {k for k in stored.keys() | new.keys() if stored.get(k) != new.get(k)}
+                return differ <= {_SWITCH} and current()
 
             if self._recorded.get(_UNTIL) != until or self._recorded.get(_SWITCH) is not True:
                 return False
-            return self.record(settings, current=stands)
+            try:
+                return self.record(settings, current=stands)
+            except (DatabaseError, sqlite3.Error) as error:
+                # stands() could not read the journal, also while a failed record was being set
+                # to wait. Nothing counts as recorded, so the next look tries again.
+                _log.debug("the end of the time limit is not recorded yet: %s", error)
+                return False
 
     def _row(
         self, conn: sqlite3.Connection, settings: WriteSettings, new: Policy, who: _Source

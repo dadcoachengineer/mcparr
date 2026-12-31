@@ -18,23 +18,25 @@ from mcp import Client
 from test_service import ARR, make_setup
 from test_stop import _Captured, _free_port, _write_server
 
-from mcparr import cli, yamlstrict
+from mcparr import cli, reasons, yamlstrict
 from mcparr.cli import tool_names
-from mcparr.config import Instance
+from mcparr.config import ConfigError, Instance
 from mcparr.credentials import open_credential_file
-from mcparr.db import Database
+from mcparr.db import Database, DatabaseError
 from mcparr.health import Health
 from mcparr.kinds import KINDS
+from mcparr.reload import Reloader
 from mcparr.service import McpService
 from mcparr.web import instances as inst
 from mcparr.web.instances import InstanceError
 from mcparr.web.writes import page_view, plan_patch, plan_writes, save_writes
+from mcparr.writes import limits, shipped
 from mcparr.writes import settings as write_settings
-from mcparr.writes import shipped
 from mcparr.writes.changes import ChangeLog
 from mcparr.writes.journal import Journal
+from mcparr.writes.limits import FAILURES
 from mcparr.writes.preview import TIME_LIMIT
-from mcparr.writes.settings import ENDED_AT_LIMIT, resolve
+from mcparr.writes.settings import ENDED_AT_LIMIT, NOT_SENT_AT_LIMIT, resolve
 from writes.arr_rig import ArrRig, switches
 from writes.confirm_rig import SEND, Held, at_read, confirmed, previewed, running
 from writes.person_rig import Hanging, make_rig, person_document, serving
@@ -99,6 +101,11 @@ def settings_rows(rig: Rig) -> list[tuple[str, object, object]]:
         for r in Journal(rig.db).rows()
         if r["event"] == "config"
     ]
+
+
+def activity_reasons(rig: Rig) -> list[str | None]:
+    """Why each refused call was refused, newest first."""
+    return [e.reason for e in rig.db.recent_activity() if e.outcome == "refused"]
 
 
 def lapse(clock: Clock) -> None:
@@ -603,6 +610,7 @@ async def test_a_yes_after_the_end_sends_nothing(
             person.answer()
     assert ENDED_AT_LIMIT in person_said(results[0])
     assert "pause" not in person_said(results[0])
+    assert activity_reasons(rig) == [reasons.SWITCHED_OFF]
     assert puts(rig) == 0
     assert refusals(rig) == [("refused", "voided")]
 
@@ -649,6 +657,7 @@ async def test_a_second_call_with_a_yes_after_the_end_sends_nothing(
         again = await client.reply(state)
     assert ENDED_AT_LIMIT in person_said(result), person_said(result)
     assert ENDED_AT_LIMIT in person_said(again)
+    assert set(activity_reasons(rig)[-2:]) == {reasons.SWITCHED_OFF}
     assert puts(rig) == 0
     assert refusals(rig) == [("refused", "voided")]
 
@@ -869,3 +878,308 @@ async def test_each_arr_action_is_held_to_the_limit(
     assert ENDED_AT_LIMIT in said(done), said(done)
     assert rig.apps[case.kind].writes == []
     assert [(r["event"], r["detail"]) for r in rig.rows()] == [("refused", "voided")]
+
+
+# --- the ends of what a time can be --------------------------------------------------------------
+
+UNTIL_WRITTEN = [
+    # written in config.yaml, shown to a person or None where it is unreadable, over already
+    ("'9999-12-31T23:59:59.999999Z'", "9999-12-31 23:59:59", False),
+    ("9999-12-31T23:59:59.999999Z", "9999-12-31 23:59:59", False),
+    ("9999-12-31 23:59:59.999999999+00:00", "9999-12-31 23:59:59", False),
+    ("'9999-12-31T23:59:59Z'", "9999-12-31 23:59:59", False),
+    ("'2099-01-01T00:00:00.999999Z'", "2099-01-01 00:00:00", False),
+    ("'1969-12-31T23:59:59.5Z'", "1969-12-31 23:59:59", True),
+    ("1969-07-01 00:00:00Z", "1969-07-01 00:00:00", True),
+    ("'0001-01-01T00:00:00Z'", "0001-01-01 00:00:00", True),
+    ("0001-01-01T00:00:00.000001Z", "0001-01-01 00:00:00", True),
+    ("'0000-01-01T00:00:00Z'", None, False),
+    ("'10000-01-01T00:00:00Z'", None, False),
+    ("'9999-12-31T24:00:00Z'", None, False),
+    ("0001-01-01T00:00:00+01:00", None, False),
+    ("9999-12-31T23:59:59-01:00", None, False),
+    ("9999-12-31", None, False),
+]
+
+
+def with_until(config: dict[str, Any], written_as: str) -> str:
+    """``config`` as YAML, with the end of the limit written as given."""
+    config = {**config, "writes": {**config["writes"], "enabled_until": "HERE"}}
+    text = yaml.safe_dump(config)
+    assert text.count("HERE") == 1
+    return text.replace("HERE", written_as)
+
+
+@pytest.mark.parametrize(("written_as", "shown", "over"), UNTIL_WRITTEN)
+def test_an_end_at_an_edge_is_read_and_shown(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: Clock,
+    written_as: str,
+    shown: str | None,
+    over: bool,
+) -> None:
+    rig = site(tmp_path, monkeypatch, clock)
+    text = with_until(document(SWITCHES), written_as)
+    (tmp_path / "config.yaml").write_text(text, encoding="utf-8")
+    settings = of(yamlstrict.load(text)["writes"])  # type: ignore[index]
+    rig.service.use(rig.load())
+    rig.record()
+    policy = settings.policy()
+    found = view(rig)
+    assert settings.enabled == (shown is not None and not over)
+    assert found["enabled"] == settings.enabled
+    if shown is None:
+        assert [p.split(":")[0] for p in settings.problems] == ["writes.enabled_until"]
+        assert "writes.enabled_until" not in policy
+        assert found["enabled_until"] is None
+    else:
+        assert not settings.problems
+        assert policy["writes.enabled_until"] == f"{shown} UTC"
+        assert found["enabled_until"] == shown.replace(" ", "T") + "Z"
+        assert found["time_limit_ended"] is over
+
+
+@pytest.mark.parametrize(
+    "written_as", [row[0] for row in UNTIL_WRITTEN if row[0] != "'9999-12-31T24:00:00Z'"]
+)
+async def test_the_server_starts_with_an_end_at_an_edge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock, written_as: str
+) -> None:
+    port = _free_port()
+    _write_server(tmp_path, port)
+    config = yaml.safe_load((tmp_path / "config.yaml").read_text())
+    config["writes"] = {"enabled": True}
+    (tmp_path / "config.yaml").write_text(with_until(config, written_as), encoding="utf-8")
+    monkeypatch.setattr(cli, "Server", _Captured)
+    monkeypatch.setattr(_Captured, "instances", [])
+    stop = anyio.Event()
+    async with anyio.create_task_group() as group:
+        group.start_soon(
+            functools.partial(cli.serve_http, tmp_path, kinds=KINDS, env={}, stop=stop)
+        )
+        with anyio.fail_after(30):
+            while not _Captured.instances or not _Captured.instances[0].started:
+                await anyio.sleep(0.01)
+        stop.set()
+
+
+def test_an_end_that_cannot_be_shown_is_unreadable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """As where a system gives no date for a time before 1970."""
+
+    def no_date(until: float) -> str:
+        raise OSError("no such date here")
+
+    monkeypatch.setattr(write_settings, "shown_time", no_date)
+    settings = of({**SWITCHES, "enabled_until": "1969-01-01T00:00:00Z"})
+    assert not settings.enabled
+    assert settings.until is None
+    assert [p.split(":")[0] for p in settings.problems] == ["writes.enabled_until"]
+
+
+# --- what is recorded by whom --------------------------------------------------------------------
+
+
+def test_the_end_has_a_row_of_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock
+) -> None:
+    rig = rig_of(tmp_path, monkeypatch, clock)
+    before = len(settings_rows(rig))
+    end = clock.now + HOUR
+    lapse(clock)
+    rig.reload(document(limited(end, {**SWITCHES, "instances": {}})))
+    ended, edited = settings_rows(rig)[before:]
+    assert ended == ("writes.enabled: on -> off at its time limit", "source: time limit", None)
+    assert f"writes.instances.{INSTANCE}." in edited[0]
+    assert edited[1:] == ("source: file", None)
+
+
+def action_off(clock: Clock) -> dict[str, Any]:
+    """The rig's settings with its action switched off, and the same end."""
+    return document(limited(clock.now + HOUR, {**SWITCHES, "instances": {}}))
+
+
+@pytest.mark.parametrize("who", ["the one that saved", "the other, once it has read the file"])
+def test_a_process_that_is_behind_records_no_change_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock, who: str
+) -> None:
+    rig = rig_of(tmp_path, monkeypatch, clock)
+    log = rig.service.change_log
+    assert log is not None
+    stale = rig.service.runtime.writes
+    other = another(rig)
+    assert other.record(stale)
+    rig.reload(action_off(clock))
+    before = settings_rows(rig)
+    assert f"writes.instances.{INSTANCE}." in before[-1][0]
+    lapse(clock)
+    assert not other.record_end(stale, lambda: True)
+    assert settings_rows(rig) == before
+    new = rig.load().writes
+    if who == "the one that saved":
+        assert log.record_end(new, lambda: True)
+    else:
+        assert other.record(new)
+        assert other.record_end(new, lambda: True) is False
+    log.record_end(new, lambda: True)
+    assert settings_rows(rig)[len(before) :] == [
+        ("writes.enabled: on -> off at its time limit", "source: time limit", None)
+    ]
+
+
+def test_a_process_that_read_the_save_records_its_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock
+) -> None:
+    rig = rig_of(tmp_path, monkeypatch, clock)
+    other = another(rig)
+    assert other.record(rig.service.runtime.writes)
+    rig.reload(action_off(clock))
+    new = rig.load().writes
+    assert other.record(new)
+    before = len(settings_rows(rig))
+    lapse(clock)
+    assert other.record_end(new, lambda: True)
+    assert len(settings_rows(rig)) == before + 1
+
+
+# --- the end between the row and the request ------------------------------------------------------
+
+
+async def test_the_end_right_before_the_send_starts_no_pause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock
+) -> None:
+    """Three times, as often as pauses a tool; then the same target is changed."""
+    rig = rig_of(tmp_path, monkeypatch, clock)
+    real = rig.service.journal.append_sending
+    stopping = True
+
+    def then_lapse(*args: Any, **kwargs: Any) -> int:
+        epoch = real(*args, **kwargs)
+        if stopping:
+            lapse(clock)
+        return epoch
+
+    monkeypatch.setattr(rig.service.journal, "append_sending", then_lapse)
+    async with running(rig) as c:
+        for _ in range(FAILURES):
+            result = await c.call(confirmed(await previewed(c)))
+            assert f"Nothing was sent: {ENDED_AT_LIMIT}" in said(result), said(result)
+            assert rig.db.recent_activity()[0].reason == reasons.SWITCHED_OFF
+            rig.reload(document(limited(clock.now + HOUR)))
+        stopping = False
+        result = await c.call(confirmed(await previewed(c)))
+    assert "The change was made." in said(result), said(result)
+    assert puts(rig) == 1
+
+
+@pytest.mark.parametrize(
+    ("event", "outcome", "detail", "stopped"),
+    [
+        ("settled", "failed", NOT_SENT_AT_LIMIT, True),
+        ("settled", "failed", f"{NOT_SENT_AT_LIMIT}; more that was read", True),
+        ("settled", "failed", "not sent: MCParr's settings changed", False),
+        ("settled", "failed", "the app refused the change", False),
+        ("settled", "failed", None, False),
+        ("settled", "drift", NOT_SENT_AT_LIMIT, False),
+        ("reconciled", "failed", NOT_SENT_AT_LIMIT, False),
+    ],
+)
+def test_only_an_end_stopped_at_the_limit_is_no_failure(
+    event: str, outcome: str, detail: str | None, stopped: bool
+) -> None:
+    row = limits._Row(1, 0.0, "a", event, outcome, "t", "tool", "local", "x", detail)
+    assert limits._stopped_at_the_limit(row) is stopped
+    assert limits._is_failure(row) is not stopped
+
+
+def test_turning_off_after_the_end_removes_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock
+) -> None:
+    rig = site(tmp_path, monkeypatch, clock)
+    save(rig, {"enabled": True, "duration": 3600})
+    lapse(clock)
+    save(rig, {"enabled": False})
+    assert written(rig)["enabled"] is False
+    assert "enabled_until" not in written(rig)
+    assert switch(rig) == (False, None, None, False)
+
+
+# --- a mistake in the file, and a journal that is not read ----------------------------------------
+
+
+def reloader_of(rig: Rig) -> Reloader:
+    return Reloader(rig.service.runtime, rig.load, rig.service.use, rig.health)
+
+
+@pytest.mark.parametrize(
+    "written_as",
+    [
+        "2027-02-30T18:00:00Z",
+        "2027-13-01T18:00:00Z",
+        "2027-01-31T24:00:00Z",
+        "2027-01-31T23:59:60Z",
+        "0000-01-01T00:00:00Z",
+    ],
+)
+def test_an_impossible_time_refuses_the_file_without_quotes_and_the_switch_with_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock, written_as: str
+) -> None:
+    rig = Rig(tmp_path, monkeypatch, config=document(SWITCHES))
+    reloader = reloader_of(rig)
+    path = tmp_path / "config.yaml"
+    path.write_text(with_until(document(SWITCHES), written_as), encoding="utf-8")
+    # A start reads the file with the same call, and a running server keeps what it had.
+    with pytest.raises(ConfigError, match="YAML"):
+        rig.load()
+    assert not reloader.check()
+    assert rig.service.runtime.writes.enabled
+    path.write_text(with_until(document(SWITCHES), f"'{written_as}'"), encoding="utf-8")
+    assert reloader.check()
+    writes = rig.service.runtime.writes
+    assert not writes.enabled
+    assert [p.split(":")[0] for p in writes.problems] == ["writes.enabled_until"]
+
+
+async def test_a_journal_that_is_not_read_at_the_end_is_tried_again(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: Clock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    rig = rig_of(tmp_path, monkeypatch, clock)
+    monkeypatch.setattr(cli, "LIMIT_LOOK_SECONDS", 0.001)
+    log = rig.service.change_log
+    assert log is not None
+    real = log._db.writes_snapshot
+    failing = True
+    reads = []
+
+    def snapshot(**kwargs: Any) -> str | None:
+        reads.append(1)
+        if failing:
+            raise DatabaseError("not read")
+        return real(**kwargs)
+
+    monkeypatch.setattr(log._db, "writes_snapshot", snapshot)
+    told = []
+
+    async def notify() -> None:
+        told.append(1)
+
+    monkeypatch.setattr(rig.service, "notify_tools_changed", notify)
+    before = len(settings_rows(rig))
+    lapse(clock)
+    assert not log.record_end(rig.service.runtime.writes, lambda: True)
+    async with anyio.create_task_group() as group:
+        group.start_soon(cli._watch_limit_forever, rig.service, tmp_path)
+        with anyio.fail_after(10):
+            while not told or len(reads) < 8:
+                await anyio.sleep(0.005)
+            assert len(settings_rows(rig)) == before
+            failing = False
+            while len(settings_rows(rig)) == before:
+                await anyio.sleep(0.005)
+        group.cancel_scope.cancel()
+    assert told == [1]
+    assert "was not looked at" not in caplog.text
+    assert len(settings_rows(rig)) == before + 1
