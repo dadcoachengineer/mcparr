@@ -14,6 +14,7 @@ from fake_kinds import FAKE_SERVICE_KINDS
 from test_service import ARR
 
 from mcparr.kinds import KINDS
+from mcparr.runtime import carry_changed
 from mcparr.web import instances
 from mcparr.writes.actions.sonarr import SET_MONITORED
 from mcparr.writes.classes import Confirmer
@@ -115,6 +116,7 @@ async def test_with_an_arr_alone_the_shipped_actions_give_the_tag_lists_and_take
         "readable": True,
         "allowed": [],
         "protected": [],
+        "refused": [],
     }
     assert "containers" not in answer
     status, answer = await save(site, {"tags": {"allowed": ["reviewed"]}})
@@ -140,6 +142,7 @@ async def test_with_qbittorrent_the_shipped_actions_give_the_tag_lists_and_take_
         "readable": True,
         "allowed": [],
         "protected": [],
+        "refused": [],
     }
     assert "containers" not in answer
     status, answer = await save(site, {"tags": {"allowed": ["reviewed"]}})
@@ -180,6 +183,101 @@ async def test_the_page_is_told_which_tag_stops_the_changes(tmp_path: Path) -> N
     )
 
 
+def with_a_login(tmp_path: Path, **writes: Any) -> Site:
+    """A site with an app whose user name and password MCParr stores."""
+    qbit = {
+        "name": "qbit",
+        "kind": "qbittorrent",
+        "url": "http://192.0.2.10:8080",
+        "credential": {"username": {"env": "QB_USER"}, "password": {"env": "QB_PASS"}},
+    }
+    docker = {"name": "dock", "kind": "docker", "url": "http://192.0.2.11:2375"}
+    kinds = {**KINDS_USED, "qbittorrent": KINDS["qbittorrent"], "docker": KINDS["docker"]}
+    env = {"QB_USER": "exname", "QB_PASS": "fake-qb-password-0000"}
+    return Site(tmp_path, kinds=kinds, instances=[qbit, docker], env=env, writes=writes)
+
+
+async def test_a_saved_name_with_a_stored_user_name_is_warned_of(tmp_path: Path) -> None:
+    site = with_a_login(
+        tmp_path,
+        tags={"allowed": ["exname-test", "reviewed"]},
+        docker={"dock": {"restartable": ["exname_app", "player"]}},
+    )
+    answer = await view(site)
+    assert answer["tags"]["refused"] == ["exname-test"]
+    assert answer["containers"][0]["refused"] == ["exname_app"]
+
+
+async def test_the_warning_comes_with_the_save_and_follows_the_stored_name(
+    tmp_path: Path,
+) -> None:
+    site = with_a_login(tmp_path)
+    assert (await view(site))["tags"]["refused"] == []
+    status, answer = await save(site, {"tags": {"allowed": ["exname-test", "othername"]}})
+    assert status == 200, answer
+    assert answer["tags"]["refused"] == ["exname-test"]
+    site.env["QB_USER"] = "othername"
+    # As a running server reloads: the old name is still held for a while.
+    site.service.use(carry_changed(site.service.runtime, site.load()))
+    assert (await view(site))["tags"]["refused"] == ["exname-test", "othername"]
+
+
+@pytest.mark.parametrize(
+    ("apps", "warned"),
+    [
+        (["sonarr"], ["Exname-picks"]),
+        (["qbittorrent"], []),
+        (["qbittorrent", "sonarr"], ["Exname-picks"]),
+    ],
+)
+async def test_a_tag_is_also_read_in_lower_case_where_an_app_stores_it_so(
+    tmp_path: Path, apps: list[str], warned: list[str]
+) -> None:
+    login = {"username": {"env": "QB_USER"}, "password": {"env": "QB_PASS"}}
+    every = {
+        "qbittorrent": {"url": "http://192.0.2.10:8080", "credential": login},
+        "sonarr": {"url": "http://192.0.2.10:8989", "credential": {"api_key": {"env": "ARR_KEY"}}},
+    }
+    instances: list[dict[str, Any]] = [{"name": kind, "kind": kind, **every[kind]} for kind in apps]
+    if "qbittorrent" not in apps:  # Sonarr has no user name: another app holds it.
+        other = {"url": "http://192.0.2.11:8080", "credential": login}
+        instances.append({"name": "other", "kind": "transmission", **other})
+    kinds = {**KINDS_USED, **{i["kind"]: KINDS[i["kind"]] for i in instances}}
+    env = {"QB_USER": "exname", "QB_PASS": "fake-qb-password-0000"}
+    site = Site(
+        tmp_path,
+        kinds=kinds,
+        instances=instances,
+        env=env,
+        writes={"tags": {"allowed": ["Exname-picks", "Reviewed"]}},
+    )
+    assert (await view(site))["tags"]["refused"] == warned
+
+
+async def test_no_warning_answers_a_guess_of_a_password(tmp_path: Path) -> None:
+    site = with_a_login(tmp_path)
+    status, answer = await save(site, {"tags": {"allowed": ["fake-qb-password-0000"]}})
+    assert status == 200, answer
+    assert answer["tags"]["refused"] == []
+
+
+async def test_no_warning_of_a_user_name_that_is_also_a_password(tmp_path: Path) -> None:
+    site = with_a_login(tmp_path, tags={"allowed": ["exname-test"]})
+    assert (await view(site))["tags"]["refused"] == ["exname-test"]
+    site.env["QB_PASS"] = "exname"
+    await site.reload()
+    assert (await view(site))["tags"]["refused"] == []
+
+
+async def test_the_warning_holds_nothing_stored_beyond_what_was_typed(tmp_path: Path) -> None:
+    site = with_a_login(tmp_path, tags={"allowed": ["EXNAME-test"]})
+    answer = await view(site)
+    assert answer["tags"]["refused"] == ["EXNAME-test"]
+    said = json.dumps(answer)
+    assert "exname" not in said
+    assert "fake-qb-password-0000" not in said
+
+
 async def test_the_lists_are_given_as_written_for_the_apps_that_read_them(
     tmp_path: Path, both: None
 ) -> None:
@@ -190,6 +288,7 @@ async def test_the_lists_are_given_as_written_for_the_apps_that_read_them(
         "actions": ["fakearr_tag"],
         "readable": True,
         **TAGS,
+        "refused": [],
     }
     assert answer["containers"] == [
         {
@@ -202,6 +301,7 @@ async def test_the_lists_are_given_as_written_for_the_apps_that_read_them(
             "actions": ["fakearr_restart"],
             "restart_actions": [],
             **BOXES,
+            "refused": [],
         }
     ]
 
@@ -415,6 +515,7 @@ async def test_tags_that_cannot_be_read_are_said_and_not_written_over(
         "readable": False,
         "allowed": [],
         "protected": [],
+        "refused": [],
     }
     before = held(tmp_path)
     rows = site.rows()

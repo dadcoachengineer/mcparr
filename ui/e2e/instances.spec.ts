@@ -108,7 +108,7 @@ test("editing keeps a stored value it never shows, and Test results are text", a
   await expect(value).toHaveAttribute("placeholder", "set; type to replace it");
 
   await dialog.getByRole("button", { name: "Test" }).click();
-  await expect(dialog.getByRole("status")).toHaveText(`Test: error: ${fake.testDetail}`);
+  await expect(dialog.getByRole("status")).toHaveText(`Test: ${fake.testDetail}`);
   await expect(dialog.locator("img")).toHaveCount(0);
 
   await dialog.getByRole("button", { name: "Save" }).click();
@@ -257,7 +257,7 @@ test("a Test of a changed address names it first, and confirms nothing", async (
   await dialog.getByLabel("URL").fill("http://198.51.100.9:8989");
   await expect(dialog.getByRole("note")).toContainText("http://198.51.100.9:8989");
   await dialog.getByRole("button", { name: "Test" }).click();
-  await expect(dialog.getByRole("status")).toHaveText("Test: error: unreachable");
+  await expect(dialog.getByRole("status")).toHaveText("Test: Can't reach it. Check the address and that it's running.");
   expect(fake.writes().map((call) => [call.method, call.path])).toEqual([
     ["POST", "instances/test"],
   ]);
@@ -629,6 +629,303 @@ test("Basic mode says how to remove an optional part already set", async ({ page
   // A required part cannot be removed, so it gets no such hint.
   await expect(dialog.getByText("API key is set.")).toHaveCount(0);
 });
+
+for (const mode of ["basic", "advanced"] as const) {
+  test(`a Save keeps an optional part already stored, in ${mode} mode`, async ({ page }) => {
+    const fake = new FakeInstances();
+    const credential = {
+      username: { source: "stored", set: true },
+      api_key: { source: "stored", set: true },
+    };
+    fake.instances = [{ ...SAVED, credential }];
+    await open(page, fake, mode);
+    const dialog = await edit(page);
+    await dialog.getByLabel("Friendly name").fill("Renamed");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toBeHidden();
+    expect(sent(fake, 0)["credential"]).toEqual({
+      username: { source: "stored" },
+      api_key: { source: "stored" },
+    });
+  });
+}
+
+// --- the warning before a stored login is removed (#682) ------------------------------------------
+
+const STORED = { source: "stored", set: true };
+
+function withStored(credential: Record<string, unknown>): FakeInstances {
+  const fake = new FakeInstances();
+  fake.instances = [{ ...SAVED, credential }];
+  return fake;
+}
+
+test("leaving a stored login out of a Save is said first, until it is undone", async ({ page }) => {
+  const fake = withStored({ username: STORED, api_key: STORED });
+  await open(page, fake);
+  const dialog = await edit(page);
+  // The live region is there before it says anything, or a screen reader may not hear it.
+  const region = dialog.locator(".removal-warning");
+  await expect(region).toHaveAttribute("aria-live", "polite");
+  await expect(region).toBeEmpty();
+  const save = dialog.getByRole("button", { name: "Save" });
+  await expect(save).not.toHaveAttribute("aria-describedby");
+
+  const source = dialog.getByRole("group", { name: "User name (optional)" }).getByLabel("Source");
+  await source.selectOption("none");
+  await expect(region).toHaveText("Saving removes the stored user name.");
+  await expect(save).toHaveAccessibleDescription("Saving removes the stored user name.");
+  await source.selectOption("stored");
+  await expect(region).toBeEmpty();
+  expect(fake.writes()).toEqual([]);
+
+  // No confirmation: the Save sends what was chosen.
+  await source.selectOption("none");
+  await save.click();
+  await expect(dialog).toBeHidden();
+  expect(sent(fake, 0)["credential"]).toEqual({ api_key: { source: "stored" } });
+});
+
+for (const source of ["env", "file"] as const) {
+  test(`a stored login changed to ${source} is said to be removed`, async ({ page }) => {
+    await open(page, withStored({ username: STORED, api_key: STORED }));
+    const dialog = await edit(page);
+    const region = dialog.locator(".removal-warning");
+    const key = dialog.getByRole("group", { name: "API key" }).getByLabel("Source");
+    await key.selectOption(source);
+    await expect(region).toHaveText("Saving removes the stored API key.");
+    await dialog
+      .getByRole("group", { name: "User name (optional)" })
+      .getByLabel("Source")
+      .selectOption(source);
+    await expect(region).toHaveText("Saving removes the stored user name and API key.");
+  });
+}
+
+test("a login that is not stored by MCParr is removed with no such warning", async ({ page }) => {
+  await open(page, withStored({ username: { source: "env", env: "FAKE_USER" }, api_key: STORED }));
+  const dialog = await edit(page);
+  await dialog
+    .getByRole("group", { name: "User name (optional)" })
+    .getByLabel("Source")
+    .selectOption("none");
+  await expect(dialog.locator(".removal-warning")).toBeEmpty();
+});
+
+for (const theme of ["dark", "light"] as const) {
+  test(`the removal warning is readable at 390 pixels, ${theme}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, withStored({ api_key: STORED }));
+    await page.evaluate((name) => (document.documentElement.dataset["theme"] = name), theme);
+    const dialog = await edit(page);
+    await dialog.getByRole("group", { name: "API key" }).getByLabel("Source").selectOption("env");
+    const warning = dialog.getByText("Saving removes the stored API key.");
+    await warning.scrollIntoViewIfNeeded();
+    await expect(warning).toBeInViewport({ ratio: 1 });
+    // On its own line, above the Save button.
+    const box = await warning.boundingBox();
+    const save = await dialog.getByRole("button", { name: "Save" }).boundingBox();
+    expect(box!.y + box!.height).toBeLessThanOrEqual(save!.y);
+    await page.screenshot({ path: testInfo.outputPath(`removal-${theme}.png`) });
+  });
+}
+
+// --- typing the other login replaces the stored one (#682) ----------------------------------------
+
+const EITHER = {
+  ...KIND,
+  credential_parts: [
+    { name: "username", label: "User name", required: false, secret: false },
+    { name: "password", label: "Password", required: false, secret: true },
+    { name: "api_key", label: "API key", required: false, secret: true },
+  ],
+  alternatives: [["username", "password"], ["api_key"]],
+};
+
+const PAIR_GONE = "Saving removes the stored user name and password.";
+const typed = (value: string) => ({ source: "stored", value });
+
+async function openEither(
+  page: Page,
+  credential: Record<string, unknown>,
+  mode: "basic" | "advanced" = "basic",
+) {
+  const fake = withStored(credential);
+  fake.kind = EITHER;
+  await open(page, fake, mode);
+  const dialog = await edit(page);
+  return { fake, dialog, line: dialog.locator(".removal-warning") };
+}
+
+test("a typed key replaces the stored user name and password, for Test and Save", async ({
+  page,
+}) => {
+  const { fake, dialog, line } = await openEither(page, { username: STORED, password: STORED });
+  const key = dialog.getByLabel("API key (optional)");
+  await key.fill(SECRET);
+  await expect(line).toHaveText(PAIR_GONE);
+  await key.fill("");
+  await expect(line).toBeEmpty();
+  await key.fill(SECRET);
+  await dialog.getByRole("button", { name: "Test" }).click();
+  await expect(dialog.getByRole("status")).toContainText("Test:");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  const only = { api_key: typed(SECRET) };
+  expect([sent(fake, 0)["credential"], sent(fake, 1)["credential"]]).toEqual([only, only]);
+});
+
+test("what was typed is always sent, also when it fits neither login", async ({ page }) => {
+  const { fake, dialog, line } = await openEither(page, { username: STORED, password: STORED });
+  await dialog.getByLabel("API key (optional)").fill(SECRET);
+  await dialog.getByLabel("User name (optional)").fill("fake-user");
+  await dialog.getByRole("button", { name: "Test" }).click();
+  await expect(dialog.getByRole("status")).toContainText("Test:");
+  await dialog.getByLabel("Password (optional)").fill("fake-password-0000");
+  // Both logins typed whole: neither replaces the other, and the server says which it takes.
+  await expect(line).toBeEmpty();
+  await dialog.getByRole("button", { name: "Test" }).click();
+  await expect.poll(() => fake.writes().length).toBe(2);
+  expect(sent(fake, 0)["credential"]).toEqual({
+    username: typed("fake-user"),
+    api_key: typed(SECRET),
+  });
+  expect(sent(fake, 1)["credential"]).toEqual({
+    username: typed("fake-user"),
+    password: typed("fake-password-0000"),
+    api_key: typed(SECRET),
+  });
+});
+
+test("a typed user name and password replace the stored key, and one of the two does not", async ({
+  page,
+}) => {
+  const { fake, dialog, line } = await openEither(page, { api_key: STORED });
+  await dialog.getByLabel("User name (optional)").fill("fake-user");
+  await expect(line).toBeEmpty();
+  await dialog.getByRole("button", { name: "Test" }).click();
+  await expect(dialog.getByRole("status")).toContainText("Test:");
+  await dialog.getByLabel("Password (optional)").fill("fake-password-0000");
+  await expect(line).toHaveText("Saving removes the stored API key.");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  expect(sent(fake, 0)["credential"]).toEqual({
+    username: typed("fake-user"),
+    api_key: { source: "stored" },
+  });
+  expect(sent(fake, 1)["credential"]).toEqual({
+    username: typed("fake-user"),
+    password: typed("fake-password-0000"),
+  });
+});
+
+test("typing drops no login that is read from a variable or a file", async ({ page }) => {
+  const env = { source: "env", env: "FAKE_KEY" };
+  const { fake, dialog, line } = await openEither(page, { api_key: env });
+  await dialog.getByLabel("User name (optional)").fill("fake-user");
+  await dialog.getByLabel("Password (optional)").fill("fake-password-0000");
+  await expect(line).toBeEmpty();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  expect((sent(fake, 0)["credential"] as Record<string, unknown>)["api_key"]).toEqual(env);
+});
+
+test("Show advanced keeps what the line said would be sent", async ({ page }) => {
+  const { fake, dialog, line } = await openEither(page, { username: STORED, password: STORED });
+  await dialog.getByLabel("API key (optional)").fill(SECRET);
+  const message = "Something about the login.";
+  const problem = { field: "credential", key: null, message };
+  fake.refuse = { status: 400, body: { error: message, field: "credential", problems: [problem] } };
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.locator(".field-error").filter({ hasText: message })).toBeFocused();
+  await dialog.getByRole("button", { name: "Show advanced" }).click();
+  for (const name of ["User name (optional)", "Password (optional)"]) {
+    await expect(dialog.getByRole("group", { name }).getByLabel("Source")).toHaveValue("none");
+  }
+  await expect(line).toHaveText(PAIR_GONE);
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  expect(sent(fake, 1)["credential"]).toEqual({ api_key: typed(SECRET) });
+});
+
+test("in the advanced view a typed key replaces nothing by itself", async ({ page }) => {
+  const stored = { username: STORED, password: STORED };
+  const { fake, dialog, line } = await openEither(page, stored, "advanced");
+  const key = dialog.getByRole("group", { name: "API key (optional)" });
+  await key.getByLabel("Source").selectOption("stored");
+  await key.getByLabel("Value").fill(SECRET);
+  await expect(line).toBeEmpty();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  expect(sent(fake, 0)["credential"]).toEqual({
+    username: { source: "stored" },
+    password: { source: "stored" },
+    api_key: typed(SECRET),
+  });
+});
+
+// The kind and the refusal are the real server's; its check writes and sends nothing.
+for (const [name, width, height] of [
+  ["qbittorrent", 1280, 720],
+  ["qbittorrent", 390, 844],
+  ["transmission", 1280, 720],
+  ["transmission", 390, 844],
+] as const) {
+  test(`${name}: a refused login is marked and in view at ${width}x${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const fake = withStored(
+      name === "qbittorrent" ? { username: STORED, password: STORED } : {},
+    );
+    await logIn(page);
+    const listed = (await (await page.request.get("api/v1/kinds")).json()) as {
+      kinds: { name: string }[];
+    };
+    const kind = listed.kinds.find((found) => found.name === name)!;
+    fake.kind = kind;
+    fake.instances = [{ ...fake.instances[0], kind: name, options: {} }];
+    const session = (await (await page.request.get("api/v1/session")).json()) as {
+      csrf_token: string;
+    };
+    const parts = name === "qbittorrent" ? ["username", "api_key"] : ["username"];
+    const answer = await page.request.post("api/v1/instances/check", {
+      headers: {
+        origin: new globalThis.URL(page.url()).origin,
+        "x-csrf-token": session.csrf_token,
+      },
+      data: {
+        saving: true,
+        instance: {
+          kind: name,
+          name: "probe",
+          url: URL,
+          options: {},
+          credential: Object.fromEntries(parts.map((part) => [part, typed("fake-value-0000")])),
+        },
+      },
+    });
+    const body = (await answer.json()) as Record<string, unknown>;
+    await fake.install(page);
+    await page.goto("./#/instances");
+    await page.reload();
+    const dialog = await edit(page);
+    await dialog.getByLabel("User name (optional)").fill("fake-user");
+    if (name === "qbittorrent") {
+      await dialog.getByLabel("API key (optional)").fill(SECRET);
+    }
+    fake.refuse = { status: answer.status(), body };
+    await dialog.getByRole("button", { name: "Save" }).click();
+    const message = String(body["error"]);
+    const note = dialog.locator(".field-error").filter({ hasText: message });
+    await expect(note).toBeFocused();
+    await expect(note).toBeInViewport({ ratio: 1 });
+    // Not under the footer that stays in the window.
+    const noteBox = (await note.boundingBox())!;
+    const footer = (await dialog.locator(".modal-footer").boundingBox())!;
+    expect(noteBox.y + noteBox.height).toBeLessThanOrEqual(footer.y);
+    await expect(dialog.getByRole("alert")).toContainText(message);
+    await expect(dialog.getByRole("alert")).toBeInViewport({ ratio: 1 });
+  });
+}
 
 // --- the kind picker (#102) ----------------------------------------------------------------------
 

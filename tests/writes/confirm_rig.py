@@ -70,8 +70,9 @@ def at_read(rig: Rig, number: int, then: Callable[[], None]) -> None:
 
 
 @contextlib.asynccontextmanager
-async def running(rig: Rig) -> AsyncIterator[Client]:
-    with anyio.fail_after(30):
+async def running(rig: Rig, *, within: float = 30) -> AsyncIterator[Client]:
+    """``within`` seconds in all: a hang fails, and a slow machine should not."""
+    with anyio.fail_after(within):
         async with rig.running() as c:
             await c.headers("local")
             yield c

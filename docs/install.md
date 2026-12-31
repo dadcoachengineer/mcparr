@@ -7,12 +7,12 @@ MCParr from another machine, and the command line.
 ## The container image
 
 Each release is published as `ghcr.io/dadcoachengineer/mcparr`, for `linux/amd64` and
-`linux/arm64`. It's tagged with its version (`0.8.0`), its minor version (`0.8`, which moves to that
+`linux/arm64`. It's tagged with its version (`0.8.1`), its minor version (`0.8`, which moves to that
 minor version's newest release) and `latest`. Each image carries a signed build provenance
 attestation, which the GitHub CLI checks:
 
 ```sh
-gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.8.0 --owner dadcoachengineer
+gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.8.1 --owner dadcoachengineer
 ```
 
 **Upgrading.** A minor-version tag never moves to the next minor version: to go from 0.5 to 0.6,
@@ -212,6 +212,10 @@ and the new ones off. Upgrade every MCParr process that shares a data folder tog
 the assistant confirm one of the new ones, even if you took it back, 0.7.1 asks you before every
 change until you remove that line under `writes.confirmers` in `config.yaml`. Its Changes page says
 so.
+
+0.8.1 uses the data folder of 0.8.0 as it is, and adds no setting. You can go between the two by
+changing the version. In 0.8.0 and older, saving an app can remove its stored login
+([0.8.1's notes](https://github.com/dadcoachengineer/mcparr/releases/tag/v0.8.1) say which apps).
 
 ## Upgrading to 0.7.0, and going back
 

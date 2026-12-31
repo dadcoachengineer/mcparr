@@ -1,0 +1,116 @@
+[
+  {
+    "cause": "connection refused",
+    "kind": "sonarr",
+    "state": "unreachable",
+    "detail": "unreachable"
+  },
+  {
+    "cause": "no answer",
+    "kind": "sonarr",
+    "state": "unreachable",
+    "detail": "timed out"
+  },
+  {
+    "cause": "no answer by the deadline",
+    "kind": "sonarr",
+    "state": "unreachable",
+    "detail": "timed out"
+  },
+  {
+    "cause": "dropped partway",
+    "kind": "sonarr",
+    "state": "unreachable",
+    "detail": "response interrupted"
+  },
+  {
+    "cause": "stopped partway",
+    "kind": "sonarr",
+    "state": "unreachable",
+    "detail": "response interrupted"
+  },
+  {
+    "cause": "body that cannot be decoded",
+    "kind": "sonarr",
+    "state": "unreachable",
+    "detail": "response interrupted"
+  },
+  {
+    "cause": "answer too large",
+    "kind": "sonarr",
+    "state": "unreachable",
+    "detail": "response too large"
+  },
+  {
+    "cause": "key refused",
+    "kind": "sonarr",
+    "state": "refused",
+    "detail": "request failed (HTTP 401)"
+  },
+  {
+    "cause": "request refused",
+    "kind": "sonarr",
+    "state": "refused",
+    "detail": "request failed (HTTP 403)"
+  },
+  {
+    "cause": "proxy refuses docker",
+    "kind": "docker",
+    "state": "refused",
+    "detail": "request failed (HTTP 403)"
+  },
+  {
+    "cause": "not found",
+    "kind": "sonarr",
+    "state": "error",
+    "detail": "request failed (HTTP 404)"
+  },
+  {
+    "cause": "app error",
+    "kind": "sonarr",
+    "state": "error",
+    "detail": "request failed (HTTP 500)"
+  },
+  {
+    "cause": "redirect",
+    "kind": "sonarr",
+    "state": "error",
+    "detail": "redirect refused (HTTP 302)"
+  },
+  {
+    "cause": "a web page",
+    "kind": "sonarr",
+    "state": "error",
+    "detail": "the answer is not in the expected shape: is the address right, or is a login page or a proxy in front of the app?"
+  },
+  {
+    "cause": "our own fault",
+    "kind": "sonarr",
+    "state": "error",
+    "detail": "unexpected response"
+  },
+  {
+    "cause": "login rejected, answered 200",
+    "kind": "qbittorrent",
+    "state": "refused",
+    "detail": "login rejected (HTTP 200)"
+  },
+  {
+    "cause": "login rejected, answered 401",
+    "kind": "qbittorrent",
+    "state": "refused",
+    "detail": "login rejected (HTTP 401)"
+  },
+  {
+    "cause": "login refused with 403",
+    "kind": "qbittorrent",
+    "state": "refused",
+    "detail": "login refused; the address may be banned (HTTP 403)"
+  },
+  {
+    "cause": "login answer not the app's",
+    "kind": "qbittorrent",
+    "state": "unreachable",
+    "detail": "unexpected login answer"
+  }
+]

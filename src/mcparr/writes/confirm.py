@@ -61,6 +61,7 @@ from mcparr.writes.preview import (
     MAY_HAVE_SENT_BEFORE,
     NOTHING,
     STOPPING,
+    TIME_LIMIT,
     UNSENDABLE,
     Call,
     Gate,
@@ -69,13 +70,15 @@ from mcparr.writes.preview import (
     Previews,
     Reply,
     Stop,
+    Unmade,
     authorization_of,
     declared_now,
     may_delegate,
     plan_words,
     refusal_words,
+    row_words,
 )
-from mcparr.writes.settings import WriteSettings
+from mcparr.writes.settings import NOT_SENT_AT_LIMIT, WriteSettings
 from mcparr.writes.spec import (
     ApplyResult,
     Change,
@@ -435,6 +438,8 @@ class Confirms:
                 if isinstance(found, Replay):
                     await self._previews.build_replay(call, found)
                     return self.replay(found)
+                if self._previews.lapsed(self._previews.kept.get(found.preview_id)):
+                    return await self._refuse_lapsed(call, binding, found)
                 # Left as it was: the code is not used by asking.
                 found.give_back()
         except (Stop, PreviewError):
@@ -448,6 +453,25 @@ class Confirms:
             )
             return Reply("error", reasons.INTERNAL, f"internal error. {MAY_HAVE_SENT_BEFORE}")
         return None
+
+    async def _refuse_lapsed(self, call: Call, binding: Binding, turn: Turn) -> Reply:
+        """A code from before the time limit, for an action that is no longer offered: it is used
+        up, nothing is sent and the journal says so."""
+        assert call.token_id is not None  # noqa: S101 - may_see
+        reply = Reply("refused", reasons.SWITCHED_OFF, TIME_LIMIT)
+        plan, attempt = turn.plan, turn.preview_id  # not to be read once the turn is over
+        turn.settle(_encoded(reply, "failed"))
+        with anyio.move_on_after(ROW_SECONDS, shield=True):
+            await self._previews.record(
+                call,
+                Reason.VOIDED,
+                call.token_id,
+                binding.tier,
+                plan=plan,
+                state=fingerprint(plan),
+                attempt=attempt,
+            )
+        return reply
 
     async def _binding(self, call: Call, arguments: ToolInput, *, record: bool = True) -> Binding:
         """What this call says it confirms. A refusal here says nothing of an earlier call.
@@ -568,6 +592,16 @@ class Confirms:
         """What is looked at before the target's lock: the guard, the preview's age, who confirms
         and the limits. ``person`` says a person's yes is what confirms; a code confirms nothing
         a person has to. A refusal uses the preview up."""
+        if self._previews.lapsed(kept):
+            await self._end(
+                call,
+                gate,
+                turn,
+                TIME_LIMIT,
+                reason=reasons.SWITCHED_OFF,
+                detail=Reason.VOIDED,
+                plan=turn.plan,
+            )
         await self._guard(call, gate, arguments, turn)
         if kept is None or _expired(gate, kept, person=person):
             await self._end(call, gate, turn, QUESTION_ENDED if person else ENDED)
@@ -653,7 +687,7 @@ class Confirms:
                 authorization=authorization_of(request),
             )
         except GuardRefused as found:
-            await self._end(call, gate, turn, f"Not allowed in {found.where}. {NOTHING}")
+            await self._end(call, gate, turn, str(found))
         call.guard_passed = True
 
     async def _locked(
@@ -679,6 +713,7 @@ class Confirms:
         except Stop as stop:
             reply = _proved(stop.reply)
             detail = Reason.AFTER_TOKEN
+            planned = row_words(stop.why, arguments) if isinstance(stop, Unmade) else None
             # A yes to a question that a reload or another level has overtaken: nothing failed,
             # and it is answered as any other voided question.
             if turn.needs_person:
@@ -689,6 +724,11 @@ class Confirms:
                     why = LEVEL_CHANGED
                 if why is not None:
                     reply, detail = Reply("refused", reasons.REFUSED, why), Reason.VOIDED
+                    planned = None
+            # The end of the time limit is the reason to give, whoever confirmed, and no failure.
+            if self._previews.lapsed(kept):
+                reply = Reply("refused", reasons.SWITCHED_OFF, TIME_LIMIT)
+                detail, planned = Reason.VOIDED, None
             await self._end(
                 call,
                 gate,
@@ -697,6 +737,18 @@ class Confirms:
                 outcome=reply.outcome,
                 reason=reply.reason,
                 detail=detail,
+                said=planned,
+            )
+        # The time limit can have run out while the app was read.
+        if self._previews.lapsed(kept):
+            await self._end(
+                call,
+                gate,
+                turn,
+                TIME_LIMIT,
+                reason=reasons.SWITCHED_OFF,
+                detail=Reason.VOIDED,
+                plan=turn.plan,
             )
         # A code never confirms a plan that needs a person, also where this one is the first to.
         needs = person_reasons(call.action, fresh)
@@ -718,7 +770,7 @@ class Confirms:
         try:
             expected, writes, read = await self._previews.request_of(call, gate, fresh)
         except GuardRefused as found:
-            await self._end(call, gate, turn, f"Not allowed in {found.where}. {NOTHING}")
+            await self._end(call, gate, turn, str(found))
         except Stop as stop:
             await self._end(call, gate, turn, stop.reply.text, outcome="error")
         look = _Look(lambda: self._why_not(change))
@@ -785,6 +837,9 @@ class Confirms:
         service = self._service
         if service.stopping:
             return "MCParr is stopping"
+        # By the clock, right before the request leaves: a send already under way is finished.
+        if self._previews.lapsed(change.kept):
+            return NOT_SENT_AT_LIMIT.removeprefix("not sent: ")
         if (
             service.runtime is not gate.runtime
             or service.change_log is None
@@ -1121,6 +1176,8 @@ class Confirms:
             why = (ended.detail or "").removeprefix("not sent: ")
             first = f"Nothing was sent: {why}{status}."
             reason = sender.code if sender.why is not None else reasons.REFUSED
+            if ended.detail == NOT_SENT_AT_LIMIT:
+                reason = reasons.SWITCHED_OFF
             if self._service.stopping:
                 reason = reasons.STOPPED
         # The action's own sentence for this status, where the change was not simply made.
@@ -1352,6 +1409,7 @@ class Confirms:
         detail: Reason = Reason.AFTER_TOKEN,
         plan: Plan | None = None,
         confirmed_by: str | None = None,
+        said: str | None = None,
     ) -> NoReturn:
         """Refuse the call that holds the turn: the code is used up, nothing was sent."""
         reply = Reply(outcome, reason, text)
@@ -1366,6 +1424,7 @@ class Confirms:
                 gate.tier,
                 plan=plan,
                 state=None if plan is None else fingerprint(plan),
+                said=said,
                 # A question to a person has its end under its own attempt, a limit's too.
                 attempt=turn.preview_id
                 if detail is Reason.AFTER_TOKEN or turn.needs_person

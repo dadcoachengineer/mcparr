@@ -9,6 +9,9 @@ interface ModalProps {
   children: ReactNode;
   // A function gets `leave`, which asks first where confirmClose says to.
   footer?: ReactNode | ((leave: () => void) => ReactNode);
+  // Keep the footer at the foot of the window while the dialog scrolls: for a long form whose
+  // footer says what a save would do or why it failed.
+  pinFooter?: boolean;
   // Ask before Escape discards what was typed or changed in it: for an edit form.
   guardEdits?: boolean;
   // Something was changed by a means that fires no change event, such as a row removed by its
@@ -57,6 +60,7 @@ export function Modal({
   onClose,
   children,
   footer,
+  pinFooter = false,
   guardEdits = false,
   changed = false,
   confirmClose = null,
@@ -136,7 +140,7 @@ export function Modal({
       {(typed || changed) && <UnsavedGuard />}
       <div
         ref={dialog}
-        className="modal"
+        className={pinFooter ? "modal pinned-footer" : "modal"}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

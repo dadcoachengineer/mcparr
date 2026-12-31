@@ -638,6 +638,24 @@ test("a tag is said to be protected exactly where the server would compare it so
   }
 });
 
+test("a saved name with a stored user name is warned of until it is taken out", async ({
+  page,
+}) => {
+  await fake(page, () => ({
+    ...LISTS,
+    tags: { ...LISTS.tags, refused: ["extra", "keep"] },
+    containers: LISTS.containers.map((one) => ({ ...one, refused: ["indexer"] })),
+  }));
+  const said = "May be refused, since it contains a user name MCParr stores";
+  const several = "May be refused, since each contains a user name MCParr stores: keep, extra.";
+  await expect(warnings(page)).toHaveText([several, `${said}: indexer.`]);
+  await expect(box(page, "Tags MCParr may change")).toHaveAccessibleDescription(
+    new RegExp(several.replace(".", "\\.")),
+  );
+  await box(page, "Tags MCParr may change").fill("keep");
+  await expect(warnings(page)).toHaveText([`${said}: keep.`, `${said}: indexer.`]);
+});
+
 test("lists that cannot be read are said and not offered to type over", async ({ page }) => {
   await fake(page, () => ({
     ...LISTS,
