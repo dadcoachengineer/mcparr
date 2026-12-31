@@ -114,7 +114,7 @@ function besideField(message: string): string {
 // What a list lets happen once it is saved, or a line under a list on what does nothing.
 interface Told {
   warning?: string | undefined;
-  // Of names that no change can use.
+  // Of names a change can be refused for.
   stuck?: string | undefined;
   notes?: string[] | undefined;
 }
@@ -201,11 +201,11 @@ const without = (names: string[], others: string[]): string[] =>
 const naming = (words: string, names: string[]): string | undefined =>
   names.length === 0 ? undefined : `${words}: ${names.join(", ")}.`;
 
-// The names still typed that the server refuses, of those it has read.
+// The names still typed that a change can be refused for, of those the server has read.
 function stuckNames(refused: string[] | undefined, now: string[]): string | undefined {
   const names = now.filter((name) => refused?.includes(name));
   const holds = names.length === 1 ? "it contains" : "each contains";
-  return naming(`Can't be used, since ${holds} a user name MCParr stores`, names);
+  return naming(`May be refused, since ${holds} a user name MCParr stores`, names);
 }
 
 const notes = (...lines: (string | undefined)[]): string[] =>

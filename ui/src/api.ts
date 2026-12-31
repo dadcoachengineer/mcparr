@@ -1140,7 +1140,7 @@ export interface ChangeTags {
   allowed: string[];
   protected: string[];
   // Saved names under allowed that hold a stored user name, as written or as an app stores them.
-  // Changes with them are refused, though another upper or lower case spelling can pass in an arr.
+  // A change that writes one so is refused; with other capitals it can pass in an arr.
   refused?: string[];
 }
 

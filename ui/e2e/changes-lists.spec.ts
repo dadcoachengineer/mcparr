@@ -646,8 +646,8 @@ test("a saved name with a stored user name is warned of until it is taken out", 
     tags: { ...LISTS.tags, refused: ["extra", "keep"] },
     containers: LISTS.containers.map((one) => ({ ...one, refused: ["indexer"] })),
   }));
-  const said = "Can't be used, since it contains a user name MCParr stores";
-  const several = "Can't be used, since each contains a user name MCParr stores: keep, extra.";
+  const said = "May be refused, since it contains a user name MCParr stores";
+  const several = "May be refused, since each contains a user name MCParr stores: keep, extra.";
   await expect(warnings(page)).toHaveText([several, `${said}: indexer.`]);
   await expect(box(page, "Tags MCParr may change")).toHaveAccessibleDescription(
     new RegExp(several.replace(".", "\\.")),

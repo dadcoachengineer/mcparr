@@ -311,21 +311,12 @@ a red heart). The page takes plain spaces and tabs off each line you type; a lin
 one tag, and the page says so. When a list changes, the Journal names what was added and what was
 removed.
 
-MCParr refuses a change whose text holds a password, key or user name that it stores, even where
-your lists allow the name. So a tag such as `alex-picks` can't be used if `alex` is the user name
-MCParr stores for an app. The answer says that the text may contain a user name, password or key
-that MCParr stores, and does not say which. The page warns you of a saved name under **Tags MCParr
-may change** or **May be restarted** that holds a stored user name. It does not warn of a stored
-password or key, since a warning would confirm a guess of one. So it does not warn where the same
-value is a stored user name and also a stored password or key.
-
-Sonarr, Radarr and Lidarr store a tag in lower case, so where you have one of them the page also
-warns of a name whose lower-case form holds a stored user name. MCParr also refuses values it holds
-only for a while, such as one typed into **Test** and not saved, or an app's login session.
-
-A user name you changed counts for as long as MCParr keeps removing the old value from answers: 30
-days unless `server.changed_credentials_held_days` says otherwise (see
-**Changed credentials** under [Instances](web-interface.md#instances)).
+MCParr can refuse a name that is on your lists: one that contains a user name, password or key it
+holds, such as the tag `alex-picks` where `alex` is the user name of an app. The answer names the
+possible causes and does not say which it was. The page warns you of a saved name that contains a
+stored user name, as you wrote it or in the lower case that Sonarr, Radarr and Lidarr use. It does
+not warn of a password or key, since that would confirm a guess. A user name you changed still
+counts for a while (see **Changed credentials** under [Instances](web-interface.md#instances)).
 
 If MCParr can't read the tag lists, it changes no tags. If it can't read a Docker instance's lists,
 it restarts nothing there. The page says which list and why, and you fix `config.yaml` to set them
