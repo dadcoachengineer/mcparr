@@ -787,20 +787,15 @@ def _set_containers(
     _keep(section, "docker", docker)
 
 
-def _set_main(
-    ws: Workspace,
-    section: dict[Any, Any],
-    top: Mapping[str, Any],
-    actions: Mapping[str, ActionSpec],
-) -> None:
+def _set_main(section: dict[Any, Any], top: Mapping[str, Any]) -> None:
     """The main switch and its time limit. A save that does not name the switch leaves both as
     they are. Turned on with a ``duration``, it gets an end that far from now, or none where the
-    duration is None. Turned on without one, a limit still running stays."""
+    duration is None. Turned on without one, an end still to come stays, whatever else in the
+    section keeps changes off."""
     if "duration" in top and top.get("enabled") is not True:
         raise _refuse("a duration goes with turning Allow changes on")
     if "enabled" not in top:
         return
-    before = _settings(ws.config, actions)
     _switch(section, "enabled", top["enabled"])
     if top["enabled"] is False:
         section.pop(UNTIL_KEY, None)
@@ -813,8 +808,10 @@ def _set_main(
         else:
             allowed = ", ".join(map(str, DURATIONS))
             raise _refuse(f"duration is one of {allowed} seconds, or null for no limit")
-    elif not (before.enabled and before.until is not None):
-        section.pop(UNTIL_KEY, None)
+    elif UNTIL_KEY in section:
+        alone = {"enabled": True, UNTIL_KEY: section[UNTIL_KEY]}
+        if not resolve(alone).enabled:
+            section.pop(UNTIL_KEY)
 
 
 def plan_patch(ws: Workspace, patch: object, actions: Mapping[str, ActionSpec]) -> dict[Any, Any]:
@@ -832,7 +829,7 @@ def plan_patch(ws: Workspace, patch: object, actions: Mapping[str, ActionSpec]) 
     if before is not None and not isinstance(before, Mapping):
         raise _refuse(_CANNOT_REPLACE)
     section: dict[Any, Any] = copy.deepcopy(dict(before or {}))
-    _set_main(ws, section, top, actions)
+    _set_main(section, top)
     kinds = {instance.name: instance.kind for instance in ws.config.instances}
     wanted = _asked(top.get("instances", {}), set(kinds), "instances")
     instances = _child(section, "instances") if wanted else {}

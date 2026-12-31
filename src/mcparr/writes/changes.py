@@ -558,7 +558,7 @@ class ChangeLog:
                 return self.record(settings, current=stands)
             except (DatabaseError, sqlite3.Error) as error:
                 # stands() could not read the journal, also while a failed record was being set
-                # to wait. Nothing counts as recorded, so the next look tries again.
+                # to wait. Where no row was written, the next look tries again.
                 _log.debug("the end of the time limit is not recorded yet: %s", error)
                 return False
 

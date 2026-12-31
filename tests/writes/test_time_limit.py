@@ -753,6 +753,22 @@ def test_a_save_beside_the_switch_leaves_the_end(
     assert switch(rig) == (True, None, None, False)
 
 
+@pytest.mark.parametrize("beside", [{"enabled": True, "from_later": 1}, {"enabled": False}])
+def test_turning_on_with_no_duration_keeps_an_end_still_to_come(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock, beside: dict[str, Any]
+) -> None:
+    """A key this version does not know, or the switch itself, keeps changes off: the end is no
+    less wanted for that."""
+    rig = site(tmp_path, monkeypatch, clock)
+    end = stamp(clock.now + HOUR)
+    text = yaml.safe_dump(document({**SWITCHES, "enabled_until": end, **beside}))
+    (tmp_path / "config.yaml").write_text(text, encoding="utf-8")
+    rig.service.use(rig.load())
+    assert not rig.service.runtime.writes.enabled
+    save(rig, {"enabled": True})
+    assert written(rig)["enabled_until"] == end
+
+
 def test_a_time_written_unquoted_survives_a_save(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock
 ) -> None:
