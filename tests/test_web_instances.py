@@ -1686,9 +1686,10 @@ async def test_a_save_with_no_value_keeps_each_stored_value(
         assert site.stored() == {previous: values}
 
 
+@pytest.mark.parametrize("name", ["main", "renamed"])
 @pytest.mark.parametrize("left_out", [True, False], ids=["not set", "env"])
 async def test_a_save_that_removes_a_stored_value_logs_its_label_alone(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, left_out: bool
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, left_out: bool, name: str
 ) -> None:
     site = Site(tmp_path, env={"FAKE_KEY": "fake-env-key-0000"}, kinds=KINDS)
     base = {"kind": "shelfmark", "name": "main", "url": URL, "options": {}}
@@ -1696,19 +1697,51 @@ async def test_a_save_that_removes_a_stored_value_logs_its_label_alone(
     after = {} if left_out else {"api_key": {"source": "env", "env": "FAKE_KEY"}}
     async with site.client() as c:
         await create(c, {**base, "credential": stored})
-        for credential in ({"api_key": {"source": "stored"}}, after):
+        for credential, to in (({"api_key": {"source": "stored"}}, "main"), (after, name)):
             caplog.clear()
             with caplog.at_level(logging.INFO, logger="mcparr"):
                 saved = await c.put(
                     "/api/v1/instances/main",
                     json={
                         "revision": await revision(c),
-                        "instance": {**base, "credential": credential},
+                        "instance": {**base, "name": to, "credential": credential},
                     },
                 )
             assert saved.status_code == 200, saved.text
             removed = [m for m in caplog.messages if "removed its stored" in m]
-            expected = f"instance main: the save removed its stored {part_label('api_key')}"
+            expected = f"instance {to}: the save removed its stored {part_label('api_key')}"
             assert removed == ([expected] if credential is after else [])
             assert SECRET not in caplog.text
     assert site.stored() == {}
+
+
+@pytest.mark.parametrize(
+    ("kind", "parts", "sentence"),
+    [
+        ("qbittorrent", (), "Give one credential: User name and Password, or API key."),
+        (
+            "qbittorrent",
+            ("username", "api_key"),
+            "Give one credential: User name and Password, or API key.",
+        ),
+        ("transmission", ("username",), "Give User name and Password together, or neither."),
+        ("threadfin", ("password",), "Give User name and Password together, or neither."),
+    ],
+)
+async def test_parts_that_do_not_go_together_are_marked_at_the_credential(
+    tmp_path: Path, kind: str, parts: tuple[str, ...], sentence: str
+) -> None:
+    site = Site(tmp_path, kinds=KINDS)
+    credential = {part: {"source": "stored", "value": "fake-value-0000"} for part in parts}
+    instance = {"kind": kind, "name": "main", "url": URL, "credential": credential, "options": {}}
+    async with site.client() as c:
+        checked = await c.post(
+            "/api/v1/instances/check", json={"instance": instance, "saving": True}
+        )
+        saved = await create(c, instance)
+    for answer in (checked, saved):
+        assert answer.status_code == 400, answer.text
+        assert answer.json()["field"] == "credential"
+        assert answer.json()["problems"] == [
+            {"field": "credential", "key": None, "message": sentence}
+        ]

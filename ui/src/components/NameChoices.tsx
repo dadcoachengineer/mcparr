@@ -35,7 +35,6 @@ interface Props {
     ref: (element: HTMLElement | null) => void;
     message: string | null;
     id: string;
-    alert: boolean;
   };
 }
 
@@ -227,7 +226,6 @@ export function NameChoices({
         <p
           className="field-error"
           id={problem.id}
-          role={problem.alert ? "alert" : undefined}
         >
           {problem.message}
         </p>

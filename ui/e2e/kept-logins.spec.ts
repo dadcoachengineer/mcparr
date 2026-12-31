@@ -35,6 +35,7 @@ function subsets(parts: string[]): string[][] {
 }
 
 // The sets the server takes. It is asked with its check, which writes and sends nothing.
+// A set it refuses has a problem at the credential.
 async function legalSets(page: Page, kind: RealKind): Promise<string[][]> {
   const session = (await (await page.request.get("api/v1/session")).json()) as Json;
   const headers = {
@@ -59,7 +60,9 @@ async function legalSets(page: Page, kind: RealKind): Promise<string[][]> {
     });
     expect([200, 400], `${kind.name}: the check answered`).toContain(answer.status());
     const { problems = [] } = (await answer.json()) as { problems?: { field: string }[] };
-    // Another refusal, such as of an option, comes only once the credential is accepted.
+    // A refusal that names no field could be of the credential, so it is not taken as accepted.
+    expect(answer.status() === 200 || problems.length > 0, `${kind.name}: fields named`).toBe(true);
+    // Another refusal, such as of an option, leaves the set of parts accepted.
     if (!problems.some((problem) => problem.field === "credential")) {
       legal.push(parts);
     }
@@ -111,8 +114,19 @@ function sourcesFor(parts: string[]): string[][] {
 
 async function casesFor(page: Page, kinds: RealKind[]): Promise<Case[]> {
   const cases: Case[] = [];
+  // Proof that the refused sets are left out, on the two kinds of rule there are.
+  const known: Record<string, string> = {
+    qbittorrent: "api_key | password+username",
+    transmission: " | password+username",
+  };
   for (const kind of kinds) {
-    for (const parts of await legalSets(page, kind)) {
+    const legal = await legalSets(page, kind);
+    if (kind.name in known) {
+      const sets = legal.map((parts) => [...parts].sort().join("+")).sort();
+      expect(sets.join(" | "), kind.name).toBe(known[kind.name]);
+      delete known[kind.name];
+    }
+    for (const parts of legal) {
       for (const sources of sourcesFor(parts)) {
         const name = `case-${String(cases.length).padStart(3, "0")}`;
         const made = parts.map((part, i) => [part, SOURCES[sources[i] ?? ""]!(part)] as const);
@@ -144,6 +158,7 @@ async function casesFor(page: Page, kinds: RealKind[]): Promise<Case[]> {
       }
     }
   }
+  expect(Object.keys(known), "kinds not seen").toEqual([]);
   return cases;
 }
 

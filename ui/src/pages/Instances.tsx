@@ -146,6 +146,29 @@ function removalWarning(
   return `Saving removes the stored ${all}.`;
 }
 
+// In the basic view, typing another login whole replaces the stored one (#682): the stored parts of
+// the other alternative that were not typed into are not set. Only stored parts: a variable or a
+// file is not dropped by typing, since the line above Save speaks of stored values only.
+function replaceTyped(kind: Kind, sources: Record<string, SourceForm>): Record<string, SourceForm> {
+  const typed = (name: string): boolean =>
+    sources[name]?.source === "stored" && sources[name].value.trim() !== "";
+  const alternatives = kind.alternatives ?? [];
+  // With both typed whole, neither is left untouched below, and the server says which it takes.
+  const whole = alternatives.find((parts) => parts.every(typed));
+  if (whole === undefined) {
+    return sources;
+  }
+  const others = new Set(alternatives.flat().filter((name) => !whole.includes(name)));
+  return Object.fromEntries(
+    Object.entries(sources).map(([name, form]) => [
+      name,
+      others.has(name) && form.source === "stored" && form.value === ""
+        ? { ...form, source: "none" as const }
+        : form,
+    ]),
+  );
+}
+
 function sourceDraft(form: SourceForm): SourceDraft | null {
   switch (form.source) {
     case "none":
@@ -543,8 +566,6 @@ export interface Mark {
   describedBy: string | undefined;
   message: string | null;
   id: string;
-  // The one sentence that is an alert: when it is the only wrong field.
-  alert: boolean;
 }
 
 // Where a refusal's field stands: a place per input. A credential part or an option the server
@@ -587,6 +608,13 @@ function InstanceEditor({
       fields.map((field) => [field.name, initialValue(field, instance?.options ?? {})]),
     ),
   );
+  // What a Save or a Test sends, and what the line above Save speaks of.
+  const meant = advanced ? sources : replaceTyped(kind, sources);
+  // The advanced view shows each source, so it starts from what the basic view would have sent.
+  const showAdvanced = (): void => {
+    setSources(meant);
+    onShowAdvanced();
+  };
   // Options the administrator changed; the rest are sent back exactly as the instance has them.
   const [touched, setTouched] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
@@ -599,7 +627,7 @@ function InstanceEditor({
   const [friendlyProblem, setFriendlyProblem] = useState<string | null>(null);
   const nameError = useId();
   // The fields the server refused, other than the two names, which have their own marks above; where
-  // the focus goes; and the line that counts them where there are two or more.
+  // the focus goes; and the line said where a refusal is of fields changed since it was asked.
   const [containerNames, setContainerNames] = useState<string[] | null>(null);
   const [problems, setProblems] = useState<
     { place: string; message: string }[]
@@ -624,7 +652,6 @@ function InstanceEditor({
       describedBy: found !== undefined ? id : undefined,
       message: found?.message ?? null,
       id,
-      alert: wrong === 1,
     };
   };
   const clearPlace = (place: string): void =>
@@ -672,20 +699,13 @@ function InstanceEditor({
       return;
     }
     const direct = refs.current.get(focusAt.place);
-    const group =
-      focusAt.place === "credential:"
-        ? kind.credential_parts[0]?.name
-        : undefined;
     const target =
       direct ??
-      (group !== undefined
-        ? refs.current.get(`credential:${group}`)
-        : undefined) ??
       (focusAt.place === "option:"
         ? refs.current.get(`option:${fields[0]?.name ?? ""}`)
         : undefined);
     target?.focus();
-  }, [focusAt, advanced, kind, fields]);
+  }, [focusAt, advanced, fields]);
   const [result, setResult] = useState<TestResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -696,7 +716,7 @@ function InstanceEditor({
   function draft(): { built: InstanceDraft; faults: Fault[] } {
     const credential: Record<string, SourceDraft> = {};
     for (const part of kind.credential_parts) {
-      const form = sources[part.name];
+      const form = meant[part.name];
       const source = form === undefined ? null : sourceDraft(form);
       if (source !== null) {
         credential[part.name] = source;
@@ -887,7 +907,6 @@ function InstanceEditor({
     setNameProblem(named);
     setFriendlyProblem(friendlyMessage);
     setProblems(placed);
-    setSummary(count > 1 ? `${count} fields need a change.` : null);
     const places = new Set([
       ...placed.map((item) => item.place),
       ...(named !== null ? ["name"] : []),
@@ -938,7 +957,7 @@ function InstanceEditor({
   // by hand. Null if nothing is sent or nothing is new.
   function newAddress(): { address: string; saved: boolean; unconfirmed: boolean } | null {
     const target = originOf(url);
-    const sends = kind.credential_parts.some((part) => (sources[part.name]?.source ?? "none") !== "none");
+    const sends = kind.credential_parts.some((part) => (meant[part.name]?.source ?? "none") !== "none");
     if (!kind.url_required || target === null || !sends) {
       return null;
     }
@@ -949,7 +968,7 @@ function InstanceEditor({
       name.trim() === instance.name &&
       target === originOf(instance.url ?? "") &&
       kind.credential_parts.every((part) => {
-        const now = sources[part.name];
+        const now = meant[part.name];
         const was = sourceForm(instance, part);
         return now !== undefined && SAME_SOURCE.every((key) => now[key] === was[key]);
       });
@@ -979,8 +998,13 @@ function InstanceEditor({
   };
 
   const sending = mark("url").invalid ? null : newAddress();
-  const removal = removalWarning(kind, instance, sources);
+  const removal = removalWarning(kind, instance, meant);
   const removalId = useId();
+  // What is wrong with the fields, said beside Save: it follows the marks, so it goes as they do.
+  const fieldLine =
+    wrong > 1
+      ? `${wrong} fields need a change.`
+      : (nameProblem?.message ?? friendlyProblem ?? problems[0]?.message ?? summary);
   const footer = (
     <>
       {/* There before it says anything, so that a screen reader hears it arrive. */}
@@ -991,6 +1015,12 @@ function InstanceEditor({
           </p>
         )}
       </div>
+      {(error !== null || fieldLine !== null) && (
+        <div className="footer-error" role="alert">
+          {error !== null && <p className="error">{error}</p>}
+          {fieldLine !== null && <p className="error">{fieldLine}</p>}
+        </div>
+      )}
       {original !== null &&
         (confirmDelete ? (
           <>
@@ -1038,10 +1068,10 @@ function InstanceEditor({
       title={original === null ? `Add ${kind.title}` : `Edit ${instance?.label ?? original}`}
       onClose={onClose}
       footer={footer}
+      pinFooter
       guardEdits
       changed={rowsChanged}
     >
-      <ErrorNote message={error} />
       <form id="instance-form" className="form" noValidate onSubmit={save}>
         <label>
           Friendly name
@@ -1078,7 +1108,6 @@ function InstanceEditor({
           <p
             className="field-error"
             id={friendlyError}
-            role={wrong === 1 ? "alert" : undefined}
           >
             {friendlyProblem}
           </p>
@@ -1106,7 +1135,6 @@ function InstanceEditor({
           <p
             className="field-error"
             id={nameError}
-            role={wrong === 1 ? "alert" : undefined}
           >
             {nameProblem.message}
             {nameProblem.suggestion !== null && (
@@ -1164,7 +1192,11 @@ function InstanceEditor({
             .
           </p>
         )}
-        <FieldNote mark={mark("credential:")} />
+        <FieldNote
+          mark={mark("credential:")}
+          takesFocus
+          onShowAdvanced={advanced ? undefined : showAdvanced}
+        />
         {kind.credential_parts.map((part) => {
           const form = sources[part.name];
           const here = mark(`credential:${part.name}`);
@@ -1177,7 +1209,7 @@ function InstanceEditor({
                 onChange={setSource}
                 mark={here}
                 onShowAdvanced={() => {
-                  onShowAdvanced();
+                  showAdvanced();
                   setFocusAt({
                     place: `credential:${part.name}`,
                     round: Date.now(),
@@ -1286,13 +1318,13 @@ function InstanceEditor({
         {hiddenProblems.map((problem) => {
           const here = mark(problem.place);
           return (
-            <p key={problem.place} className="field-error" id={here.id} role={here.alert ? "alert" : undefined}>
+            <p key={problem.place} className="field-error" id={here.id}>
               {here.message}{" "}
               <button
                 type="button"
                 className="link-button"
                 onClick={() => {
-                  onShowAdvanced();
+                  showAdvanced();
                   setFocusAt({ place: problem.place, round: Date.now() });
                 }}
               >
@@ -1388,7 +1420,6 @@ function InstanceEditor({
           )}
         </div>
       )}
-      <ErrorNote message={summary} />
       {result !== null && (
         <p className={`test-result test-${result.state}`} role="status">
           Test: {result.state}
@@ -1423,15 +1454,34 @@ interface OptionProps {
 }
 
 // The sentence under a wrong field, in the style the names use: tied to the field by its id, which
-// the field's aria-describedby names. It is an alert only where it is the one wrong field.
-function FieldNote({ mark }: { mark: Mark }): ReactNode {
+// the field's aria-describedby names. The alert is beside Save, so this one is none.
+// One that is about no single input takes the focus itself, which scrolls it into view, and in the
+// basic view offers the advanced one.
+function FieldNote({
+  mark,
+  takesFocus = false,
+  onShowAdvanced,
+}: {
+  mark: Mark;
+  takesFocus?: boolean;
+  onShowAdvanced?: (() => void) | undefined;
+}): ReactNode {
   return mark.message === null ? null : (
     <p
       className="field-error"
       id={mark.id}
-      role={mark.alert ? "alert" : undefined}
+      ref={takesFocus ? mark.ref : undefined}
+      tabIndex={takesFocus ? -1 : undefined}
     >
       {mark.message}
+      {onShowAdvanced !== undefined && (
+        <>
+          {" "}
+          <button type="button" className="link-button" onClick={onShowAdvanced}>
+            Show advanced
+          </button>
+        </>
+      )}
     </p>
   );
 }
@@ -1466,7 +1516,6 @@ function BasicPart({
           <p
             className="field-error"
             id={mark.id}
-            role={mark.alert ? "alert" : undefined}
           >
             {mark.message}{" "}
             <button

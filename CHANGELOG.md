@@ -21,6 +21,8 @@ heading to the next, as the notes of that version's GitHub Release.
   that MCParr stores, or characters or a size it does not accept, so your allowed lists may not be
   the cause
   ([#678](https://github.com/dadcoachengineer/mcparr/issues/678)).
+- In an app's form, why a save failed now shows beside **Save**, and the buttons stay in view as
+  you scroll.
 
 **Fixed:**
 

@@ -211,11 +211,12 @@ The Instances page edits `config.yaml` and the credential file for you.
 - **A wrong field is marked where it is** (#558). When Save or Test is refused, each field that is
   wrong gets a red border and its sentence under it, and the focus goes to the first one in the
   page's order (address, credential, options). A screen reader is told which field is invalid and
-  reads its sentence with it. Where one field is wrong its sentence is the alert; where several
-  are, a line says how many need a change. A mark goes when its field is changed. A problem that
-  belongs to no field stands at the top of the form. A refusal that
-  arrives after you changed a field leaves that field alone; if every field it names has changed,
-  one line at the foot says "The form has changed since: save again." The browser's own checks are off on this form, so its
+  reads its sentence with it. A mark goes when its field is changed. In an app's form, why it
+  failed is also said beside **Save**: the field's sentence, or how many fields need a change. A
+  problem that belongs to no field is said there too. That foot of the form stays in the window as
+  you scroll. A refusal that arrives after you changed a field leaves that field alone; if every
+  field it names has changed, the line says "The form has changed since: save again." The
+  browser's own checks are off on this form, so its
   bubble never stands in for a sentence of ours. One wrong field does not hide another: a wrong or
   taken id, a blank credential and a value the page cannot read are marked by the same press. Where
   the page cannot read a value, it asks MCParr what else is wrong; that check writes nothing and
@@ -223,7 +224,7 @@ The Instances page edits `config.yaml` and the credential file for you.
   well as a number, and names it as the page labels it. Two checks can still come later. With no
   list of allowed origins, the default one is made from the port, so this page's origin is checked
   once the port is right. An environment variable or a file that a credential names is read only
-  once the rest of the form is right, and what is wrong there stands at the top of the form. A
+  once the rest of the form is right, and what is wrong there is said beside **Save**. A
   credential that comes from an environment
   variable or a file has no box in the basic view, so its sentence has a **Show advanced** button.
   When the address is refused the form does not say where Test would send the credential. The
@@ -285,10 +286,12 @@ The Instances page edits `config.yaml` and the credential file for you.
 - **Show advanced** (remembered in the browser) lets you choose where each credential comes from:
   stored by MCParr, an environment variable, a file, or not set. The basic form shows one field per
   credential. Either way, `config.yaml` accepts every source.
-- **A save keeps a stored login** you didn't touch. To remove one, turn on **Show advanced** and set
-  its **Source** to **Not set**. A change to an environment variable or a file removes it too. The
-  page warns you before such a save. To change qBittorrent from a user name and password to an API
-  key, or back, set the old one to **Not set**.
+- **A save keeps a stored login** you didn't touch. To remove an optional one, turn on **Show
+  advanced** and set its **Source** to **Not set**. A required login can't be removed. A change to
+  an environment variable or a file removes the stored value too. The page warns you before such a
+  save. To change qBittorrent from a user name and password to an API key, or back, type the new
+  one. Saving replaces the stored one. If the old one comes from an environment variable or a file,
+  use **Show advanced** and set it to **Not set**.
 
 **Saving.** Each change is checked the way a start would check it before it's written, and the
 previous file is kept as `config.yaml.bak`. Saving rewrites `config.yaml`, so **comments in it are
