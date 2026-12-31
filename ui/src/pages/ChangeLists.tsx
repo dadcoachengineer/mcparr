@@ -71,7 +71,7 @@ interface Words {
   hint: string;
 }
 
-const TAG_WORDS: Record<TagList, Words> = {
+export const TAG_WORDS: Record<TagList, Words> = {
   allowed: {
     label: "Tags MCParr may change",
     hint:
@@ -86,7 +86,7 @@ const TAG_WORDS: Record<TagList, Words> = {
   },
 };
 
-const CONTAINER_WORDS: Record<ContainerList, Words> = {
+export const CONTAINER_WORDS: Record<ContainerList, Words> = {
   restartable: {
     label: "May be restarted",
     hint: "MCParr restarts only these. Empty: MCParr restarts nothing.",

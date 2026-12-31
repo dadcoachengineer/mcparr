@@ -646,7 +646,7 @@ test("a change of settings is in the Changes page's words", async ({ page }) => 
   const config = ENTRIES[2]!;
   const plan = [
     "writes.instances.sonarr.local: not set -> on",
-    "writes.confirmers.sonarr_search: not set -> model",
+    "writes.confirmers.sonarr_set_monitored: not set -> model",
     "writes.tags.allowed: added kids",
     "writes.tags.protected: every tag -> listed names",
     "writes.docker.box.restartable: added web",
@@ -668,7 +668,7 @@ test("a change of settings is in the Changes page's words", async ({ page }) => 
   await entries.first().locator("summary").click();
   await expect(entries.first().locator(".drawer-body dd > div")).toHaveText([
     "Shows, local changes: off -> on",
-    "Who confirms, sonarr_search: A person -> The assistant",
+    "Who confirms, sonarr_set_monitored: A person -> The assistant",
     "Tags MCParr may change: added kids",
     "Protected tags: every tag -> listed names",
     "May be restarted on Server: added web",
@@ -679,6 +679,59 @@ test("a change of settings is in the Changes page's words", async ({ page }) => 
   await expect(entries.first()).not.toContainText("source: web");
   await entries.nth(1).locator("summary").click();
   await expect(entries.nth(1)).toContainText("source: web");
+});
+
+test("a name or a key the page doesn't expect never blanks the Journal", async ({ page }) => {
+  const config = ENTRIES[2]!;
+  const keys = [
+    "writes.docker.box.restartable",
+    "writes.docker.nas.lan.essential",
+    "writes.docker.box.constructor",
+    "writes.docker.box.paused",
+    "writes.instances.constructor.local",
+    "writes.instances.__proto__.local",
+    "writes.instances.blank.local",
+    "writes.instances.box.local.extra",
+    "writes.limits.constructor",
+    "writes.limits.constructor.per_hour",
+    "writes.limits.local.per_week",
+    "writes.confirmers.constructor",
+    "constructor",
+    "__proto__",
+  ];
+  const plan = [...keys.map((key) => `${key}: not set -> on`), "writes.enabled", ""].join("; ");
+  const odd = {
+    ...config,
+    steps: [{ ...config.steps[0]!, instance: "toString", plan }],
+  };
+  const empty = { ...config, id: 9, steps: [{ ...config.steps[0]!, plan: null, detail: null }] };
+  await fakeJournal(page, {
+    ...JOURNAL,
+    entries: [odd, empty],
+    labels: { box: "Server v2.1", "nas.lan": "a.b.c", blank: "" },
+  });
+  await logIn(page, "/journal");
+  const entries = page.locator(".drawer");
+  await expect(entries).toHaveCount(2);
+  await entries.first().locator("summary").click();
+  await expect(entries.first().locator(".drawer-body dd > div")).toHaveText([
+    "May be restarted on Server v2.1: not set -> on",
+    "Never restart on a.b.c: not set -> on",
+    "writes.docker.box.constructor: not set -> on",
+    "writes.docker.box.paused: not set -> on",
+    "constructor, local changes: off -> on",
+    "__proto__, local changes: off -> on",
+    "blank, local changes: off -> on",
+    "writes.instances.box.local.extra: not set -> on",
+    "writes.limits.constructor: not set -> on",
+    "writes.limits.constructor.per_hour: not set -> on",
+    "writes.limits.local.per_week: not set -> on",
+    "Who confirms, constructor: A person -> on",
+    "constructor: not set -> on",
+    "__proto__: not set -> on",
+    "writes.enabled",
+    "",
+  ]);
 });
 
 test("one entry for each change opens to its steps, by keyboard", async ({ page }) => {

@@ -498,7 +498,7 @@ for changes, and token levels changed in this interface. A fresh install's journ
 
 The newest entry is first, with **Load older entries** below and filters by event and by **Needs a
 look**. An entry opens to its steps, with the values as they were stored, masked. A change of
-settings is shown with the names on the Changes page, where the page has them. **Check the
+settings names switches, lists and limits as the Changes page does; an action is named by its tool. **Check the
 journal** reads the whole record and says whether it holds together. **I've looked at it** marks a
 change whose outcome is not known. It changes nothing in the app. After a backup was restored on
 purpose, the page has a button to say so. An altered or damaged journal has no repair here: restore

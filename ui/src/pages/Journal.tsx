@@ -18,7 +18,7 @@ import { Ago } from "../components/Ago";
 import { InstanceName } from "../components/InstanceName";
 import { ErrorNote, PageToolbar } from "../components/Layout";
 import { TIER_NAMES, TIERS } from "../token";
-import { listName } from "./ChangeLists";
+import { CONTAINER_WORDS, TAG_WORDS } from "./ChangeLists";
 import { classWords, limitWords } from "./Changes";
 
 // The journal: every change sent to an app, refused or asked about, and every change of what may
@@ -99,9 +99,21 @@ const BEHIND = "writes.instance_is.";
 const CLASS_KEY = /^writes\.instances\.(.+)\.(local|external|indexer|destructive)$/;
 const ACTION_KEY = /^writes\.instances\.(.+)\.actions\.([a-z0-9_]+)$/;
 const CONFIRMER_KEY = /^writes\.confirmers\.([a-z0-9_]+)$/;
-const LIST_KEY = /^writes\.(tags\.(?:allowed|protected)|docker\.(.+)\.(?:restartable|safe_to_bounce|essential))$/;
+const TAGS_KEY = /^writes\.tags\.(allowed|protected)$/;
+const CONTAINERS_KEY = /^writes\.docker\.(.+)\.([a-z_]+)$/;
+const LIMIT_KEY =
+  /^writes\.(?:limits\.((?:local|external|indexer|destructive)\.per_(?:hour|day)|[a-z_]+)|(journal_retention_days))$/;
 
 const WHO: Record<string, string> = { person: "A person", model: "The assistant" };
+
+// An object's own entry, so that a name such as "constructor" finds nothing inherited.
+function own<T>(of: Record<string, T>, key: string): T | undefined {
+  return Object.hasOwn(of, key) ? of[key] : undefined;
+}
+
+// An instance's friendly name, else its own name.
+const labelOf = (labels: Record<string, string>, name: string): string =>
+  own(labels, name) || name;
 
 // A setting's name in the words of the Changes page, and what it is where the journal says it
 // is not set: only what differs from the default is stored, so a switch that is "not set" is off
@@ -113,32 +125,41 @@ function settingWords(
   if (key === "writes.enabled") {
     return ["Allow changes", "off"];
   }
-  const named = (name: string): string => labels[name] ?? name;
   const action = ACTION_KEY.exec(key);
   if (action !== null) {
-    return [`${named(action[1] ?? "")}, ${action[2]}`, "off"];
+    const [, instance = "", name = ""] = action;
+    return [`${labelOf(labels, instance)}, ${name}`, "off"];
   }
   const cls = CLASS_KEY.exec(key);
   if (cls !== null) {
-    return [`${named(cls[1] ?? "")}, ${classWords(cls[2] ?? "")[0].toLowerCase()}`, "off"];
+    const [, instance = "", kind = ""] = cls;
+    return [`${labelOf(labels, instance)}, ${classWords(kind)[0].toLowerCase()}`, "off"];
   }
   const confirmer = CONFIRMER_KEY.exec(key);
   if (confirmer !== null) {
-    return [`Who confirms, ${confirmer[1]}`, WHO.person ?? null];
+    return [`Who confirms, ${confirmer[1]}`, WHO["person"] ?? null];
   }
-  const list = LIST_KEY.exec(key);
-  if (list !== null) {
-    const [, field = "", instance] = list;
-    if (instance === undefined) {
-      return [listName(field, []), null];
+  const tags = TAGS_KEY.exec(key);
+  if (tags !== null) {
+    return [TAG_WORDS[tags[1] as keyof typeof TAG_WORDS].label, null];
+  }
+  // The name is put beside the words, never into a key that is taken apart again: it may hold
+  // anything, a dot included.
+  const containers = CONTAINERS_KEY.exec(key);
+  if (containers !== null) {
+    const [, instance = "", which = ""] = containers;
+    const words = own<{ label: string }>(CONTAINER_WORDS, which);
+    return words === undefined
+      ? [key, null]
+      : [`${words.label} on ${labelOf(labels, instance)}`, null];
+  }
+  const limit = LIMIT_KEY.exec(key);
+  if (limit !== null) {
+    const name = limit[1] ?? limit[2] ?? "";
+    const { label } = limitWords(name);
+    if (label !== name) {
+      return [label, "default"];
     }
-    // The Changes page calls these lists "containers", and names the instance.
-    const containers = field.replace(/^docker\./, "containers.");
-    const [, , which = ""] = containers.split(".");
-    return [listName(`containers.${named(instance)}.${which}`, []), null];
-  }
-  if (key === "writes.journal_retention_days" || key.startsWith("writes.limits.")) {
-    return [limitWords(key.replace(/^writes\.(limits\.)?/, "")).label, "default"];
   }
   return [key, null];
 }
@@ -174,7 +195,7 @@ function settingLines(plan: string, labels: Record<string, string>): string[] {
     const [words, unset] = settingWords(key, labels);
     const who = CONFIRMER_KEY.test(key);
     const shown = values.map((value) =>
-      value === "not set" ? (unset ?? value) : who ? (WHO[value] ?? value) : value,
+      value === "not set" ? (unset ?? value) : who ? (own(WHO, value) ?? value) : value,
     );
     return [`${words}: ${shown.join(" -> ")}`];
   });
@@ -500,7 +521,7 @@ function Entry(props: {
               key={index}
               step={step}
               before={index === 0 ? null : first}
-              label={labels[step.instance ?? ""]}
+              label={own(labels, step.instance ?? "")}
               labels={labels}
             />
           ))}

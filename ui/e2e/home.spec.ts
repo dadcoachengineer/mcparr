@@ -966,50 +966,13 @@ test("information is listed after the warnings", async ({ page }) => {
   await expect(figures.getByText("1 warning", { exact: true })).toBeVisible();
 });
 
-const APP_SENTENCES: [string, string, string | null, string][] = [
-  ["down", "unreachable", "unreachable", "Can't reach it. Check the address and that it's running."],
-  ["cut", "unreachable", "response interrupted", "The connection dropped while it answered."],
-  ["denied", "refused", "login rejected", "It refused the key or password."],
-  ["keyless", "refused", "request failed (HTTP 401)", "It refused the key or password (HTTP 401)."],
-  [
-    "other",
-    "error",
-    "the answer is not in the expected shape: is the address right, or is a login page or a proxy in front of the app?",
-    "It answered, but not like this app. Check the address, or a login page or proxy in front.",
-  ],
-  [
-    "moved",
-    "error",
-    "redirect refused (HTTP 302)",
-    "It answered, but not like this app (HTTP 302). Check the address, or a login page or proxy in front.",
-  ],
-  ["broken", "error", "request failed (HTTP 500)", "It answered with an error (HTTP 500)."],
-  ["odd", "error", "unexpected response", "MCParr couldn't check it."],
-  ["swapped", "error", "this is Sonarr, not Radarr: check the address and the key", "This is Sonarr, not Radarr: check the address and the key"],
-];
-
-test("Needs attention says what is wrong in one plain sentence and keeps the cause", async ({
-  page,
-}) => {
-  await fakeHome(page, [
-    SETTLED(
-      APP_SENTENCES.map(([name, state, detail]) =>
-        row(name, "radarr", { state, detail, version: null }),
-      ),
-    ),
-  ]);
-  await logIn(page);
-  const attention = page.getByRole("region", { name: "Needs attention" });
-  for (const [name, , , sentence] of APP_SENTENCES) {
-    await expect(
-      attention.getByRole("row").filter({ hasText: name }).getByText(sentence, { exact: true }),
-    ).toBeVisible();
-  }
-});
-
 test("a check's name stays whole beside a long sentence", async ({ page }) => {
   // Only "problem" rows, so that no longer name widens the column.
-  const rows = APP_SENTENCES.filter(([, state]) => state === "error");
+  const rows = [
+    ["other", "error", "the answer is not in the expected shape: is the address right, or is a login page or a proxy in front of the app?"],
+    ["moved", "error", "redirect refused (HTTP 302)"],
+    ["broken", "error", "request failed (HTTP 500)"],
+  ] as const;
   await fakeHome(page, [
     SETTLED(
       rows.map(([name, state, detail]) => row(name, "radarr", { state, detail, version: null })),

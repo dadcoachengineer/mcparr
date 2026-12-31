@@ -11,7 +11,7 @@ import socket
 import ssl
 import threading
 import urllib.parse
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -28,11 +28,13 @@ import yaml
 from mcparr.applog import configure_logging
 from mcparr.cli import tool_names
 from mcparr.config import LogDestination
+from mcparr.credentials import open_credential_file
 from mcparr.db import Database
 from mcparr.health import Health
 from mcparr.kinds import KINDS
 from mcparr.logexport.format import app_entry
 from mcparr.logexport.format import record as export_record
+from mcparr.logins import LoginLocks, login_gate
 from mcparr.outbound import down
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.runtime import load_runtime
@@ -295,6 +297,75 @@ async def test_a_call_cut_by_the_clients_deadline_is_one_line(tmp_path: Path) ->
     assert log.lines("warning") == ["Sonarr (shows): can't be reached: timed out"]
 
 
+class _Cut(httpx.AsyncByteStream):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield b"{"
+        raise httpx.ReadError("x")
+
+
+async def test_a_connection_dropped_partway_through_an_answer_is_one_line(tmp_path: Path) -> None:
+    log = Log(tmp_path)
+    made = service(tmp_path, log, lambda request: httpx.Response(200, stream=_Cut()))
+    await call(made, "sonarr_queue")
+    assert log.lines("warning") == ["Sonarr (shows): can't be reached: connection dropped"]
+
+
+async def test_a_login_that_is_never_answered_is_one_line(tmp_path: Path) -> None:
+    async def slow(request: httpx.Request) -> httpx.Response:
+        await anyio.sleep_forever()
+        raise AssertionError
+
+    log = Log(tmp_path)
+    kind = KINDS["qbittorrent"]
+    assert kind.request_list is not None
+    credentials = {"username": "fake-user", "password": PASSWORD}
+    client = ServiceClient(
+        "main",
+        URL,
+        kind.narrowed(kind.probe_requests),
+        timeout=0.05,
+        deadline=0.05,
+        transport=httpx.MockTransport(slow),
+        login=login_gate(
+            kind,
+            "main",
+            credentials,
+            log.db,
+            open_credential_file(tmp_path, create=True),
+            LoginLocks(),
+        ),
+    )
+    with pytest.raises(ServiceError, match="timed out"):
+        await client.send("version")
+    await client.aclose()
+    assert log.lines("warning") == ["qBittorrent (main): can't be reached: timed out"]
+
+
+async def test_a_list_cut_by_the_clients_deadline_adds_no_second_line(tmp_path: Path) -> None:
+    """The line about the list that was not read goes to debug: the app has its own line."""
+
+    async def answered(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/health"):
+            await anyio.sleep_forever()
+        return httpx.Response(200, json={"version": "4.0.1.0", "appName": "Sonarr"})
+
+    log = Log(tmp_path, "debug")
+    kind = KINDS["sonarr"]
+    assert kind.request_list is not None
+    client = ServiceClient(
+        "shows",
+        URL,
+        kind.narrowed(set(kind.probe_requests) | set(kind.warning_requests)),
+        timeout=0.05,
+        deadline=0.05,
+        transport=httpx.MockTransport(answered),
+    )
+    result = await stack.run_probe(kind, client, "shows", warnings=True)
+    assert result.state == "ok"
+    assert log.lines("warning") == ["Sonarr (shows): can't be reached: timed out"]
+    assert "the warnings of shows were not read (ServiceError)" in log.lines("debug")
+
+
 # --- what is on the list, from real sockets -------------------------------------------------------
 
 
@@ -387,6 +458,8 @@ async def test_a_name_that_is_not_found(monkeypatch: pytest.MonkeyPatch) -> None
     [
         (OSError(errno.ENETUNREACH, "Network is unreachable"), down.UNREACHABLE),
         (OSError(errno.EHOSTUNREACH, "No route to host"), down.UNREACHABLE),
+        (OSError(errno.ENETDOWN, "Network is down"), down.UNREACHABLE),
+        (OSError(errno.EHOSTDOWN, "Host is down"), down.UNREACHABLE),
         (ConnectionResetError(), down.DROPPED),
         (PermissionError(), None),
     ],

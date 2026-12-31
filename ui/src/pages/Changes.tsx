@@ -57,7 +57,8 @@ const CLASS_WORDS: Record<string, readonly [string, string]> = {
 };
 
 export function classWords(cls: string): readonly [string, string] {
-  return CLASS_WORDS[cls] ?? [`${cls} changes`, ""];
+  // An own entry only: "constructor" is no kind of change.
+  return (Object.hasOwn(CLASS_WORDS, cls) ? CLASS_WORDS[cls] : undefined) ?? [`${cls} changes`, ""];
 }
 
 interface LimitWords {
@@ -114,7 +115,8 @@ export function limitWords(key: string): LimitWords {
       warning: `An assistant will be able to make more changes in one ${every}.`,
     };
   }
-  return LIMIT_WORDS[key] ?? { label: key, unit: "", wider: "higher", warning: "" };
+  const known = Object.hasOwn(LIMIT_WORDS, key) ? LIMIT_WORDS[key] : undefined;
+  return known ?? { label: key, unit: "", wider: "higher", warning: "" };
 }
 
 // The number as typed, or null where it is not a whole number inside its bounds.
