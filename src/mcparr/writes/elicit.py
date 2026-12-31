@@ -121,6 +121,9 @@ _UNASKED: Final = "Some clients refuse without asking the person."
 # which limit refuses it, and it gives no time for a pause that another caller's ends started.
 PAUSE_NOTE: Final = "A pause may apply; the next call then says so."
 _ASK_FIRST: Final = f"Nothing was sent. Ask the user before you call again. {PAUSE_NOTE}"
+# Added to the answer of a change that may have left after a question. It says nothing of who
+# answered, as below.
+ANSWERED_RUN: Final = "The question was answered with Run."
 # The three noes. None says that a person answered: a program can answer by itself.
 DECLINED: Final = f"The program declined the question. {_ASK_FIRST} {_UNASKED}"
 # For the form's own "Do not run": the form came back with a choice, so it was shown.
