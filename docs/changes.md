@@ -182,10 +182,10 @@ If it is already the way you wanted, you are done. If not, ask again after 10 mi
 The **Journal** page lists each question and change and how it ended, for 90 days unless you set
 another time. Look at it now and then.
 
-Where a tag or a container is not on your lists, or MCParr can't make the change for another reason
-it found when it looked at the app, the **Refused** entry says why and what was asked for. An entry
-for a refusal that comes before a code or a question counts toward no limit or pause. Each token
-adds at most 60 of those an hour, and later ones are not recorded.
+If a change is refused because a tag or a container is not on your lists, the **Refused** entry says
+so and what was asked for. Not every other refusal has its reason there. An entry for a refusal that
+comes before a code or a question counts toward no limit or pause. Each token adds at most 60 of
+those an hour, and later ones are not recorded.
 
 **MCParr took over changes** is normal if MCParr was restarted or upgraded before that entry. If
 it wasn't, a second MCParr may be using the same data folder. Only one of them makes changes at a
