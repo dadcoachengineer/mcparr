@@ -62,6 +62,8 @@ export function App(): ReactNode {
   const asked = useRef(0);
   const settled = useRef(0);
   const signOuts = useRef(0);
+  // Whether someone is logged in here: known at once, not only when the page is drawn again.
+  const inside = useRef(false);
 
   const decide = useCallback(async (): Promise<void> => {
     // An answer to a question asked before a sign-out must not log the page back in.
@@ -73,6 +75,7 @@ export function App(): ReactNode {
           ? { kind: "in", session }
           : { kind: (await setupRequired()) ? "setup" : "login" };
       if (before === signOuts.current) {
+        inside.current = session !== null;
         setGate(gate);
       }
     } catch {
@@ -126,6 +129,7 @@ export function App(): ReactNode {
   const forget = useCallback((): void => {
     signOuts.current += 1;
     settled.current = asked.current;
+    inside.current = false;
     setStatus(null);
     setChanges(null);
     setGate({ kind: "login" });
@@ -137,6 +141,11 @@ export function App(): ReactNode {
 
   useEffect(() => {
     whenSignedOut(() => {
+      // Only the first refusal finds the page as it was left. Others can follow it, of requests
+      // sent before or after, and say nothing new.
+      if (!inside.current) {
+        return;
+      }
       // The session ended under a page with unsaved changes: they go, and the login says so.
       setDropped(hasUnsavedChanges());
       forget();
@@ -189,7 +198,10 @@ export function App(): ReactNode {
     return () => window.clearTimeout(timer);
   }, [changes, refreshStatus]);
 
-  const onSession = (session: Session): void => setGate({ kind: "in", session });
+  const onSession = (session: Session): void => {
+    inside.current = true;
+    setGate({ kind: "in", session });
+  };
   const signedOut = (): void => {
     setDropped(false);
     forget();

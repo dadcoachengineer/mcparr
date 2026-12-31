@@ -98,9 +98,9 @@ let csrfToken: string | null = null;
 // (it expired, or was ended elsewhere), so the page goes back to the login (#17). Not for the
 // login itself, whose 401 is a wrong password, or for the session check, which asks exactly that.
 let signedOut: (() => void) | null = null;
-// How often a session began or ended on this page. A refusal counts only for a request sent since
-// the last time: a second one must not say again, of a page already gone, that the session ended.
-let turns = 0;
+// How often a session began on this page. A refusal counts only for a request sent since the last
+// time: an older one says nothing of the new session.
+let logins = 0;
 const ASKS_FOR_LOGIN = new Set(["login", "session"]);
 
 export function whenSignedOut(handler: (() => void) | null): void {
@@ -164,7 +164,7 @@ async function request<T>(
   if (signal !== undefined) {
     init.signal = signal;
   }
-  const sentIn = turns;
+  const sentIn = logins;
   const response = await fetch(apiUrl(path), init);
   if (response.status === 204) {
     if (method !== "GET" && path !== "logout") {
@@ -179,8 +179,7 @@ async function request<T>(
         ? data.error
         : `request failed (${response.status})`;
     const retry = Number(response.headers.get("Retry-After"));
-    if (response.status === 401 && !ASKS_FOR_LOGIN.has(path) && sentIn === turns) {
-      turns += 1;
+    if (response.status === 401 && !ASKS_FOR_LOGIN.has(path) && sentIn === logins) {
       csrfToken = null;
       signedOut?.();
     }
@@ -234,7 +233,7 @@ function remember(session: Session): Session {
 }
 
 function loggedIn(session: Session): Session {
-  turns += 1;
+  logins += 1;
   return remember(session);
 }
 

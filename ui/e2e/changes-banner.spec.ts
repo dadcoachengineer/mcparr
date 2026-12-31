@@ -419,6 +419,34 @@ for (const [name, first, second] of [
   });
 }
 
+// A refused save reads the settings again, which is refused too.
+for (const button of ["Save", "Turn everything off"]) {
+  test(`an ended session found by ${button} says that unsaved changes were dropped`, async ({
+    page,
+  }) => {
+    await start(page, ON);
+    let ended = false;
+    const refused: string[] = [];
+    await page.route("**/api/v1/settings/writes", async (route) => {
+      if (!ended) {
+        await route.fulfill({ json: { ...CHANGES, enabled: true } });
+        return;
+      }
+      refused.push(route.request().method());
+      await route.fulfill({ status: 401, json: { error: "made up" } });
+    });
+    await page.goto("./#/settings/changes");
+    await page.getByRole("switch", { name: "Allow changes" }).click();
+    await expect(page.getByText(/unsaved change/)).toBeVisible();
+    ended = true;
+    await page.getByRole("button", { name: button, exact: true }).click();
+    await expect.poll(() => refused).toEqual(["PUT", "GET"]);
+    await page.waitForTimeout(300);
+    await expect(page.getByLabel("Username")).toBeVisible();
+    await expect(page.getByText("changes you had not saved were dropped")).toBeVisible();
+  });
+}
+
 test("a refusal of a reading from before a new password leaves the session", async ({ page }) => {
   const state = await start(page, ON);
   await page.route("**/api/v1/settings/login", (route) =>
