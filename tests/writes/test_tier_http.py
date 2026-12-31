@@ -3,6 +3,7 @@ tier does to open streams, and that no bearer token can change one."""
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import json
 import re
@@ -703,18 +704,29 @@ async def test_a_client_of_either_era_hears_that_the_list_changed(
 # --- R7: no bearer token changes a tier ----------------------------------------------------------
 
 
-def test_only_the_token_store_sets_a_tier() -> None:
-    """One caller of the one function that writes a tier: the signed-in interface's route. No
-    tool or command reaches it."""
+def test_only_the_signed_in_interface_gives_a_level() -> None:
+    """The two functions that can write a tier have one caller each that may: the interface's
+    routes. ``mcparr token make`` uses the second and names no tier. No tool reaches either."""
     source = Path(mcparr.__file__).parent
     texts = {p.relative_to(source).as_posix(): p.read_text("utf-8") for p in source.rglob("*.py")}
-    uses = {name for name, text in texts.items() if re.search(r"\bset_token_tier\b", text)}
-    assert uses == {"tokens.py", "web/api.py"}
-    assert len(re.findall(r"\bset_token_tier\b", texts["web/api.py"])) == 1
-    assert (
-        "set_token_tier("
-        in texts["web/api.py"].split("async def _set_tier(")[1].split("\nasync def ")[0]
-    )
+
+    def users(name: str) -> set[str]:
+        return {path for path, text in texts.items() if re.search(rf"\b{name}\b", text)}
+
+    def route(name: str) -> str:
+        return texts["web/api.py"].split(f"async def {name}(")[1].split("\nasync def ")[0]
+
+    assert users("set_token_tier") == users("new_token_id") == {"tokens.py", "web/api.py"}
+    assert users("make_token") == {"tokens.py", "web/api.py", "token_cli.py"}
+    for name, where in (("set_token_tier", "_set_tier"), ("make_token", "_make_token")):
+        assert len(re.findall(rf"tokens_mod\.{name}\b", texts["web/api.py"])) == 1
+        assert f"tokens_mod.{name}" in route(where)
+    nodes = list(ast.walk(ast.parse(texts["token_cli.py"])))
+    named = [node for node in nodes if isinstance(node, ast.Name) and node.id == "make_token"]
+    made = [node for node in nodes if isinstance(node, ast.Call) and node.func in named]
+    assert len(named) == len(made) == 1
+    assert [keyword.arg for keyword in made[0].keywords] == ["now"]
+    assert len(made[0].args) == 3
 
 
 async def test_no_tool_and_no_route_lets_a_bearer_token_change_a_tier(

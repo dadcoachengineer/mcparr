@@ -19,6 +19,7 @@ routes by the URL fragment, so it works under any URL base.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import functools
 import hmac
@@ -28,7 +29,7 @@ import logging
 import platform
 import sqlite3
 import time
-from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -1103,9 +1104,7 @@ def _in_force(state: WebState, listed: dict[str, Any]) -> dict[str, Any]:
     return {**listed, "applied": True} if state.tokens is not None else listed
 
 
-def _token_write(
-    state: WebState, action: Callable[[], str | None], *, refresh: bool = True
-) -> str | None:
+def _token_write[T](state: WebState, action: Callable[[], T], *, refresh: bool = True) -> T:
     try:
         result = action()
         if refresh and state.tokens is not None:
@@ -1131,33 +1130,66 @@ def _revision_of(body: Mapping[str, Any]) -> str:
 async def _make_token(request: Request, state: WebState) -> Response:
     """Make a token beside the others and show it once. It never replaces one."""
     body = await _json_object(
-        request, required=frozenset({"name", "revision"}), optional=frozenset({"expires"})
+        request, required=frozenset({"name", "revision"}), optional=frozenset({"expires", "tier"})
     )
     name, expires = body["name"], body.get("expires", "never")
     if not isinstance(name, str) or not isinstance(expires, str | None):
         raise _Refused(400, "name and expires must be text")
-    try:
-        when = time.time()
-        value = _token_write(
+    tier = _level_of(body.get("tier", Tier.READ.value))
+    address = _client(request, state.trusted_proxies())
+    when = time.time()
+
+    def make() -> str:
+        until = tokens_mod.parse_expires(
+            "never" if expires is None else expires, when, for_page=True
+        )
+        write = functools.partial(
+            tokens_mod.make_token,
+            state.data_dir,
+            name,
+            until,
+            now=when,
+            expected=_revision_of(body),
+        )
+        if tier is Tier.READ:
+            return write()
+        _check_raise(state, name, tier)
+        token_id = tokens_mod.new_token_id(
+            state.data_dir, name, until, now=when, expected=_revision_of(body)
+        )
+        with _recorded_raise(
             state,
-            lambda: tokens_mod.make_token(
-                state.data_dir,
-                name,
-                tokens_mod.parse_expires(
-                    "never" if expires is None else expires, when, for_page=True
-                ),
-                now=when,
-                expected=_revision_of(body),
-            ),
+            token_id,
+            name,
+            Tier.READ,
+            tier,
+            f"made, level {Tier.READ.value} -> {tier.value}",
+            address,
+            refused="the token was not made: the journal cannot record its level, see Journal. "
+            "A read-only token can still be made",
+        ):
+            return write(tier=tier, token_id=token_id)
+
+    try:
+        value = await anyio.to_thread.run_sync(
+            functools.partial(_token_write, state, make, refresh=False)
         )
     except inst.InstanceError as error:
         return _token_error(error)
     _log.info("a bearer token was made for the HTTP transport")
+    applied = True
+    try:
+        if state.tokens is not None:
+            state.tokens.refresh()
+    except (OSError, CredentialError, DatabaseError) as error:
+        _log.warning("the tokens could not be read after one was made: %s", type(error).__name__)
+        applied = False
     # The token is on the list now, and this answer is the only place its value is shown. A list
     # that cannot be read after the write must not take the value away: it is given without the
     # list, and the page loads the list again.
     try:
-        shown: dict[str, Any] = _in_force(state, _token_list(state, when))
+        shown: dict[str, Any] = await anyio.to_thread.run_sync(_token_list, state, when)
+        shown = _in_force(state, shown)
     except (inst.InstanceError, OSError, CredentialError, DatabaseError) as error:
         _log.warning(
             "the list of tokens could not be read after one was made: %s", type(error).__name__
@@ -1166,6 +1198,8 @@ async def _make_token(request: Request, state: WebState) -> Response:
             "list_unavailable": True,
             "notes": ["The token is made. The list could not be read: load it again."],
         }
+    if not applied:
+        shown = {**shown, "applied": False}
     return JSONResponse(
         {**shown, "token": value, "name": name}, headers={"Cache-Control": "no-store"}
     )
@@ -1264,14 +1298,53 @@ async def _record_lower(
     )
 
 
+def _level_of(value: object) -> Tier:
+    tier = next((t for t in Tier if t.value == value), None)
+    if tier is None:
+        raise _Refused(400, "that is not a level")
+    return tier
+
+
+def _check_raise(state: WebState, name: str, tier: Tier) -> None:
+    """Refuse a level above ``read`` that the token of this name may not be given."""
+    if name == tokens_mod.DEFAULT_NAME:
+        raise tokens_mod.TokenInvalid(
+            "default is the token from before tokens had names, and it stays read-only: "
+            "make a new token and give that one the level"
+        )
+    if list(Tier).index(tier) > list(Tier).index(_highest_tier(state)):
+        raise tokens_mod.TokenInvalid("no change in this version needs that level")
+
+
+@contextlib.contextmanager
+def _recorded_raise(
+    state: WebState,
+    token_id: str,
+    name: str,
+    had: Tier,
+    tier: Tier,
+    words: str,
+    address: str,
+    *,
+    refused: str,
+) -> Iterator[None]:
+    """Record a raise before the block writes it, and say so where the block could not. Where it
+    cannot be recorded, ``refused`` is raised and the block does not run."""
+    if not _record_tier(state, token_id, name, tier, words, address):
+        raise tokens_mod.TokenConflict(refused)
+    try:
+        yield
+    except (tokens_mod.TokenError, OSError, CredentialError):
+        _record_tier(state, token_id, name, had, f"{words} was not made", address)
+        raise
+
+
 async def _set_tier(request: Request, state: WebState) -> Response:
     """Give a token a level. A raise is recorded before it is made, and not made where it cannot
     be recorded; a level is lowered whatever the journal says."""
     body = await _json_object(request, frozenset({"tier", "revision"}))
     name = request.path_params["name"]
-    tier = next((t for t in Tier if t.value == body["tier"]), None)
-    if tier is None:
-        raise _Refused(400, "that is not a level")
+    tier = _level_of(body["tier"])
     address = _client(request, state.trusted_proxies())
 
     def change() -> None:
@@ -1287,26 +1360,25 @@ async def _set_tier(request: Request, state: WebState) -> Response:
         raising = list(Tier).index(tier) > list(Tier).index(token.tier)
         had = "not readable" if token.tier_fault else token.tier.value
         words = f"level {had} -> {tier.value}"
-        if raising:
-            if name == tokens_mod.DEFAULT_NAME:
-                raise tokens_mod.TokenInvalid(
-                    "default is the token from before tokens had names, and it stays read-only: "
-                    "make a new token and give that one the level"
-                )
-            if list(Tier).index(tier) > list(Tier).index(_highest_tier(state)):
-                raise tokens_mod.TokenInvalid("no change in this version needs that level")
-            if not _record_tier(state, token.id, name, tier, words, address):
-                raise tokens_mod.TokenConflict(
-                    "the level was not raised: the journal cannot record it, see Journal"
-                )
-        try:
-            tokens_mod.set_token_tier(state.data_dir, name, tier, expected=revision)
-        except (tokens_mod.TokenError, OSError, CredentialError):
-            if raising:
-                _record_tier(state, token.id, name, token.tier, f"{words} was not made", address)
-            raise
+        write = functools.partial(
+            tokens_mod.set_token_tier, state.data_dir, name, tier, expected=revision
+        )
         if not raising:
+            write()
             _record_tier(state, token.id, name, tier, words, address)
+            return
+        _check_raise(state, name, tier)
+        with _recorded_raise(
+            state,
+            token.id,
+            name,
+            token.tier,
+            tier,
+            words,
+            address,
+            refused="the level was not raised: the journal cannot record it, see Journal",
+        ):
+            write()
 
     try:
         await anyio.to_thread.run_sync(

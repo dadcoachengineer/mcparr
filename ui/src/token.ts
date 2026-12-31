@@ -26,7 +26,7 @@ export const DAY_SECONDS = 86_400;
 // The server warns this long before an expiry.
 export const WARN_DAYS = 14;
 
-export const NAME_HINT = "Lower-case letters, digits, dots, dashes and underscores. Up to 24.";
+export const NAME_HINT = "Lowercase, no spaces, up to 24 characters.";
 
 // Said by a dialog whose list changed since it was read (a 409 with the code "stale").
 export const TOKEN_STALE =
@@ -91,7 +91,7 @@ export function tokenCountLine(count: number, expiring: number, expired: number)
 
 export const TIER_NAMES: Record<Tier, string> = {
   read: "Read only",
-  local: "Local changes",
+  local: "Read and write",
   external: "External changes",
   indexer: "Indexer changes",
   destructive: "Destructive changes",
@@ -100,6 +100,4 @@ export const TIER_NAMES: Record<Tier, string> = {
 export const TIERS = Object.keys(TIER_NAMES) as Tier[];
 
 // Why the first token cannot be raised.
-export const DEFAULT_STAYS =
-  "default stays read-only: it is from before tokens had names, and is likely in more than one " +
-  "client. For changes, make a new token.";
+export const DEFAULT_STAYS = "default stays read-only. For changes, make a new token.";

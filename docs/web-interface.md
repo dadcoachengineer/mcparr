@@ -72,7 +72,7 @@ since and data directory, so Status is gone from the sidebar.
   says it can't tell whether a token is set, and while `tokens.json` can't be read it says it can't
   count them: neither is "none", and the button is off until the files can be read. The button
   always adds a token beside the others and never replaces one. It opens a dialog that asks for a
-  name and an expiry, then goes all the way to a connected assistant:
+  name, an expiry and a level (**Read only** unless you choose another), then goes all the way to a connected assistant:
   1. The token is shown once, with a copy button and the sentence that it is not shown again. A
      browser gives a page its clipboard only over https or on localhost, so over plain http (how
      most people open MCParr at home) the button uses the older way: a field that holds the text for
@@ -504,7 +504,8 @@ here is not hidden.
 ## Journal
 
 **Journal** is the record of changes: what MCParr asked, sent and refused, changes to the settings
-for changes, and token levels changed in this interface. A fresh install's journal is empty.
+for changes, and token levels set or changed in this interface. A fresh install's journal is
+empty.
 [Changes](changes.md#the-journal) says more.
 
 The newest entry is first, with **Load older entries** below and filters by event and by **Needs a
@@ -684,16 +685,18 @@ No password is asked for any of it: you are signed in, and an assistant can neve
 change a token.
 
 - **Make a token** asks for a name (1 to 24 lower-case letters, digits, dots, dashes and
-  underscores) and an expiry (never, 30 days, 90 days, 1 year, or a date, which is the end of that
-  day in UTC), then shows the token once. There can be 32 tokens. A name in use is refused in the
-  dialog before anything is sent.
+  underscores), an expiry (never, 30 days, 90 days, 1 year, or a date, which is the end of that
+  day in UTC) and a level (**Read only** unless you choose another), then shows the token once.
+  There can be 32 tokens. A name in use is refused in the dialog before anything is sent.
 - **Edit** holds the name and the level. One Save makes one of the two changes. A rename changes
   the name and keeps the token itself and its id, so nothing that uses it needs to change, and
   Activity shows the new name for its past calls. It also sets the level back to **Read only**,
   which the dialog says before you save.
-- A token's **level** says how far it may go. A new token is read-only. **Local changes** lets it
-  ask for the changes of that kind that are switched on under Changes. The token named `default`
-  always stays read-only. A level in `tokens.json` that cannot be read counts as read-only, and
+- A token's **level** says how far it may go: **Read only** or **Read and write**. **Read and
+  write** lets it ask only for the changes switched on under Settings, Changes, and each still asks
+  as set there. A level above read-only is recorded in the journal first. Where the journal can't
+  record it, no token is made (a read-only one still can be), and no level is raised. The token
+  named `default` always stays read-only. A level in `tokens.json` that cannot be read counts as read-only, and
   saving the token's level writes it again.
 - **Revoke** says what it cuts off before it does: when the token was last used, and by which
   client and from which address where Activity knows (otherwise that it is not known), and how many

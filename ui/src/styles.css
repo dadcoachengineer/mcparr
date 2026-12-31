@@ -804,6 +804,14 @@ label.inline {
 .modal .form {
   --label-width: 160px;
 }
+/* The token dialogs' short lines: the form's gap alone spaces them, with no margins added. */
+#token-start > p,
+#token-edit > p {
+  margin: 0;
+}
+#token-start > fieldset {
+  margin: 0;
+}
 .form fieldset {
   display: flex;
   flex-direction: column;

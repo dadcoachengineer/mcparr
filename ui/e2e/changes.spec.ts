@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import { CHANGES, ENTRIES, JOURNAL, LONG, openAll, PRUNE_HELD } from "./changes-fixture";
-import { PASSWORD } from "./fake-api";
+import { PASSWORD, tokenName } from "./fake-api";
 import { expect, test } from "./test";
 
 // Settings, Changes, the Journal and the token levels: against the real server on a default
@@ -82,6 +82,53 @@ test("a fresh install has an empty journal and says when one is written", async 
   await expect(page.locator(".notice")).toHaveCount(0);
   await page.getByRole("button", { name: "Check the journal" }).click();
   await expect(page.getByRole("status").filter({ hasText: "nothing to check" })).toBeVisible();
+});
+
+test("a token can be made with its level, and read only is the default", async ({ page }) => {
+  await logIn(page, "/settings/access");
+  await page.getByRole("button", { name: "Make a token" }).first().click();
+  const dialog = page.getByRole("dialog");
+  const row = (name: string) =>
+    page
+      .locator("table.tokens tbody tr")
+      .filter({ has: page.locator("code", { hasText: new RegExp(`^${name}$`) }) });
+  const level = dialog.getByLabel("Level");
+  await expect(level).toBeEnabled();
+  await expect(level).toHaveValue("read");
+  await expect(level.locator("option")).toHaveText(["Read only", "Read and write"]);
+  await expect(level).toHaveAccessibleDescription(
+    "Can't change anything.",
+  );
+  await expect(dialog.locator(".warn")).toHaveCount(0);
+  await level.selectOption({ label: "Read and write" });
+  await expect(level).toHaveAccessibleDescription(
+    "Can make the changes you've switched on under Changes.",
+  );
+  await expect(dialog.locator(".warn")).toHaveText(
+    "Keep your assistant asking before it runs a tool. Don't set it to always allow.",
+  );
+  const name = tokenName("rw");
+  await dialog.getByLabel("Name").fill(name);
+  const posted = page.waitForRequest((request) => request.method() === "POST");
+  await dialog.getByRole("button", { name: "Make the token" }).click();
+  expect((await posted).postDataJSON()).toMatchObject({ name, tier: "local" });
+  await dialog.getByLabel("I have saved the token").check();
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(row(name).locator('[data-label="Level"]')).toHaveText("Read and write");
+
+  await page.goto("./#/journal");
+  await expect(page.locator(".drawer .entry-subject").first()).toHaveText(
+    `made, level Read only -> Read and write (token ${name})`,
+  );
+
+  await page.goto("./#/settings/access");
+  const plain = tokenName("ro");
+  await page.getByRole("button", { name: "Make a token" }).first().click();
+  await dialog.getByLabel("Name").fill(plain);
+  await dialog.getByRole("button", { name: "Make the token" }).click();
+  await dialog.getByLabel("I have saved the token").check();
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(row(plain).locator('[data-label="Level"]')).toHaveText("Read only");
 });
 
 test("Journal follows Activity and Changes follows Access", async ({ page }) => {
@@ -700,7 +747,7 @@ test("a row names the action, and a change of a level who made it", async ({ pag
   const rows = page.locator(".drawer");
   await expect(rows.first().locator(".entry-who")).toHaveText("admin");
   await expect(rows.first().locator(".entry-subject")).toHaveText(
-    "level Read only -> Local changes (token desk)",
+    "level Read only -> Read and write (token desk)",
   );
   const sent = rows.nth(1);
   await expect(sent.locator(".entry-what")).toHaveText("Monitor or unmonitor a series");
@@ -1199,10 +1246,10 @@ test("raising a level warns, lowering does not, and default stays read-only", as
   await expect(page.locator('td[data-label="Level"]')).toHaveText([
     "Read only",
     "Read only",
-    "Local changes",
+    "Read and write",
   ]);
   await expect(page.locator(".level-notes li")).toHaveText([
-    "desk: Local changes. To make it read-only again, choose Edit and set Read only.",
+    "desk: Read and write. To make it read-only again, choose Edit and set Read only.",
   ]);
   const dialog = page.getByRole("dialog");
   await page.getByRole("button", { name: "Edit desk" }).click();

@@ -18,7 +18,8 @@ process loads the file, if at all, and never writes it.
 A token may have a **tier** (:class:`~mcparr.writes.classes.Tier`), how far it may go. It is an
 optional field of the token's entry in ``tokens.json``; ``default``'s entry counts only while its
 tag is that of the hash in force. Whatever cannot be read as one of the tiers is ``read``. A new
-token, a replaced ``default`` and a renamed token are ``read``. Release 0.6.3 ignores the field and
+token is ``read`` unless the signed-in web interface made it with another tier; a replaced
+``default`` and a renamed token are ``read``. Release 0.6.3 ignores the field and
 drops it when it writes the file. Release 0.5.0 never writes the file. So after a way back and
 forward again a token has its level again, unless an older release wrote the file in between.
 
@@ -516,6 +517,47 @@ def _check_expected(
         raise StaleTokens("the tokens changed since this was read: nothing was changed")
 
 
+def _check_new(name: str, expires: float | None, now: float) -> None:
+    check_name(name)
+    if name == DEFAULT_NAME:
+        raise TokenInvalid("the name default is kept for the token made before tokens had names")
+    if expires is not None and expires <= now:
+        raise TokenInvalid("the expiry is already past")
+    if expires is not None and expires > now + MAX_EXPIRY_SECONDS:
+        raise TokenInvalid("the expiry is more than ten years away")
+
+
+def _check_room(
+    credentials_hash: str | None, entries: Sequence[_Entry], name: str, expected: str | None
+) -> None:
+    """Refuse where the list as it stands takes no token of this name."""
+    _check_expected(credentials_hash, entries, expected)
+    count = len([e for e in entries if e.sha256 is not None])
+    count += credentials_hash is not None
+    if count >= MAX_TOKENS:
+        raise TokenConflict(f"there are {MAX_TOKENS} tokens already: revoke one first")
+    if any(e.name == name for e in entries):
+        raise TokenConflict("a token has that name already")
+
+
+def new_token_id(
+    data_dir: Path,
+    name: str,
+    expires: float | None = None,
+    *,
+    now: float,
+    expected: str | None = None,
+) -> str:
+    """The id for a token :func:`make_token` is about to make, for a record that has to be written
+    before the token is. Refuses what ``make_token`` would refuse, and writes nothing."""
+    _check_new(name, expires, now)
+    with _locked(data_dir):
+        credentials = open_credential_file(data_dir, create=False)
+        entries = _read_entries(data_dir)
+        _check_room(credentials.mcp_token_sha256, entries, name, expected)
+        return _unused_id({e.id for e in entries})
+
+
 def make_token(
     data_dir: Path,
     name: str,
@@ -523,30 +565,27 @@ def make_token(
     *,
     now: float | None = None,
     expected: str | None = None,
+    tier: Tier = Tier.READ,
+    token_id: str | None = None,
 ) -> str:
     """Make a named token and return its value, to be shown once. One file changes, so it either
-    is on the list or is not. It never replaces anything: a name in use is refused."""
+    is on the list or is not. It never replaces anything: a name in use is refused.
+
+    ``token_id`` is one that :func:`new_token_id` gave. Only the signed-in web interface may come
+    to pass a ``tier`` other than ``read`` (R7), as with :func:`set_token_tier`."""
     when = time.time() if now is None else now
-    check_name(name)
-    if name == DEFAULT_NAME:
-        raise TokenInvalid("the name default is kept for the token made before tokens had names")
-    if expires is not None and expires <= when:
-        raise TokenInvalid("the expiry is already past")
-    if expires is not None and expires > when + MAX_EXPIRY_SECONDS:
-        raise TokenInvalid("the expiry is more than ten years away")
+    _check_new(name, expires, when)
     with _locked(data_dir):
         credentials = open_credential_file(data_dir, create=False)
         entries = _read_entries(data_dir)
-        _check_expected(credentials.mcp_token_sha256, entries, expected)
-        count = len([e for e in entries if e.sha256 is not None])
-        count += credentials.mcp_token_sha256 is not None
-        if count >= MAX_TOKENS:
-            raise TokenConflict(f"there are {MAX_TOKENS} tokens already: revoke one first")
-        if any(e.name == name for e in entries):
-            raise TokenConflict("a token has that name already")
-        token_id = _unused_id({e.id for e in entries})
+        _check_room(credentials.mcp_token_sha256, entries, name, expected)
+        taken = {e.id for e in entries}
+        if token_id is None:
+            token_id = _unused_id(taken)
+        elif token_id in taken:
+            raise TokenConflict("a token has that id already")
         value = f"mcp_{token_id}_{secrets.token_urlsafe(32)}"
-        entry = _Entry(token_id, name, _digest(value), when, expires, None)
+        entry = _Entry(token_id, name, _digest(value), when, expires, None, tier)
         _write_entries(data_dir, [*entries, entry])
     return value
 
