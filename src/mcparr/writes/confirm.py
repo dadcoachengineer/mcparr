@@ -66,15 +66,16 @@ from mcparr.writes.preview import (
     Gate,
     Kept,
     PlanContext,
-    PlanStop,
     Previews,
     Reply,
     Stop,
+    Unmade,
     authorization_of,
     declared_now,
     may_delegate,
     plan_words,
     refusal_words,
+    row_words,
 )
 from mcparr.writes.settings import WriteSettings
 from mcparr.writes.spec import (
@@ -679,7 +680,7 @@ class Confirms:
         except Stop as stop:
             reply = _proved(stop.reply)
             detail = Reason.AFTER_TOKEN
-            planned = stop.said if isinstance(stop, PlanStop) else None
+            planned = row_words(stop.why, arguments) if isinstance(stop, Unmade) else None
             # A yes to a question that a reload or another level has overtaken: nothing failed,
             # and it is answered as any other voided question.
             if turn.needs_person:

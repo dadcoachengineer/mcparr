@@ -13,9 +13,9 @@ heading to the next, as the notes of that version's GitHub Release.
 
 **Fixed:**
 
-- The Journal now records a change that MCParr refuses while working it out, such as a tag or a
+- The Journal now records a change that MCParr refuses before it asks, such as for a tag or a
   container that is not on your lists. The entry says why and what was asked for, with the
-  Journal's masking. It counts toward no limit or pause
+  Journal's masking. Such an entry counts toward no limit or pause
   ([#677](https://github.com/dadcoachengineer/mcparr/issues/677)).
 
 ## 0.8.0

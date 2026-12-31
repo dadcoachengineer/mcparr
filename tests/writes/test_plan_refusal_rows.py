@@ -1,5 +1,6 @@
-"""The journal's row for a change that an action's plan refuses: at the preview, and where the
-plan is made again at the confirmation."""
+"""The journal's row for a change that MCParr will not make: where an action's plan refuses it,
+at the preview or where the plan is made again at the confirmation, and where the preview itself
+refuses it."""
 
 from __future__ import annotations
 
@@ -12,11 +13,19 @@ import httpx
 import pytest
 
 from mcparr.safety.masker import Category, Literal
-from mcparr.tools.registry import ToolError
+from mcparr.tools.registry import ToolError, ToolInput
+from mcparr.writes import preview
 from mcparr.writes.actions.docker import RESTART_CONTAINER
 from mcparr.writes.actions.sonarr import SET_MONITORED
-from mcparr.writes.preview import QUIET_ROWS_PER_HOUR
+from mcparr.writes.classes import MAX_ITEMS, PersonReason, reason_sentences
+from mcparr.writes.preview import (
+    QUIET_ROWS_PER_HOUR,
+    TOO_MANY_ITEMS,
+    UNPREVIEWABLE,
+    row_words,
+)
 from mcparr.writes.spec import PlanRefused
+from mcparr.writes.token import PreviewError, TooManyPreviews
 from writes import preview_rig
 from writes.arr_rig import ArrRig
 from writes.confirm_rig import at_read, confirmed, events, running
@@ -25,6 +34,7 @@ from writes.preview_rig import ARGUMENTS, NAME, Rig, code_of, said
 from writes.test_action_arr_wrong import BY_TOOL
 from writes.test_action_docker import NAME as CONTAINER
 from writes.test_action_docker import FakeDocker, row
+from writes.test_action_items import Reads, spec, titles
 from writes.test_action_sonarr import TVDB_ID
 from writes.test_docker_restart_server import TOOL, fake, server  # noqa: F401 - a fixture
 
@@ -77,10 +87,11 @@ async def test_a_refused_restart_has_one_row(
     answer = await ask(rig, TOOL, {"container": asked})
     [(event, detail, planned)] = rows(rig)
     assert (event, detail) == ("refused", "gate")
-    assert planned.startswith(f"not planned ({code}): "), planned
-    assert planned.endswith(f"Asked for: container: {asked}"), planned
+    why, _, wanted = planned.partition(" Asked for: ")
+    assert wanted == f"container: {asked}", planned
     # The row's sentence is the answer's.
-    assert planned.split("): ", 1)[1].split(" Asked for:")[0] in answer
+    assert why
+    assert why in answer
     [stored] = rig.rows()
     assert (stored["tool"], stored["instance"], stored["class"]) == (TOOL, "box", "local")
     assert fake.writes == []
@@ -143,7 +154,7 @@ async def test_what_the_refusal_declares_is_masked_in_what_was_asked_for(
     rig = Rig(tmp_path, monkeypatch, config=config, action=action)
     await ask(rig, TOOL, {"container": "zebracorn"})
     [(_, _, planned)] = rows(rig)
-    assert planned.startswith("not planned (fake): Not this one. Asked for: container: [")
+    assert planned.startswith("Not this one. Asked for: container: [")
     assert "zebracorn" not in str(rig.rows())
 
 
@@ -223,7 +234,7 @@ async def test_a_refusal_at_the_confirming_call_has_one_row_that_says_why(
     assert then["isError"], said(then)
     [(event, detail, planned)] = rows(rig)
     assert (event, detail) == ("refused", "after_token")
-    assert planned.startswith("not planned (not_running): "), planned
+    assert "running" in planned.partition(" Asked for: ")[0], planned
     assert planned.endswith(f"Asked for: container: {CONTAINER}")
     assert fake.writes == []
 
@@ -252,4 +263,112 @@ async def test_a_question_whose_plan_refuses_afterwards_keeps_one_end(
         assert (ended["detail"], ended["plan"]) == ("voided", None)
     else:
         assert ended["detail"] == "after_token"
-        assert str(ended["plan"]).startswith("not planned (target_mismatch): ")
+        assert "another TheTVDB id" in str(ended["plan"])
+
+
+# --- refusals of the preview itself ------------------------------------------------------------
+
+ASKED = f"Asked for: series_id: {ARGUMENTS['series_id']}; tvdb_id: {TVDB_ID}"
+
+
+def without_nothing(text: str) -> str:
+    return text.replace(" Nothing was sent.", "")
+
+
+@pytest.mark.parametrize(
+    "items",
+    [titles(MAX_ITEMS + 1), titles(MAX_ITEMS, 600)],
+    ids=["too-many-to-name", "too-long-to-repeat"],
+)
+async def test_too_many_items_have_one_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, items: tuple[str, ...]
+) -> None:
+    rig = Rig(tmp_path, monkeypatch, action=spec(Reads(*items)))
+    await ask(rig, NAME, ARGUMENTS)
+    assert rows(rig) == [("refused", "gate", f"{without_nothing(TOO_MANY_ITEMS)} {ASKED}")]
+
+
+async def test_a_change_that_cannot_be_previewed_has_one_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def failing(plan: Any) -> str:
+        raise PreviewError("fake")
+
+    monkeypatch.setattr(preview, "fingerprint", failing)
+    rig = Rig(tmp_path, monkeypatch)
+    await ask(rig, NAME, ARGUMENTS)
+    assert rows(rig) == [("refused", "gate", f"{without_nothing(UNPREVIEWABLE)} {ASKED}")]
+
+
+@pytest.mark.parametrize("asked", [False, True], ids=["code", "question"])
+async def test_a_preview_the_store_will_not_keep_has_one_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asked: bool
+) -> None:
+    def full(*args: Any, **kwargs: Any) -> Any:
+        raise TooManyPreviews
+
+    rig = make_rig(tmp_path, monkeypatch) if asked else Rig(tmp_path, monkeypatch)
+    monkeypatch.setattr(rig.previews.store, "issue", full)
+    if asked:
+        person = Person()
+        async with serving(rig) as served, served.client(person) as c:
+            assert (await served.ask(c)).is_error
+        assert person.asked == []
+    else:
+        await ask(rig, NAME, ARGUMENTS)
+    assert rows(rig) == [("refused", "gate", f"{without_nothing(str(TooManyPreviews()))} {ASKED}")]
+
+
+async def test_a_change_that_turns_out_to_need_a_person_has_one_row(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake: FakeDocker,  # noqa: F811
+) -> None:
+    # Not marked safe to restart: the plan finds the reason, and this client can't be asked.
+    rig = server(tmp_path, monkeypatch, restartable=[CONTAINER])
+    await ask(rig, TOOL, {"container": CONTAINER})
+    [(event, detail, planned)] = rows(rig)
+    assert (event, detail) == ("refused", "gate")
+    [reason] = reason_sentences([PersonReason.NOT_SAFE_TO_RESTART])
+    assert planned.startswith(f"{reason} "), planned
+    assert planned.endswith(f"Asked for: container: {CONTAINER}"), planned
+    assert "Nothing was sent" not in planned
+    assert fake.writes == []
+
+
+async def test_a_refused_dry_run_has_a_row_that_says_it_was_asked_for_all_the_same(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = Rig(tmp_path, monkeypatch)
+    await ask(rig, NAME, {**WRONG, "dry_run": True})
+    [(event, detail, planned)] = rows(rig)
+    assert (event, detail) == ("refused", "gate")
+    assert planned.endswith(f"tvdb_id: {TVDB_ID + 1}"), planned
+    assert "dry_run" not in planned
+
+
+class Sample(ToolInput):
+    instance: str | None = None
+    nothing: str | None = None
+    off: bool = False
+    blank: str = ""
+    none_of: tuple[int, ...] = ()
+    zero: int = 0
+    on: bool = True
+    some: tuple[str, ...] = ("a", "b")
+    dry_run: bool = True
+    confirm_token: str | None = "x"
+
+
+def test_what_is_null_false_or_empty_is_left_out_of_what_was_asked_for() -> None:
+    said_of = row_words("No. Nothing was sent.", Sample())
+    assert said_of == "No. Asked for: zero: 0; on: yes; some: a, b"
+    bare = Sample(zero=0, on=False, some=())
+    assert row_words("No.", bare) == "No. Asked for: zero: 0"
+
+
+def test_a_call_that_asked_for_nothing_more_says_only_why() -> None:
+    class Empty(ToolInput):
+        instance: str | None = None
+
+    assert row_words("No.", Empty()) == "No."
