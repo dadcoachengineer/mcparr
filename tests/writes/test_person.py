@@ -312,7 +312,8 @@ async def test_a_client_that_cannot_ask_is_refused_with_no_read(
         result = await s.ask(c)
     told = NEEDS_PERSON if case == "no form" else preview.NOT_LISTED
     assert said(result) == f"{NAME}: {told} {OWNER_MAY_DELEGATE}"
-    assert (rig.sonarr.log, rig.rows()) == ([], [])
+    assert rig.sonarr.log == []
+    assert details(rig) == [("refused", "gate")]
 
 
 async def test_a_2026_client_that_cannot_ask_is_refused_with_no_read(
@@ -322,7 +323,8 @@ async def test_a_2026_client_that_cannot_ask_is_refused_with_no_read(
     async with serving(rig) as s, s.client(None, mode="auto") as c:
         result = await s.ask(c)
     assert said(result) == f"{NAME}: {NEEDS_PERSON} {OWNER_MAY_DELEGATE}"
-    assert (rig.sonarr.log, rig.rows()) == ([], [])
+    assert rig.sonarr.log == []
+    assert details(rig) == [("refused", "gate")]
 
 
 async def test_a_dry_run_asks_nobody(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

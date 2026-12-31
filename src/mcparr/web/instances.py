@@ -228,6 +228,19 @@ def _columns(schema: KindSchema | None, option: str) -> dict[str, str]:
     }
 
 
+def _parts_sentence(rest: str) -> str | None:
+    """The refusal of a set of credential parts, with each part by its label (#682)."""
+    one = re.fullmatch(r"give exactly one credential: ([a-z0-9_, ]+)", rest)
+    if one is not None:
+        named = re.sub(r"\b(?!(?:and|or)\b)[a-z][a-z0-9_]*", lambda m: part_label(m[0]), one[1])
+        return f"Give one credential: {named}."
+    together = re.fullmatch(r"give all of \[(.+)\] or none of them", rest)
+    if together is not None:
+        names = sorted(re.findall(r"'([a-z0-9_]+)'", together[1]), key=part_order)
+        return f"Give {' and '.join(map(part_label, names))} together, or neither."
+    return None
+
+
 def _read_message(
     text: str, typed: Iterable[str] = (), schema: KindSchema | None = None
 ) -> tuple[str, str | None, tuple[Problem, ...]]:
@@ -246,6 +259,10 @@ def _read_message(
     if found is None:
         return plain(ConfigError(text)), None, ()
     rest = found.group(1)
+    # Which parts go together is a fault of the credential as a whole, so it names no one part.
+    sentence = _parts_sentence(rest)
+    if sentence is not None:
+        return sentence, "credential", (Problem("credential", None, sentence),)
     for pattern, words, about in _FORM_WORDS:
         match = pattern.fullmatch(rest)
         if match is None:

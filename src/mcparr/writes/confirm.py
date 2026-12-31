@@ -69,11 +69,13 @@ from mcparr.writes.preview import (
     Previews,
     Reply,
     Stop,
+    Unmade,
     authorization_of,
     declared_now,
     may_delegate,
     plan_words,
     refusal_words,
+    row_words,
 )
 from mcparr.writes.settings import WriteSettings
 from mcparr.writes.spec import (
@@ -678,6 +680,7 @@ class Confirms:
         except Stop as stop:
             reply = _proved(stop.reply)
             detail = Reason.AFTER_TOKEN
+            planned = row_words(stop.why, arguments) if isinstance(stop, Unmade) else None
             # A yes to a question that a reload or another level has overtaken: nothing failed,
             # and it is answered as any other voided question.
             if turn.needs_person:
@@ -688,6 +691,7 @@ class Confirms:
                     why = LEVEL_CHANGED
                 if why is not None:
                     reply, detail = Reply("refused", reasons.REFUSED, why), Reason.VOIDED
+                    planned = None
             await self._end(
                 call,
                 gate,
@@ -696,6 +700,7 @@ class Confirms:
                 outcome=reply.outcome,
                 reason=reply.reason,
                 detail=detail,
+                said=planned,
             )
         # A code never confirms a plan that needs a person, also where this one is the first to.
         needs = person_reasons(call.action, fresh)
@@ -1347,6 +1352,7 @@ class Confirms:
         detail: Reason = Reason.AFTER_TOKEN,
         plan: Plan | None = None,
         confirmed_by: str | None = None,
+        said: str | None = None,
     ) -> NoReturn:
         """Refuse the call that holds the turn: the code is used up, nothing was sent."""
         reply = Reply(outcome, reason, text)
@@ -1361,6 +1367,7 @@ class Confirms:
                 gate.tier,
                 plan=plan,
                 state=None if plan is None else fingerprint(plan),
+                said=said,
                 # A question to a person has its end under its own attempt, a limit's too.
                 attempt=turn.preview_id
                 if detail is Reason.AFTER_TOKEN or turn.needs_person
