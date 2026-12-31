@@ -38,7 +38,7 @@ const STATUS_REFRESH_MS = 30_000;
 const RETRY_MS = 10_000;
 // While a reading of the status takes this long, it isn't known whether changes are on.
 const STATUS_SLOW_MS = 20_000;
-// A longer wait than a browser's timer holds is left to the readings.
+// A longer wait is left to the readings: a browser's timer holds some 24 days.
 const LONGEST_TIMER_SECONDS = 86_400 * 7;
 
 export function App(): ReactNode {

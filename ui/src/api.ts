@@ -98,8 +98,9 @@ let csrfToken: string | null = null;
 // (it expired, or was ended elsewhere), so the page goes back to the login (#17). Not for the
 // login itself, whose 401 is a wrong password, or for the session check, which asks exactly that.
 let signedOut: (() => void) | null = null;
-// How often someone has logged in on this page.
-let logins = 0;
+// How often a session began or ended on this page. A refusal counts only for a request sent since
+// the last time: a second one must not say again, of a page already gone, that the session ended.
+let turns = 0;
 const ASKS_FOR_LOGIN = new Set(["login", "session"]);
 
 export function whenSignedOut(handler: (() => void) | null): void {
@@ -163,7 +164,7 @@ async function request<T>(
   if (signal !== undefined) {
     init.signal = signal;
   }
-  const sentAfter = logins;
+  const sentIn = turns;
   const response = await fetch(apiUrl(path), init);
   if (response.status === 204) {
     if (method !== "GET" && path !== "logout") {
@@ -178,8 +179,8 @@ async function request<T>(
         ? data.error
         : `request failed (${response.status})`;
     const retry = Number(response.headers.get("Retry-After"));
-    // Not for a request from before the latest login: it says nothing of the new session.
-    if (response.status === 401 && !ASKS_FOR_LOGIN.has(path) && sentAfter === logins) {
+    if (response.status === 401 && !ASKS_FOR_LOGIN.has(path) && sentIn === turns) {
+      turns += 1;
       csrfToken = null;
       signedOut?.();
     }
@@ -233,7 +234,7 @@ function remember(session: Session): Session {
 }
 
 function loggedIn(session: Session): Session {
-  logins += 1;
+  turns += 1;
   return remember(session);
 }
 
@@ -906,7 +907,7 @@ export async function changeLogin(
   if (newPassword !== null) {
     body["new_password"] = newPassword;
   }
-  return remember(await request<Session>("PUT", "settings/login", body));
+  return loggedIn(await request<Session>("PUT", "settings/login", body));
 }
 
 // --- settings, logging: the syslog destinations the logs are exported to (PRD section 8).

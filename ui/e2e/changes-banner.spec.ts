@@ -1,5 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 
+import { CHANGES } from "./changes-fixture";
 import { PASSWORD } from "./fake-api";
 import { expect, test } from "./test";
 
@@ -376,6 +377,65 @@ test("a refusal of a reading from before the login leaves the new session", asyn
   await page.waitForTimeout(300);
   await expect(page.getByLabel("Username")).toHaveCount(0);
   await expect(line(page)).toBeVisible();
+});
+
+// Two readings go out when the tab is seen again, and an ended session refuses both.
+for (const [name, first, second] of [
+  ["the status first", 50, 300],
+  ["the settings first", 300, 50],
+] as const) {
+  test(`an ended session still says that unsaved changes were dropped: ${name}`, async ({
+    page,
+  }) => {
+    const state = await start(page, ON);
+    let ended = false;
+    let refused = 0;
+    const refuse = async (route: Route, after: number): Promise<void> => {
+      await new Promise((done) => setTimeout(done, after));
+      await route.fulfill({ status: 401, json: { error: "made up" } });
+      refused += 1;
+    };
+    await page.route("**/api/v1/settings/writes", (route) =>
+      ended
+        ? refuse(route, second)
+        : route.fulfill({
+            json: {
+              ...CHANGES,
+              enabled: true,
+              enabled_until: new Date(Date.now() + 3_600_000).toISOString(),
+              seconds_left: 3600,
+            },
+          }),
+    );
+    await page.goto("./#/settings/changes");
+    await page.getByRole("switch", { name: "Allow changes" }).click();
+    await expect(page.getByText(/unsaved change/)).toBeVisible();
+    ended = true;
+    state.next = (route) => refuse(route, first);
+    await seenAgain(page);
+    await expect.poll(() => refused).toBe(2);
+    await expect(page.getByLabel("Username")).toBeVisible();
+    await expect(page.getByText("changes you had not saved were dropped")).toBeVisible();
+  });
+}
+
+test("a refusal of a reading from before a new password leaves the session", async ({ page }) => {
+  const state = await start(page, ON);
+  await page.route("**/api/v1/settings/login", (route) =>
+    route.fulfill({ json: { username: "admin", csrf_token: "made-up" } }),
+  );
+  await page.goto("./#/settings/general");
+  const form = page.getByRole("form", { name: "Login" });
+  await form.getByLabel("Username").fill("admin2");
+  await form.getByLabel("Your password").fill(PASSWORD);
+  const held = hold(state);
+  await seenAgain(page);
+  await expect.poll(held.route).not.toBeNull();
+  await form.getByRole("button", { name: "Change the login" }).click();
+  await expect(form.getByRole("status")).toContainText("The login is changed.");
+  await held.answer({ status: 401, json: { error: "made up" } });
+  await page.waitForTimeout(300);
+  await expect(form.getByRole("status")).toContainText("The login is changed.");
 });
 
 test("a session asked for before a sign-out does not log the page back in", async ({ page }) => {

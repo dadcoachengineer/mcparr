@@ -71,8 +71,8 @@ def places(module: str) -> list[ast.expr]:
             found += [one.value for one in node.keywords if one.arg == "detail"]
         elif isinstance(node, ast.Assign):
             names = [getattr(one, "attr", getattr(one, "id", "")) for one in node.targets]
-            wanted = {"confirm": ("why", "reason"), "wclient": ("reason",), "journal": ("detail",)}
-            if names[0] in wanted.get(module, ()):
+            wanted = {"confirm": ("why", "reason"), "wclient": ("reason",)}
+            if names[0] in ("detail", *wanted.get(module, ())):
                 found.append(node.value)
             # ``row["detail"] = ...``
             found += [
@@ -97,6 +97,10 @@ def places(module: str) -> list[ast.expr]:
                 for one in ast.walk(node)
                 if isinstance(one, ast.Return) and one.value is not None
             ]
+    # One of two, as in ``STOPPED if ... else CUT_OFF``.
+    for one in found:
+        if isinstance(one, ast.IfExp):
+            found += [one.body, one.orelse]
     return found
 
 
