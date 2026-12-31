@@ -7,17 +7,18 @@ MCParr from another machine, and the command line.
 ## The container image
 
 Each release is published as `ghcr.io/dadcoachengineer/mcparr`, for `linux/amd64` and
-`linux/arm64`. It's tagged with its version (`0.8.1`), its minor version (`0.8`, which moves to that
+`linux/arm64`. It's tagged with its version (`0.9.0`), its minor version (`0.9`, which moves to that
 minor version's newest release) and `latest`. Each image carries a signed build provenance
 attestation, which the GitHub CLI checks:
 
 ```sh
-gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.8.1 --owner dadcoachengineer
+gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.9.0 --owner dadcoachengineer
 ```
 
 **Upgrading.** A minor-version tag never moves to the next minor version: to go from 0.5 to 0.6,
-change the tag. Read [Upgrading to 0.8.0, and going back](#upgrading-to-080-and-going-back), and
-coming from 0.6 or older also
+change the tag. Read [Upgrading to 0.9.0, and going back](#upgrading-to-090-and-going-back). Coming
+from 0.7 or older, also read
+[Upgrading to 0.8.0, and going back](#upgrading-to-080-and-going-back), and from 0.6 or older
 [Upgrading to 0.7.0, and going back](#upgrading-to-070-and-going-back). Release 0.4.0 uses the data directory of 0.3.0 as it is. Release 0.4.1 opens that of
 0.4.0 and adds a `seq` column to its table of rejected logins in place, keeping the schema version.
 0.4.0 can still use the database afterwards: it names the columns it writes and never reads the new
@@ -173,7 +174,7 @@ or, with `docker run`:
 ```sh
 docker run -d --name mcparr -p 127.0.0.1:9797:9797 -v ./mcparr:/config \
   --security-opt no-new-privileges:true --read-only \
-  ghcr.io/dadcoachengineer/mcparr:0.8
+  ghcr.io/dadcoachengineer/mcparr:0.9
 ```
 
 `no-new-privileges` stops a process in the container from gaining privileges through a setuid
@@ -201,6 +202,18 @@ docker build -t mcparr .
 on an empty volume, and serves only an allowed Host. CI runs it on every pull request. With
 `hardened` as a second argument, it runs the image read-only, with `no-new-privileges` and a named
 volume at `/config`.
+
+## Upgrading to 0.9.0, and going back
+
+**Upgrading** from 0.8.1 is a change of the tag from `0.8` to `0.9`, or an upgrade of the PyPI
+install. 0.9.0 opens the data folder of 0.8.1 as it is. The changes you switched on stay on, with no
+time limit, and every token keeps its level. Upgrade every MCParr process that shares a data folder
+together.
+
+**Going back:** 0.8.1 opens the data folder of 0.9.0 too. It does not know the
+[time limit](changes.md#a-time-limit) on **Allow changes**: while `enabled_until` is in
+`config.yaml`, it keeps every change off and its Changes page says so. If you set a limit, press
+**Turn everything off** before you go back, or remove that line by hand.
 
 ## Upgrading to 0.8.0, and going back
 
@@ -277,7 +290,7 @@ interface and `/mcp` alike:
 ```yaml
 services:
   mcparr:
-    image: ghcr.io/dadcoachengineer/mcparr:0.8
+    image: ghcr.io/dadcoachengineer/mcparr:0.9
     restart: unless-stopped
     ports:
       - "9797:9797"
