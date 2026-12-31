@@ -395,10 +395,11 @@ class ActionSpec:
     refusal_notes: Mapping[int, str] = field(default_factory=dict)
     unknown_statuses: frozenset[int] = frozenset()
     owner_settings: frozenset[OwnerSetting] = frozenset()
-    # The form the action takes an allowed tag for, where that is not the name as written.
-    tag_form: Callable[[str], str] | None = None
     """The owner's settings the action reads. It gets no other, and the settings page shows the
     lists only of those a shipped action names."""
+    tag_form: Callable[[str], str] | None = None
+    """What the action makes of an allowed tag before it compares it, where that is not the tag as
+    written."""
     meaning_names_audience: bool = False
     items_capped: bool = False
     """The plan's ``items`` are the things the change changes (episodes, albums), so the owner's
