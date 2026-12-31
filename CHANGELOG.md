@@ -3,7 +3,31 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.8.1
+
+A save could remove an app's stored login. This release fixes that, and makes refusals and problems
+clearer. Nothing changes in what MCParr may change, when it asks you, or what it sends.
+
+**Upgrading from 0.8.0:**
+
+- **Check your logins.** If you ever edited Uptime Kuma, Transmission, Tdarr, Threadfin or Shelfmark
+  under **Instances**, its login may be gone. Open the app there with **Show advanced** off: a
+  stored login says so, such as "API key is set". If yours is gone, type it again and save. Home may
+  not show it: an app that answers without a login still says **Working**, as Threadfin always does.
+- Pull the image again and recreate the container: the tag `0.8` now means 0.8.1. Or upgrade the
+  PyPI install and restart it. Upgrade every MCParr that shares a data folder together.
+- There is no new setting, and the data folder stays as it is. You can go back to 0.8.0 by changing
+  the tag to `0.8.0`, but there a save can remove a login again.
+
+**Fixed:**
+
+- Saving an app under **Instances**, even just its new name, removed its stored login if the app's
+  login is optional: Uptime Kuma, Transmission, Tdarr, Threadfin and Shelfmark, in every version up
+  to 0.8.0. For qBittorrent the save was refused instead. A save now keeps the login
+  ([#682](https://github.com/dadcoachengineer/mcparr/issues/682)).
+- The Journal now records a change refused because a tag or a container is not on your lists, with
+  the reason and what was asked for, masked
+  ([#677](https://github.com/dadcoachengineer/mcparr/issues/677)).
 
 **Added:**
 
@@ -27,21 +51,6 @@ heading to the next, as the notes of that version's GitHub Release.
   ([#678](https://github.com/dadcoachengineer/mcparr/issues/678)).
 - In an app's form, why a save failed now shows beside **Save**, and the buttons stay in view as
   you scroll.
-
-**Fixed:**
-
-- The Journal now records a change refused because a tag or a container is not on your lists, with
-  the reason and what was asked for, masked
-  ([#677](https://github.com/dadcoachengineer/mcparr/issues/677)).
-- Saving an app under **Instances**, even just its new name, removed its stored login if the app's
-  login is optional: Uptime Kuma, Transmission, Tdarr, Threadfin and Shelfmark, in every version up
-  to 0.8.0. For qBittorrent the save was refused instead. A save now keeps the login
-  ([#682](https://github.com/dadcoachengineer/mcparr/issues/682)).
-
-  **If you have edited one of those five apps, check it after you update.** Open it under
-  **Instances** with **Show advanced** off: a login that is stored says so, such as "API key is
-  set". If yours is gone, type it again and save. Home may not show it: an app that answers without
-  a login still says **Working**, as Threadfin always does.
 
 ## 0.8.0
 
