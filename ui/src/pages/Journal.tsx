@@ -104,6 +104,14 @@ const CONTAINERS_KEY = /^writes\.docker\.(.+)\.([a-z_]+)$/;
 const LIMIT_KEY =
   /^writes\.(?:limits\.((?:local|external|indexer|destructive)\.per_(?:hour|day)|[a-z_]+)|(journal_retention_days))$/;
 
+// The limits that only config.yaml sets, which the Changes page has no field for.
+const FILE_LIMITS: Record<string, string> = {
+  prompt_per_hour: "Questions to you per hour",
+  bulk_max: "Most items in one change",
+  elicit_seconds: "Seconds to answer a question",
+  min_person_ms: "Quickest yes that counts, in milliseconds",
+};
+
 const WHO: Record<string, string> = { person: "A person", model: "The assistant" };
 
 // An object's own entry, so that a name such as "constructor" finds nothing inherited.
@@ -159,7 +167,7 @@ function settingWords(
   const limit = LIMIT_KEY.exec(key);
   if (limit !== null) {
     const name = limit[1] ?? limit[2] ?? "";
-    const { label } = limitWords(name);
+    const label = own(FILE_LIMITS, name) ?? limitWords(name).label;
     if (label !== name) {
       return [label, "default"];
     }

@@ -42,7 +42,7 @@ async function fake(
   return saves;
 }
 
-const tags = (page: Page) => page.getByRole("group", { name: /^sonarr/ });
+const tags = (page: Page) => page.getByRole("group", { name: /^sonarr/i });
 const boxes = (page: Page) => page.getByRole("group", { name: /Docker/ });
 // A list of tags that may be used stands with an app, and is named for it.
 const box = (page: Page, name: string) =>
@@ -78,7 +78,7 @@ test.describe("with the changes that ship", () => {
     await logIn(page);
     await expect(async () => {
       await page.getByRole("button", { name: "Refresh" }).click();
-      await expect(page.getByRole("group", { name: new RegExp(`^${name}`) })).toBeVisible({
+      await expect(page.getByRole("group", { name: new RegExp(`^${name}`, "i") })).toBeVisible({
         timeout: 1000,
       });
     }).toPass();

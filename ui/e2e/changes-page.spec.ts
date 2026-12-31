@@ -161,7 +161,7 @@ test("a change whose kind is off is shown off, and another does not bring it on"
   await openAll(page);
   const b = page.getByRole("switch", { name: "app: b" });
   await expect(b).toHaveAttribute("aria-checked", "false");
-  await expect(summary(page, /^app/)).toContainText("Off");
+  await expect(summary(page, /^app/i)).toContainText("Off");
   // An unrelated save leaves the instance alone.
   await page.getByLabel("Previews per hour").fill("20");
   await save(page).click();
@@ -169,7 +169,7 @@ test("a change whose kind is off is shown off, and another does not bring it on"
   expect(state.puts[0]?.changes).toEqual({ limits: { preview_per_hour: 20 } });
   await page.getByRole("switch", { name: "app: a" }).click();
   await expect(b).toHaveAttribute("aria-checked", "false");
-  await expect(summary(page, /^app/)).toContainText("1 on");
+  await expect(summary(page, /^app/i)).toContainText("1 on");
   await save(page).click();
   await expect.poll(() => state.puts.length).toBe(2);
   expect(state.puts[1]?.changes).toEqual({
@@ -193,8 +193,8 @@ const ON = {
 test("what is on is what the server offers, and when it turns off", async ({ page }) => {
   await fake(page, ON);
   await expect(onNow(page)).toHaveText([
-    "sonarr: monitor or unmonitor a series",
-    "docker: restart a container",
+    "Sonarr: monitor or unmonitor a series",
+    "Docker: restart a container",
     `${LONG}: restart a container`,
   ]);
   // Another day than today: the day is said.
@@ -296,7 +296,7 @@ test("at the end the page shows the switch off by itself, and keeps what was typ
   await expect(page.getByRole("status").filter({ hasText: "time limit" })).toHaveText(
     "Turned off at its time limit.",
   );
-  await expect(page.getByText("Nothing is on.")).toBeVisible();
+  await expect(page.getByText("Off. No change can be made.")).toBeVisible();
   // The new time goes with the switch that is off; the number stays.
   await expect(page.getByLabel("Previews per hour")).toHaveValue("20");
   await expect(page.getByText("1 unsaved change")).toBeVisible();
@@ -435,29 +435,115 @@ test("where the server still offers a change, everything is not said to be off",
   await expect(onNow(page)).toHaveCount(3);
 });
 
+// Saved as on or off, offered or not, the server running the file or not, and what is switched
+// and not saved: the box says one of two lines, or none, and never that nothing is on.
+const LINES = ["Off. No change can be made.", "No change is offered."] as const;
+
+for (const enabled of [false, true]) {
+  for (const offered of [[], ON.offered, null]) {
+    for (const inForce of [true, false]) {
+      const what = offered === null ? "no server" : `${offered.length} offered`;
+      test(`the box does not contradict the rows: on=${enabled}, ${what}, file=${inForce}`, async ({
+        page,
+      }) => {
+        // One change on and one off.
+        const instances = [instanceWith(true, [true, false], false)];
+        await fake(page, { ...CHANGES, instances, enabled, offered, file_in_force: inForce });
+        await expect(main(page)).toBeVisible();
+        await openAll(page);
+        const box = page.getByRole("region", { name: "On now" });
+        const expectLine = async (line: string | null): Promise<void> => {
+          for (const one of LINES) {
+            const said = offered?.length === 0 && line === one;
+            await expect(page.getByText(one)).toHaveCount(said ? 1 : 0);
+          }
+          await expect(page.getByText("Nothing is on.")).toHaveCount(0);
+        };
+        const saved = enabled ? LINES[1] : LINES[0];
+        await expectLine(saved);
+        if (offered !== null && offered.length > 0) {
+          await expect(box.getByRole("listitem")).toHaveCount(3);
+        }
+        // A change switched off and not saved, then taken back: no line changes.
+        await page.getByRole("switch", { name: "app: a" }).click();
+        await expectLine(saved);
+        await page.getByRole("switch", { name: "app: a" }).click();
+        // One switched on and not saved. With Allow changes off its line stays true.
+        await page.getByRole("switch", { name: "app: b" }).click();
+        await expectLine(enabled ? null : LINES[0]);
+        await page.getByRole("switch", { name: "app: b" }).click();
+        // Allow changes switched and not saved.
+        await main(page).click();
+        await expectLine(enabled ? LINES[1] : null);
+      });
+    }
+  }
+}
+
+// --- the name of an app -------------------------------------------------------------------------
+
+test("an id that only repeats the app's name is said once", async ({ page }) => {
+  const one = instanceWith(true, [true, false], false);
+  const named = (name: string, label: string, application: string) => ({
+    ...one,
+    name,
+    label,
+    app: application,
+  });
+  await fake(page, {
+    ...CHANGES,
+    enabled: true,
+    offered: [
+      { title: "Restart a container", instances: ["qbittorrent", "tv", "Films", "sonarr"] },
+    ],
+    instances: [
+      named("qbittorrent", "qbittorrent", "qBittorrent"),
+      named("tv", "tv", "Sonarr"),
+      named("radarr", "Films", "Radarr"),
+      // A friendly name that is another instance's app name: its id stays in the list.
+      named("sonarr", "sonarr", "Sonarr"),
+      named("tv2", "Sonarr", "Sonarr"),
+    ],
+  });
+  const names = page.locator("details.change-app .app-name");
+  await expect(names).toHaveText([
+    "qBittorrent",
+    "tv Sonarr",
+    "FilmsRadarr · radarr",
+    "Sonarr",
+    "SonarrSonarr · tv2",
+  ]);
+  await expect(onNow(page)).toHaveText([
+    "qBittorrent: restart a container",
+    "tv: restart a container",
+    "Films: restart a container",
+    "sonarr: restart a container",
+  ]);
+});
+
 // --- a drawer for each app -----------------------------------------------------------------------
 
 test("each app is a line that says what is on, and opens by keyboard", async ({ page }) => {
   await fake(page, LISTS);
-  await expect(summary(page, /^sonarr/)).toContainText("1 on");
-  await expect(summary(page, /^docker/)).toContainText("1 on");
+  await expect(summary(page, /^sonarr/i)).toContainText("1 on");
+  await expect(summary(page, /^docker/i)).toContainText("1 on");
   await expect(page.getByRole("switch", { name: "docker: Restart a container" })).toBeHidden();
-  await summary(page, /^docker/).focus();
+  await summary(page, /^docker/i).focus();
   await page.keyboard.press("Enter");
   const restart = page.getByRole("switch", { name: "docker: Restart a container" });
   await expect(restart).toBeVisible();
   await restart.focus();
   await page.keyboard.press("Space");
-  await expect(summary(page, /^docker/)).toContainText("Off");
-  await expect(summary(page, /^docker/)).toContainText("1 unsaved");
+  await expect(summary(page, /^docker/i)).toContainText("Off");
+  await expect(summary(page, /^docker/i)).toContainText("1 unsaved");
   // Closed again, the line still says so.
-  await summary(page, /^docker/).click();
-  await expect(summary(page, /^docker/)).toContainText("1 unsaved");
+  await summary(page, /^docker/i).click();
+  await expect(summary(page, /^docker/i)).toContainText("1 unsaved");
 });
 
 for (const [field, name, at] of [
-  ["containers.docker.essential", "Never restart on docker", /^docker/],
-  ["tags.allowed", "Tags it may use on sonarr", /^sonarr/],
+  ["containers.docker.essential", "Never restart on docker", /^docker/i],
+  ["tags.allowed", "Tags it may use on sonarr", /^sonarr/i],
   ["tags.protected", "Protected tags", null],
 ] as const) {
   test(`a refused save opens where ${field} stands`, async ({ page }) => {
@@ -488,8 +574,8 @@ test("a warning inside is said on the closed line", async ({ page }) => {
     ...LISTS,
     containers: LISTS.containers.map((one) => ({ ...one, refused: ["indexer"] })),
   });
-  await expect(summary(page, /^docker/).locator(".flag-warning")).toBeVisible();
-  await expect(summary(page, /^sonarr/).locator(".flag-error")).toBeHidden();
+  await expect(summary(page, /^docker/i).locator(".flag-warning")).toBeVisible();
+  await expect(summary(page, /^sonarr/i).locator(".flag-error")).toBeHidden();
 });
 
 test("with two apps that change tags, the one list is said to be the same", async ({ page }) => {
@@ -528,7 +614,7 @@ test("on a wide window who confirms stands on one line with its label", async ({
   await page.setViewportSize({ width: 1280, height: 800 });
   await fake(page, LISTS);
   await openAll(page);
-  const who = app(page, /^docker/).locator(".change-who label");
+  const who = app(page, /^docker/i).locator(".change-who label");
   const label = await who.evaluate((one) => {
     const range = document.createRange();
     range.selectNodeContents(one.firstChild!);

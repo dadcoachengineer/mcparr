@@ -123,8 +123,10 @@ export function limitWords(key: string): LimitWords {
   const [cls, span] = key.split(".");
   if (span !== undefined) {
     const every = span === "per_hour" ? "hour" : "day";
+    // The first kind is the everyday one, a change to an app's own records: just "Changes".
+    const counted = cls === "local" ? "Changes" : classWords(cls ?? "")[0];
     return {
-      label: `${classWords(cls ?? "")[0]} per ${every}`,
+      label: `${counted} per ${every}`,
       unit: "for each token",
       wider: "higher",
       warning: `An assistant will be able to make more changes in one ${every}.`,
@@ -740,6 +742,12 @@ export function ChangesPage(): ReactNode {
           <TopBox
             settings={settings}
             on={now[MAIN] === true}
+            turningOn={settings.instances.some((instance) =>
+              instance.actions.some((action) => {
+                const key = actionKey(instance.name, action.name);
+                return edited.includes(key) && now[key] === true;
+              }),
+            )}
             unsaved={edited.includes(MAIN) || edited.includes(DURATION)}
             duration={draft.duration}
             disabled={busy}
@@ -835,11 +843,46 @@ export function ChangesPage(): ReactNode {
   );
 }
 
+// Whether an instance goes by its app's name alone: no friendly name, and an id that is the app's
+// name but for case ("sonarr", Sonarr). Then this page says the name once, as the app's.
+function namedAsApp(instance: ChangeInstance): boolean {
+  return (
+    instance.label === instance.name && instance.name.toLowerCase() === instance.app.toLowerCase()
+  );
+}
+
+// The list of what is on holds labels. A friendly name that is the app's name stays apart from
+// another instance's id.
+function onName(instances: ChangeInstance[], label: string): string {
+  const found = instances.find((one) => one.label === label && namedAsApp(one));
+  return found === undefined || instances.some((one) => one.label === found.app) ? label : found.app;
+}
+
 // What the running server offers, which the switches do not say: they show the file.
-function OnNow({ settings }: { settings: ChangeSettings }): ReactNode {
+function OnNow({
+  settings,
+  on = false,
+  turningOn = false,
+}: {
+  settings: ChangeSettings;
+  // The switch of Allow changes as the page shows it, and whether a change is being switched on.
+  on?: boolean;
+  turningOn?: boolean;
+}): ReactNode {
   const offered = settings.offered;
   // A file that cannot be used has its own words above.
   const apart = offered !== null && settings.revision !== null && !settings.file_in_force;
+  // With nothing offered, a line that the switches below do not contradict, or none: none while
+  // something is switched on and not saved yet.
+  let nothing: string | null = "No change is offered.";
+  if (!settings.enabled && settings.revision !== null) {
+    nothing = on ? null : "Off. No change can be made.";
+  } else if (turningOn) {
+    nothing = null;
+  }
+  if (!apart && offered?.length === 0 && nothing === null) {
+    return null;
+  }
   return (
     <section className={apart ? "on-now notice" : "on-now"} aria-label="On now">
       {apart && (
@@ -851,7 +894,7 @@ function OnNow({ settings }: { settings: ChangeSettings }): ReactNode {
       {offered === null ? (
         <p>This process runs no server, so it offers no change.</p>
       ) : offered.length === 0 ? (
-        <p>Nothing is on.</p>
+        nothing !== null && <p>{nothing}</p>
       ) : (
         <>
           {(apart || settings.revision === null) && <p>The server still offers:</p>}
@@ -859,7 +902,7 @@ function OnNow({ settings }: { settings: ChangeSettings }): ReactNode {
             {offered.flatMap((one) =>
               one.instances.map((instance) => (
                 <li key={`${instance} ${one.title}`}>
-                  {instance}: {one.title.charAt(0).toLowerCase() + one.title.slice(1)}
+                  {onName(settings.instances ?? [], instance)}: {one.title.charAt(0).toLowerCase() + one.title.slice(1)}
                 </li>
               )),
             )}
@@ -912,6 +955,7 @@ function TopBox(props: {
   onFlip: () => void;
   onDuration: (duration: number | null | undefined) => void;
   onAllOff: () => void;
+  turningOn: boolean;
   children: ReactNode;
 }): ReactNode {
   const { settings, on, unsaved, duration } = props;
@@ -979,7 +1023,7 @@ function TopBox(props: {
         {settings.time_limit_ended && !on ? "Turned off at its time limit." : ""}
       </p>
       {props.children}
-      <OnNow settings={settings} />
+      <OnNow settings={settings} on={on} turningOn={props.turningOn} />
       <Warnings settings={settings} />
       {settings.tokens_allowed === null && (
         <p className="hint">
@@ -1066,7 +1110,11 @@ function AppRow(props: {
       <summary className="drawer-summary change-summary">
         <ChevronRight className="chevron" size={16} aria-hidden />
         <span id={heading} className="app-name">
-          <InstanceName id={instance.name} label={friendly} app={instance.app} />
+          {namedAsApp(instance) ? (
+            <span className="iname">{instance.app}</span>
+          ) : (
+            <InstanceName id={instance.name} label={friendly} app={instance.app} />
+          )}
         </span>
         <span className="flags">
           {!instance.enabled && <span className="flag">disabled</span>}

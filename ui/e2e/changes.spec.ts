@@ -59,7 +59,7 @@ test("on a default install every switch is off and nothing is offered", async ({
   const main = page.getByRole("switch", { name: "Allow changes" });
   await expect(main).toHaveAttribute("aria-checked", "false");
   await expect(page.locator('[role="switch"][aria-checked="true"]')).toHaveCount(0);
-  await expect(page.getByText("Nothing is on.")).toBeVisible();
+  await expect(page.getByText("Off. No change can be made.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Save" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Turn everything off" })).toBeDisabled();
   await expect(page.locator(".warn")).toHaveCount(0);
@@ -99,7 +99,7 @@ test("a switch warns while unsaved, and only what was changed is sent", async ({
   const main = page.getByRole("switch", { name: "Allow changes" });
   await expect(main).toHaveAttribute("aria-checked", "false");
   const own = page.getByRole("switch", { name: "sonarr: Monitor or unmonitor a series" });
-  const warnings = app(page, /^sonarr/).locator(".change-notes .warn");
+  const warnings = app(page, /^sonarr/i).locator(".change-notes .warn");
   await expect(warnings).toHaveCount(0);
   // By keyboard.
   await main.focus();
@@ -152,7 +152,7 @@ test("one choice for every instance says who confirms, and warns of the assistan
   const saves = await fakeChanges(page, PERSON);
   await logIn(page, "/settings/changes");
   await openAll(page);
-  const first = app(page, /^sonarr/);
+  const first = app(page, /^sonarr/i);
   const second = app(page, /second copy/);
   // Shown where the change is on: in one app of the two so far, and said to be for both.
   await expect(page.getByRole("combobox", { name: WHO })).toHaveCount(1);
@@ -350,7 +350,7 @@ test("a switched-on change says why it is not offered", async ({ page }) => {
   await logIn(page, "/settings/changes");
   // Allow changes is off: the switch says it, and nothing is on.
   await expect(app(page, /second copy/).locator(":scope > summary")).toContainText("1 on");
-  await expect(page.getByText("Nothing is on.")).toBeVisible();
+  await expect(page.getByText("Off. No change can be made.")).toBeVisible();
   await expect(page.getByText(/No token may make changes yet/)).toBeVisible();
 });
 
@@ -418,7 +418,7 @@ test("a locked journal is said, with nothing about trying again", async ({ page 
   await logIn(page, "/settings/changes");
   await expect(page.getByText("The journal takes no entry")).toBeVisible();
   await expect(page.getByText(/tries again/)).toHaveCount(0);
-  await expect(page.getByText("Nothing is on.")).toBeVisible();
+  await expect(page.getByText("Off. No change can be made.")).toBeVisible();
 });
 
 test("a record that waits and a right held elsewhere are each said", async ({ page }) => {
@@ -451,7 +451,7 @@ test("limits are under a closed fold, with units, bounds and a warning when wide
 }) => {
   const saves = await fakeChanges(page);
   await logIn(page, "/settings/changes");
-  const perHour = page.getByLabel("Local changes per hour");
+  const perHour = page.getByLabel("Changes per hour");
   await expect(perHour).toBeHidden();
   await page.locator(".advanced > summary").click();
   await expect(perHour).toHaveValue("60");
@@ -496,7 +496,7 @@ test("no limit is the widest there is, whichever way a number widens", async ({ 
   await logIn(page, "/settings/changes");
   await page.locator(".advanced > summary").click();
   await page.getByLabel("Wait before the same item changes again").fill("5");
-  await page.getByLabel("Local changes per hour").fill("9000");
+  await page.getByLabel("Changes per hour").fill("9000");
   await expect(page.getByText("2 unsaved changes")).toBeVisible();
   await expect(page.locator(".limit .warn")).toHaveCount(0);
 });
@@ -515,7 +515,7 @@ test("a number that cannot be read counts as the strictest, so writing one can w
   await logIn(page, "/settings/changes");
   await page.locator(".advanced > summary").click();
   await page.getByLabel("Keep journal entries for").fill("365");
-  await page.getByLabel("Local changes per hour").fill("1");
+  await page.getByLabel("Changes per hour").fill("1");
   await page.getByLabel("Pause after repeated failures").fill("60");
   await expect(page.locator(".limit .warn")).toHaveCount(3);
 });
@@ -631,7 +631,7 @@ for (const what of ["switch", "number"] as const) {
     const main = page.getByRole("switch", { name: "Allow changes" });
     await page.locator(".advanced > summary").click();
     const previews = page.getByLabel("Previews per hour");
-    await page.getByLabel("Local changes per day").fill("200");
+    await page.getByLabel("Changes per day").fill("200");
     // Put back last: a later edit would tidy what is unsaved by itself.
     if (what === "switch") {
       await main.click();
@@ -656,7 +656,7 @@ test("a value that the page read again holds already leaves what is unsaved", as
   await logIn(page, "/settings/changes");
   const main = page.getByRole("switch", { name: "Allow changes" });
   await page.locator(".advanced > summary").click();
-  await page.getByLabel("Local changes per day").fill("200");
+  await page.getByLabel("Changes per day").fill("200");
   await main.click();
   const save = page.getByRole("button", { name: "Save" });
   await save.click();
@@ -715,6 +715,11 @@ test("a change of settings is in the Changes page's words", async ({ page }) => 
     "writes.docker.box.restartable: added web",
     "writes.acting_user.seerr: not set -> 3",
     "writes.enabled_until: not set -> 2027-01-31 18:00:00 UTC",
+    "writes.limits.local.per_day: not set -> 500",
+    "writes.limits.prompt_per_hour: not set -> 3",
+    "writes.limits.bulk_max: not set -> 5",
+    "writes.limits.elicit_seconds: not set -> 30",
+    "writes.limits.min_person_ms: not set -> 2000",
   ].join("; ");
   const saved = { ...config, steps: [{ ...config.steps[0]!, plan }] };
   const edited = {
@@ -739,6 +744,11 @@ test("a change of settings is in the Changes page's words", async ({ page }) => 
     // The page has no words for this one.
     "writes.acting_user.seerr: not set -> 3",
     "Time limit of Allow changes: none -> 2027-01-31 18:00:00 UTC",
+    "Changes per day: default -> 500",
+    "Questions to you per hour: default -> 3",
+    "Most items in one change: default -> 5",
+    "Seconds to answer a question: default -> 30",
+    "Quickest yes that counts, in milliseconds: default -> 2000",
   ]);
   // Who saved it is there, so where from says nothing new; without that it stays.
   await expect(entries.first()).not.toContainText("source: web");
@@ -829,7 +839,7 @@ test("one entry for each change opens to its steps, by keyboard", async ({ page 
   await expect(entries.nth(1).locator("summary")).toContainText("applied");
   // A switch that is "not set" is off, and a number that is "not set" is the default.
   await expect(entries.nth(2).locator("summary")).toContainText(
-    "Allow changes: on -> off; Local changes per hour: default -> 20",
+    "Allow changes: on -> off; Changes per hour: default -> 20",
   );
   await expect(entries.nth(2).locator("summary")).not.toContainText("instance_is");
   await expect(entries.nth(3).locator("summary")).toContainText("refused");
@@ -1233,7 +1243,7 @@ for (const scheme of ["light", "dark"] as const) {
       expect(drawn === "light").toBe(scheme === "light");
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       await openAll(page);
-      await page.getByLabel("Local changes per hour").fill("90");
+      await page.getByLabel("Changes per hour").fill("90");
       await page.getByRole("switch", { name: "Allow changes" }).click();
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       page.on("dialog", (confirm) => void confirm.accept());
@@ -1294,7 +1304,7 @@ for (const [clock, ahead] of [
     const note = page.getByText(/paused after a restored backup/);
     await expect(note).toBeVisible();
     await page.locator(".advanced > summary").click();
-    const perHour = page.getByLabel("Local changes per hour");
+    const perHour = page.getByLabel("Changes per hour");
     await perHour.fill("12");
     const first = asked;
 

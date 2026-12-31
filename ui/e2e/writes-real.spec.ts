@@ -47,7 +47,7 @@ async function setUp(page: Page, writes: string[]): Promise<void> {
   await page.goto("./#/settings/changes");
   await expect(async () => {
     await page.getByRole("button", { name: "Refresh" }).click();
-    await expect(page.getByRole("group", { name: /^sonarr/ })).toBeVisible({ timeout: 1000 });
+    await expect(page.getByRole("group", { name: /^sonarr/i })).toBeVisible({ timeout: 1000 });
     await expect(page.getByText("not running what config.yaml holds")).toHaveCount(0, {
       timeout: 1000,
     });
@@ -72,7 +72,7 @@ test("a change left on under a kind that is off stays off through saves", async 
   ]);
   await openAll(page);
   await expect(change(page, A_SERIES)).toHaveAttribute("aria-checked", "false");
-  await expect(page.getByText("Nothing is on.")).toBeVisible();
+  await expect(page.getByText("No change is offered.")).toBeVisible();
   // An unrelated save.
   await page.getByLabel("Previews per hour").fill("20");
   await save(page).click();
@@ -88,7 +88,7 @@ test("a change left on under a kind that is off stays off through saves", async 
   await expect(change(page, A_SERIES)).toHaveAttribute("aria-checked", "false");
   await expect(async () => {
     await page.getByRole("button", { name: "Refresh" }).click();
-    await expect(onNow(page)).toHaveText(["sonarr: monitor or unmonitor episodes"], {
+    await expect(onNow(page)).toHaveText(["Sonarr: monitor or unmonitor episodes"], {
       timeout: 1000,
     });
   }).toPass();
@@ -118,7 +118,7 @@ test("on for an hour, then everything off, keeps who confirms and the tags", asy
   expect(after).toContain("sonarr_set_monitored: false");
   expect(after).toContain("sonarr_set_monitored: model");
   expect(after).toContain("made-up-tag");
-  await expect(page.getByText("Nothing is on.")).toBeVisible();
+  await expect(page.getByText("Off. No change can be made.")).toBeVisible();
 });
 
 test("at a real time limit the page turns itself off, and the journal says so", async ({
@@ -136,6 +136,11 @@ test("at a real time limit the page turns itself off, and the journal says so", 
   await expect(main(page)).toHaveAttribute("aria-checked", "true");
   await expect(main(page)).toHaveAttribute("aria-checked", "false", { timeout: 20_000 });
   await expect(page.getByText("Turned off at its time limit.")).toBeVisible();
+  // The end leaves config.yaml as it is. "Turn everything off" takes the old time away.
+  expect(written()).toContain("enabled_until");
+  await page.getByRole("button", { name: "Turn everything off" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Everything is off." })).toBeVisible();
+  expect(written()).not.toContain("enabled_until");
   await page.goto("./#/journal");
   await expect(async () => {
     await page.reload();
