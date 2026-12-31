@@ -16,12 +16,14 @@ from mcparr.writes.spec import FIELD_NAME, stated
 @dataclass(frozen=True)
 class Field:
     """``name`` as it stands in a sentence. ``yes`` and ``no`` are what a read back says of a
-    field that is true or false, where "name is yes" would say little."""
+    field that is true or false, where "name is yes" would say little. ``done`` is the name of a
+    change that was made, where ``name`` reads as one still to come."""
 
     name: str
     plural: bool = False
     yes: str | None = None
     no: str | None = None
+    done: str | None = None
 
 
 FIELDS: Final = {
@@ -40,8 +42,8 @@ FIELDS: Final = {
     "tag": Field("tag"),
     "tag_exists": Field("tag there", yes="the tag is there", no="the tag is not there"),
     "tags": Field("tags", plural=True),
-    "tags_to_add": Field("tags to add", plural=True),
-    "tags_to_remove": Field("tags to remove", plural=True),
+    "tags_to_add": Field("tags to add", plural=True, done="tags added"),
+    "tags_to_remove": Field("tags to remove", plural=True, done="tags removed"),
     "tmdbId": Field("TMDB id"),
     "torrent": Field("torrent"),
     "tvdbId": Field("TVDB id"),
@@ -60,6 +62,11 @@ def _field(name: str) -> Field:
 def field_words(name: str, old: object) -> str:
     """A field's name in plain words. A tag with nothing before it is one that is made."""
     return "new tag" if name == "tag" and old is None else _field(name).name
+
+
+def done_words(name: str, old: object) -> str:
+    """:func:`field_words` for a change that was made."""
+    return _field(name).done or field_words(name, old)
 
 
 def begun(words: str) -> str:

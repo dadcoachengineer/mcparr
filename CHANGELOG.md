@@ -11,6 +11,20 @@ heading to the next, as the notes of that version's GitHub Release.
   and says only whether MCParr is up
   ([#675](https://github.com/dadcoachengineer/mcparr/issues/675)).
 
+**Changed:**
+
+- After a change that MCParr asked you about, the answer says that the question was answered with
+  **Run**. It does not claim that a person answered. A change the assistant confirmed does not say
+  it ([#679](https://github.com/dadcoachengineer/mcparr/issues/679)).
+- The refusal for a container under **Never restart** now uses those words, not "essential"
+  ([#679](https://github.com/dadcoachengineer/mcparr/issues/679)).
+
+**Fixed:**
+
+- A tag change in Sonarr, Radarr or Lidarr that was read back as asked now says which tags were
+  added or removed. Before, it said what was asked for and set `read_narrower`
+  ([#679](https://github.com/dadcoachengineer/mcparr/issues/679)).
+
 ## 0.8.0
 
 More changes your assistant can make: in Sonarr, Radarr, Lidarr, qBittorrent, Docker and Seerr.

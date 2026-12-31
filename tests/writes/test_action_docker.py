@@ -5,6 +5,7 @@ The fake Docker counts every request and never talks to a daemon."""
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 from typing import Any
 
 import anyio
@@ -336,7 +337,15 @@ async def test_a_list_that_cannot_be_read_is_said_with_its_place(
 
 async def test_an_essential_container_is_refused() -> None:
     app = FakeDocker()
-    assert (await refused(app, listed(essential=("SONARR",)))).code == "essential"
+    found = await refused(app, listed(essential=("SONARR",)))
+    assert found.code == "essential"
+    # In the words of the settings page.
+    assert found.message == (
+        "The owner lists this container under Never restart "
+        "(Settings, Changes, or writes.docker in config.yaml)."
+    )
+    page = Path(__file__).parents[2] / "ui" / "src" / "pages" / "ChangeLists.tsx"
+    assert 'label: "Never restart"' in page.read_text(encoding="utf-8")
     assert app.log == []
 
 

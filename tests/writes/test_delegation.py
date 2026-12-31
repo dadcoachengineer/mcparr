@@ -494,7 +494,9 @@ async def test_the_note_ends_the_first_line_of_a_long_answer(
     for answer_ in (asked_said(first), kept(again)):
         lines = answer_.split("\n")
         assert len(lines) > 1
-        assert lines[0].endswith(f"sent once and will not be again. {PAUSE_NOTE}")
+        assert lines[0].endswith(
+            f"sent once and will not be again. The question was answered with Run. {PAUSE_NOTE}"
+        )
         assert answer_.count(PAUSE_NOTE) == 1
 
 

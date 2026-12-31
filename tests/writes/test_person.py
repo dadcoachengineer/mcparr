@@ -97,7 +97,8 @@ async def test_a_persons_yes_sends_once_through_the_same_rows(
         "replayed": False,
         "already_applied": False,
         "message": (
-            "The change was made. <<untrusted:sonarr.title>>The Made-Up Lighthouse (2019)<</>>: "
+            "The change was made. The question was answered with Run. "
+            "<<untrusted:sonarr.title>>The Made-Up Lighthouse (2019)<</>>: "
             "monitored changed from yes to no."
         ),
         "target": {

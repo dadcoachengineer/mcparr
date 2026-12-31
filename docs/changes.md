@@ -148,6 +148,7 @@ ask you.
 | The answer says | What it means |
 | --- | --- |
 | `The change was made.` | Done. |
+| `The question was answered with Run.` | Added where you were asked and the change may have been sent. It does not show that a person answered. A change the assistant confirmed does not say it. |
 | `The question was answered with Do not run.` | The form came back with **Do not run**. Nothing was sent. |
 | `The program declined the question.` | Your program said no. Some do so without asking you. |
 | `The form came back without a choice.` | Neither **Run** nor **Do not run** was chosen. Nothing was sent. |
@@ -173,6 +174,11 @@ here it is Sonarr.
 
 Where the app's answer was lost, MCParr reads again (after a restart, up to five times) and adds
 what it found, if it could read it. That does not show whether your change did it.
+
+A change that was made and read back says what was done. Where the reading did not show every
+part as asked for, such as a quality profile renamed in the meantime, the answer says
+`Asked for` in place of that, and a program that reads the structured answer finds
+`read_narrower`.
 
 If it is already the way you wanted, you are done. If not, ask again after 10 minutes. If the
 **Journal** page marks the change **needs a look**, open it and choose **I've looked at it**.

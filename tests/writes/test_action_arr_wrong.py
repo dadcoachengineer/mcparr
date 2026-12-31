@@ -533,7 +533,7 @@ async def test_a_tag_change_shows_and_records_no_other_tag_of_the_item(
     assert "3 other tags stay as they are." in said(first), said(first)
     assert f"asked tags on it are {value}." in said(done), said(done)
     told = done["structuredContent"]["message"]
-    assert f"tags to add: {value}" in told, told
+    assert f"tags added: {value}" in told, told
     for shown in (str(first), str(done), str(again), str(rig.rows())):
         assert "requester" not in shown
         assert "anime" not in shown

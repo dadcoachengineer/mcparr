@@ -49,7 +49,7 @@ from mcparr.safety.masker import Literal, declare_for_call
 from mcparr.safety.redact import holding
 from mcparr.tools.registry import ToolContext, ToolInput
 from mcparr.writes.classes import Confirmer, Tier, allows, reason_sentences
-from mcparr.writes.elicit import session_of, with_way_out
+from mcparr.writes.elicit import ANSWERED_RUN, session_of, with_way_out
 from mcparr.writes.guard import GuardRefused, check_arguments
 from mcparr.writes.journal import Entry, Journal, Refused, Settler
 from mcparr.writes.lease import Lease
@@ -99,7 +99,7 @@ from mcparr.writes.token import (
 )
 from mcparr.writes.wclient import SendState, WriteClient, WriteRefused, WriteUnknown
 from mcparr.writes.where import where
-from mcparr.writes.words import alone, asked, bare, field_words, read
+from mcparr.writes.words import alone, asked, bare, done_words, field_words, read
 from mcparr.writes.wrules import WriteList
 
 if TYPE_CHECKING:
@@ -146,6 +146,7 @@ LEVEL_CHANGED: Final = (
 # What a call that asked a person says instead of UNCERTAIN: the assistant holds no code.
 PERSON_UNCERTAIN: Final = (
     "The change may have been made. Look in {app} and in the journal before doing anything else."
+    f" {ANSWERED_RUN}"
 )
 # For a call that answers a person's question: an earlier answer may have sent the change.
 LOOK_IF_ANSWERED: Final = (
@@ -1130,6 +1131,10 @@ class Confirms:
         )
         if refused_as and (note := action.refusal_notes.get(sender.status or 0)):
             first = f"{first} {note}"
+        left = not (ended.detail or "").startswith("not sent")
+        # A change that was asked about left only after a Run. A code's change had no question.
+        if left and change.confirmed_by != CONFIRMED_BY:
+            first = f"{first} {ANSWERED_RUN}"
         lines = [first, said.heading, said.target, *said.lines]
         # What the change means holds only where it was read back.
         if said.meaning is not None and ended.outcome == "applied":
@@ -1138,7 +1143,7 @@ class Confirms:
         # What the read back found, in MCParr's words, for a change that may have left.
         notes = (
             tuple(self._service.mask(note) for note in result.notes)
-            if result is not None and not (ended.detail or "").startswith("not sent")
+            if result is not None and left
             else ()
         )
         lines += notes
@@ -1421,7 +1426,8 @@ def _of(name: str, old: object, new: object, *, made: bool) -> str:
     if bare(name, old, new):
         return asked(made)
     if alone(name, old, new):
-        return f"{field_words(name, old)}: {_shown(new)}"
+        words = done_words(name, old) if made else field_words(name, old)
+        return f"{words}: {_shown(new)}"
     verb = " changed" if made else ""
     return f"{field_words(name, old)}{verb} from {_shown(old)} to {_shown(new)}"
 
@@ -1437,9 +1443,19 @@ def _shown(value: object) -> str:
     return str(value)
 
 
+# Planned fields that a read back names otherwise: it reads which of the asked tags are there.
+_READ_AS: Final = {
+    "tags_to_add": "asked_tags_on_the_item",
+    "tags_to_remove": "asked_tags_off_the_item",
+}
+
+
 def _read_all(planned: tuple[Change, ...], observed: tuple[Change, ...]) -> bool:
     return all(
-        any(one.field == change.field and one.new == change.new for one in observed)
+        any(
+            one.field == _READ_AS.get(change.field, change.field) and one.new == change.new
+            for one in observed
+        )
         for change in planned
     )
 
