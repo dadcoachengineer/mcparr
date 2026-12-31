@@ -1423,7 +1423,12 @@ async def test_a_plan_that_refuses_says_why(
     assert "has another TheTVDB id than tvdb_id" in said(result)
     assert said(result).endswith("Nothing was sent.")
     nothing_given(rig)
-    assert rig.rows() == []
+    [(event, detail, planned)] = refused_rows(rig)
+    assert (event, detail) == ("refused", "gate")
+    assert str(planned).startswith("not planned (target_mismatch): ")
+    assert str(planned).endswith(
+        f"Asked for: series_id: {SERIES_ID}; tvdb_id: {TVDB_ID + 1}; monitored: no"
+    )
     assert rig.db.recent_activity()[0].outcome == "refused"
 
 

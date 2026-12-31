@@ -287,6 +287,15 @@ class Stop(Exception):
         self.reply = reply
 
 
+class PlanStop(Stop):
+    """The action's plan refused. ``said`` is what the journal's row says of it: the row is
+    written by whoever called the plan, so that one refusal gives one row."""
+
+    def __init__(self, reply: Reply, said: str) -> None:
+        super().__init__(reply)
+        self.said = said
+
+
 def refused(text: str, reason: str = reasons.REFUSED) -> Stop:
     return Stop(Reply("refused", reason, text))
 
@@ -455,7 +464,12 @@ class Previews:
         # the answer has to give it, and may not offer the owner's way out.
         if confirmer is Confirmer.PERSON and not call.action.may_ask:
             self._askable(call, gate, dry_run=dry_run)
-        plan = await self.plan(call, gate, arguments)
+        try:
+            plan = await self.plan(call, gate, arguments)
+        except PlanStop as stop:
+            # Before any code or question, so it counts toward no limit.
+            await self.record(call, Reason.GATE, gate.token_id, gate.tier, said=stop.said)
+            raise
         try:
             state = fingerprint(plan)
         except PreviewError:
@@ -911,7 +925,8 @@ class Previews:
             await self.build_maskers(call)
             with holding(self._service.held_since(call.began)):
                 words = refusal_words(action.service, found)
-            raise refused(f"{words} {NOTHING}") from None
+            reply = Reply("refused", reasons.REFUSED, f"{words} {NOTHING}")
+            raise PlanStop(reply, plan_refusal(found, arguments)) from None
         except (ToolError, ServiceError) as error:
             raise Stop(Reply("error", reasons.of(error), str(error))) from None
         except RequestNotAllowed as error:
@@ -1223,6 +1238,18 @@ def _plain(value: object) -> str:
     if isinstance(value, tuple):
         return ", ".join(_plain(item) for item in value) or "(nothing)"
     return str(value)
+
+
+def plan_refusal(found: PlanRefused, arguments: ToolInput) -> str:
+    """What the journal's row says of a plan that refused, for the journal to mask: why, in
+    MCParr's words, and what was asked for, as the caller wrote it. The app's names that the
+    answer lists are left out."""
+    sent = arguments.model_dump(mode="json", exclude={"instance", "dry_run", "confirm_token"})
+    wanted = "; ".join(
+        f"{name}: {_plain(tuple(value) if isinstance(value, list) else value)}"
+        for name, value in sent.items()
+    )
+    return f"not planned ({found.code}): {found.message} Asked for: {wanted}"
 
 
 def declared_now(plan: Plan | None = None) -> tuple[Sensitive, ...]:
