@@ -572,6 +572,7 @@ class Previews:
             tool=call.action.name,
             instance=gate.instance,
             action_class=call.action.cls,
+            sends=1 if call.action.sends_each is None else call.action.sends_each.wanted(arguments),
         )
         # Before the guard: a refusal of the guard is a yes or a no about a guessed value, so it
         # uses up this budget like any preview.

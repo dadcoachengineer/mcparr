@@ -93,12 +93,12 @@ class Reason(Enum):
     NO_FORM = "no_form"
     PROMPT_FATIGUE = "prompt_fatigue"
     VOIDED = "voided"
-    UNSENT = "voided; not sent"
-    """One of several requests of a change that was left unsent. It counts for nothing and
-    pauses nothing."""
     """A question that no answer could send any longer: the settings were reloaded, or the
     token's level changed. Nothing failed, so it counts neither as a failure of the tool nor
     toward a target's cooldown. The question itself still counts against the prompt limit."""
+    UNSENT = "voided; not sent"
+    """One of several requests of a change that was left unsent. It counts for nothing and
+    pauses nothing."""
     PLAYING = "voided; playing"
     """Refused after a yes or a code because the container's media server was playing. Counted
     as ``VOIDED``, by the part before ``;``: nothing failed."""
@@ -145,8 +145,7 @@ _FAULTS: Final = frozenset({Limit.UNREADABLE, Limit.REWOUND, Limit.CLOCK, Limit.
 @dataclass(frozen=True)
 class Refusal:
     """Why nothing may be sent. ``ends_in`` is in seconds, None where it is not known or would
-    tell of another caller. It never holds a count, and no cap but that of the items of one
-    call."""
+    tell of another caller. It never holds a count, and no cap but what one call can hold."""
 
     limit: Limit
     ends_in: float | None = None
@@ -157,6 +156,9 @@ class Refusal:
     other refusal, and where another caller's call is the latest."""
     most: int | None = None
     """For too many items in one call: the owner's cap."""
+    fits: int | None = None
+    """For a call of several requests that is larger than a cap of its class, so that waiting
+    cannot help: how many one call can hold."""
 
     @property
     def tell_owner(self) -> bool:
@@ -186,6 +188,12 @@ class Refusal:
     @property
     def message(self) -> str:
         text = f"Refused by a limit: {self.named}. Nothing was sent."
+        if self.fits is not None:
+            text = (
+                f"{text} This call is larger than that limit: send at most {self.fits} in one call."
+                if self.fits
+                else f"{text} That limit is 0, so no change fits it."
+            )
         if self.settings_unread:
             text = f"{text} Some limit settings cannot be read."
         if self.lasts is not None:
@@ -853,6 +861,16 @@ class Limits:
     ) -> Refusal | None:
         """The caps of the class, the tool's pause and the target's."""
         caps = settings.caps[subject.action_class]
+        # First: a call of several that no wait can make fit is told so, never a time.
+        set_caps = [
+            (limit, cap)
+            for limit, cap in ((Limit.HOURLY, caps.per_hour), (Limit.DAILY, caps.per_day))
+            if cap is not None
+        ]
+        if subject.sends > 1 and set_caps:
+            limit, least = min(set_caps, key=lambda one: one[1])
+            if subject.sends > least:
+                return Refusal(limit, fits=min(least, settings.bulk_max))
         hold = _caps_hold(caps)
         restored = None if hold is None else self._restored(rows, hold)
         sent = [

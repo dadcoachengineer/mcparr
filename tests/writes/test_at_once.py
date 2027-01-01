@@ -340,7 +340,9 @@ async def test_a_reason_in_the_plan_asks_a_person(
     ):
         await s.ask(client)
         assert (len(person.asked), sent(s)) == (1, 0)
-        assert reason_sentences({reason})[0] in person.asked[0]
+        # Why a person is asked is not said to that person where the question shows it.
+        shown = reason in (PersonReason.MANY, PersonReason.SHOW)
+        assert (reason_sentences({reason})[0] in person.asked[0]) is not shown
 
 
 async def test_two_things_ask_a_person_once_and_one_does_not(
@@ -351,7 +353,7 @@ async def test_two_things_ask_a_person_once_and_one_does_not(
     async with served(tmp_path, monkeypatch, found, person=person) as (s, client, _):
         await s.ask(client)
         assert (len(person.asked), sent(s)) == (1, 0)
-        assert reason_sentences({PersonReason.MANY})[0] in person.asked[0]
+        assert reason_sentences({PersonReason.MANY})[0] not in person.asked[0]
     one = Found(parts=("SELF",))
     async with served(tmp_path / "one", monkeypatch, one) as (s, client, person):
         await s.ask(client)

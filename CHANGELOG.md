@@ -7,9 +7,10 @@ heading to the next, as the notes of that version's GitHub Release.
 
 **Added:**
 
-- **Approve requests** in Seerr, Overseerr and Jellyseerr, up to 25 in one call with one question,
-  off until you switch it on. Where you choose **No one**, one movie runs without a question; a
-  show, or more than one, still asks you ([changes](docs/changes.md#approving-a-request)).
+- **Approve requests** in Seerr, Overseerr and Jellyseerr, up to 20 in one call at the default
+  limits (25 where your hourly limit allows) with one question, off until you switch it on. Where
+  you choose **No one**, one movie runs without a question; a show, or more than one, still asks you
+  ([changes](docs/changes.md#approving-a-request)).
 - **Search for episodes, movies and albums** in Sonarr, Radarr and Lidarr, up to 25 you name, off
   until you switch it on. Never a season, series or library search. It asks you, or, where you
   choose **No one** for it, runs one item without a question, up to 20 an hour and 100 a day
@@ -26,6 +27,8 @@ heading to the next, as the notes of that version's GitHub Release.
 
 **Changed:**
 
+- A question to you no longer says that you are asked because the change takes more than one item,
+  or because a request is for a show. The question shows both, and refusals still say why.
 - A call that changes the monitoring of 2 or more episodes or albums now always asks a person, also
   where you let the assistant confirm.
 

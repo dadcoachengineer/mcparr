@@ -3,9 +3,13 @@ keep every request."""
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import dataclasses
 import json
 import logging
+import shutil
+import sqlite3
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -19,11 +23,14 @@ from mcparr.kinds import KINDS
 from mcparr.kinds.seerr import SEERR
 from mcparr.service import allowed_for
 from mcparr.tokens import set_token_tier
-from mcparr.writes import shipped
+from mcparr.writes import journal, shipped
 from mcparr.writes.actions import seerr_approve
 from mcparr.writes.actions.seerr_approve import APPROVE_REQUEST, ApproveRequestInput
 from mcparr.writes.classes import ActionClass, Audience, Confirmer, Effect, Tier
+from mcparr.writes.elicit import build_prompt
 from mcparr.writes.journal import Journal
+from mcparr.writes.limits import LimitSettings
+from mcparr.writes.spec import Change, Plan, Target
 from writes import arr_rig
 from writes.arr_rig import ArrRig, switches
 from writes.person_rig import Person, said
@@ -222,7 +229,7 @@ def build(
 ) -> ArrRig:
     monkeypatch.setitem(arr_rig.HOSTS, "seerr", "192.0.2.13")
     if library is None:
-        monkeypatch.delitem(arr_rig.HOSTS, "sonarr")
+        monkeypatch.delitem(arr_rig.HOSTS, "sonarr", raising=False)
     fakes: dict[str, Any] = {"seerr": app, "sonarr": library}
     real = arr_rig.FakeArr
     monkeypatch.setattr(arr_rig, "FakeArr", lambda kind: fakes.get(kind) or real(kind))
@@ -928,19 +935,31 @@ async def test_a_call_cut_off_in_a_send_records_what_was_not_sent(
     assert "1 of 3" in said(results[0]) or "2 of 3" in said(results[0]), said(results[0])
 
 
+@pytest.mark.parametrize(
+    ("episodes", "said_of_them"),
+    [
+        ([episode(2, 1)], "1 missing episode of these seasons becomes monitored."),
+        ([episode(2, 1), episode(2, 2)], "2 missing episodes of these seasons become monitored."),
+    ],
+    ids=["one", "two"],
+)
 async def test_with_no_search_asked_sonarrs_episodes_are_said_to_be_monitored(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    episodes: list[dict[str, Any]],
+    said_of_them: str,
 ) -> None:
     one = show(12)
     app = FakeSeerr(one)
     app.sonarr = [server(preventSearch=True)]
-    library = FakeLibrary([episode(2, 1), episode(1, 1)])
+    library = FakeLibrary([*episodes, episode(1, 1)])
     rig = build(tmp_path, monkeypatch, app, owner=None, library=library)
     _, _, person = await approve(rig, one, person=no())
     (question,) = person.asked
-    assert "1 missing episode of these seasons become monitored." in question
+    assert said_of_them in question
     assert "searches for" not in question
     assert "A season pack" not in question
+    assert "It also means" not in question
 
 
 async def test_a_servers_key_is_masked_where_another_text_holds_it(
@@ -978,3 +997,245 @@ async def test_room_taken_by_another_call_before_the_first_send_sends_none_of_th
         result = await client.call_tool(NAME, wanted(*THREE))
     assert result.is_error, said(result)
     assert app.posts == [15]
+
+
+# --- a call that is larger than a limit -----------------------------------------------------------
+
+MORE_THAN_THE_LIMIT = "This call is larger than that limit: send at most {} in one call."
+
+
+def capped(per_hour: int | str, per_day: int | str = "off", **more: int) -> dict[str, Any]:
+    return {"limits": {"indexer": {"per_hour": per_hour, "per_day": per_day}, **more}}
+
+
+@pytest.mark.parametrize("cap", [3, 4, "off"], ids=["the number", "above it", "no cap"])
+async def test_a_call_that_fits_the_limit_is_asked_and_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cap: int | str
+) -> None:
+    app = FakeSeerr(*THREE)
+    rig = build(tmp_path, monkeypatch, app, writes=capped(cap))
+    text, result, person = await approve(rig, *THREE)
+    assert not result.is_error, text
+    assert (len(person.asked), app.posts) == (1, [12, 13, 14])
+
+
+@pytest.mark.parametrize(
+    ("writes", "limit", "ending"),
+    [
+        (capped(2), "hour", MORE_THAN_THE_LIMIT.format(2)),
+        (capped("off", 2), "day", MORE_THAN_THE_LIMIT.format(2)),
+        (capped(20, 2), "day", MORE_THAN_THE_LIMIT.format(2)),
+        (capped(2, 100), "hour", MORE_THAN_THE_LIMIT.format(2)),
+        (capped(2, bulk_max=1), "hour", MORE_THAN_THE_LIMIT.format(1)),
+        (capped(0), "hour", "That limit is 0, so no change fits it."),
+    ],
+    ids=["hourly", "daily", "daily the smaller", "hourly the smaller", "bulk smaller", "zero"],
+)
+async def test_a_call_larger_than_a_limit_is_refused_before_anything_is_read(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    writes: dict[str, Any],
+    limit: str,
+    ending: str,
+) -> None:
+    app = FakeSeerr(*THREE)
+    rig = build(tmp_path, monkeypatch, app, writes=writes)
+    text, result, person = await approve(rig, *THREE)
+    assert result.is_error, text
+    assert (
+        f"Refused by a limit: changes per {limit} for this class. Nothing was sent. {ending}"
+        in text
+    )
+    # No wait is named: none would help.
+    assert "ends in" not in text
+    assert (app.log, person.asked) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("cap", "ending"),
+    [(2, MORE_THAN_THE_LIMIT.format(2)), (3, "It ends in about 60 minutes.")],
+    ids=["larger than the limit", "fits the limit, not what is left"],
+)
+async def test_a_wait_is_named_only_where_it_helps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cap: int, ending: str
+) -> None:
+    first = movie(15)
+    app = FakeSeerr(*THREE, first)
+    app.movies[MOVIE_TMDB + 3] = {"id": MOVIE_TMDB + 3, "title": "Another Made-Up"}
+    rig = build(tmp_path, monkeypatch, app, writes=capped(cap))
+    async with served(rig) as (client, person, _):
+        await client.call_tool(NAME, wanted(first))
+        result = await client.call_tool(NAME, wanted(*THREE))
+    assert result.is_error
+    assert ending in said(result)
+    assert ("ends in" in said(result)) is ("ends in" in ending)
+    assert (person.asked, app.posts) == ([], [15])
+
+
+async def test_at_the_default_limits_one_call_holds_what_the_description_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hourly = LimitSettings().caps[ActionClass.INDEXER].per_hour
+    assert hourly == 20
+    assert "no more than the hourly limit of indexer changes (20 by default)" in (
+        APPROVE_REQUEST.description
+    )
+    requests = [movie(100 + number) for number in range(21)]
+    app = FakeSeerr(*requests)
+    rig = build(tmp_path, monkeypatch, app)
+    async with served(rig) as (client, person, _):
+        result = await client.call_tool(NAME, wanted(*requests))
+        assert MORE_THAN_THE_LIMIT.format(20) in said(result)
+        assert (app.log, person.asked) == ([], [])
+        await client.call_tool(NAME, wanted(*requests[:20]))
+    assert len(person.asked) == 1
+    assert len(app.posts) == 20
+
+
+# --- what is said once ----------------------------------------------------------------------------
+
+
+def built(meaning: str) -> str:
+    plan = Plan(
+        target=Target("request:12", MOVIE_TITLE),
+        changes=(Change("approved", False, True),),
+        facts={},
+    )
+    action = dataclasses.replace(
+        APPROVE_REQUEST,
+        meaning=lambda _: meaning,
+        phrase=lambda _: "Approve",
+        plan_reasons=frozenset(),
+    )
+    return build_prompt(instance=None, action=action, plan=plan, mask=lambda text: text)
+
+
+def test_an_effect_the_meaning_states_is_not_said_again() -> None:
+    said_so = built("Seerr asks TMDB and sends it on, which can search your indexers.")
+    assert "It also means" not in said_so
+    assert "It also means" not in built("Seerr asks TMDB and sends it on, and asks for no search.")
+
+
+def test_an_effect_the_meaning_does_not_state_is_said() -> None:
+    assert (
+        "It also means: the app can search your indexers; an outside metadata provider is asked."
+        in built("Seerr takes it.")
+    )
+
+
+@pytest.mark.parametrize(
+    "requests",
+    [(movie(12),), (show(12),), (show(12), movie(13))],
+    ids=["a movie", "a show", "both"],
+)
+async def test_the_question_does_not_say_that_a_person_has_to_confirm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, requests: tuple[dict[str, Any], ...]
+) -> None:
+    app = FakeSeerr(*requests)
+    rig = build(tmp_path, monkeypatch, app, owner=None)
+    _, _, person = await approve(rig, *requests, person=no())
+    (question,) = person.asked
+    assert "has to confirm" not in question
+    assert "It also means" not in question
+
+
+async def test_a_refusal_still_says_why_a_person_is_needed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    requests = (show(12), movie(13))
+    app = FakeSeerr(*requests)
+    rig = build(tmp_path, monkeypatch, app)
+    async with served(rig, can_ask=False) as (client, _, _):
+        result = await client.call_tool(NAME, wanted(*requests))
+    assert result.is_error
+    assert "The change takes more than one item, so a person has to confirm" in said(result)
+    assert app.posts == []
+
+
+# --- a crash between two sends --------------------------------------------------------------------
+
+
+class Crashes(FakeSeerr):
+    """Runs ``crash`` once, as the first request it names arrives."""
+
+    at: tuple[str, str] = ("", "")
+    crash: Callable[[], None]
+
+    async def __call__(self, request: httpx.Request) -> httpx.Response:
+        if (request.method, request.url.path) == self.at and self.posts[:1] == [12]:
+            self.at = ("", "")
+            self.crash()
+        if (request.method, request.url.path) == self.at and request.method == "POST":
+            self.at = ("", "")
+            self.log.append((request.method, request.url.path))
+            self.crash()
+            self.log.pop()
+        return await super().__call__(request)
+
+
+@pytest.mark.parametrize(
+    ("at", "ends_of", "again"),
+    [
+        # 12 has ended and nothing of 13 is written.
+        (None, ["applied"], [13, 14]),
+        # The row of 13 is written before it is read for the last time, so the journal cannot
+        # tell that it was never sent: it is unknown, and waits like any unknown change.
+        (("GET", "/api/v1/request/13"), ["applied", "unknown"], [14]),
+        (("POST", "/api/v1/request/12/approve"), ["unknown"], [13, 14]),
+    ],
+    ids=["between two sends", "before the second post", "inside the first post"],
+)
+async def test_after_a_crash_nothing_is_sent_again_and_the_rest_can_be_asked_for(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    at: tuple[str, str] | None,
+    ends_of: list[str],
+    again: list[int],
+) -> None:
+    running, crashed = tmp_path / "running", tmp_path / "crashed"
+    app = Crashes(*THREE)
+    rig = build(running, monkeypatch, app)
+
+    # The data folder as it is on disk at that moment is all that a crash leaves.
+    def crash() -> None:
+        shutil.copytree(running, crashed)
+
+    if at is not None:
+        app.at, app.crash = at, crash
+    else:
+        assert rig.service.harness is not None
+        confirms = rig.service.harness.confirms
+        send_one, begun = confirms._send_one, []
+
+        async def between(*args: Any, **more: Any) -> Any:
+            begun.append(1)
+            if len(begun) == 2:
+                crash()
+            return await send_one(*args, **more)
+
+        monkeypatch.setattr(confirms, "_send_one", between)
+    await approve(rig, *THREE)
+    assert crashed.is_dir()
+
+    after = FakeSeerr(*THREE)
+    after.requests[12]["status"] = 2
+    monkeypatch.setattr(arr_rig, "make_token", lambda _, who: rig.values[who])
+    with contextlib.closing(sqlite3.connect(crashed / "mcparr.db")) as db, db:
+        db.execute("DELETE FROM writes_lease")  # as when the dead server's lease has run out
+    monkeypatch.setattr(journal, "RECOVER_AFTER_SECONDS", 0.0)
+    restarted = build(crashed, monkeypatch, after)
+    Journal(restarted.db).recover()
+    assert after.log == []
+    rows = [row for row in restarted.rows() if row["event"] in ("sending", "settled")]
+    assert [row["outcome"] for row in rows if row["event"] == "settled"] == ends_of
+    assert len([row for row in rows if row["event"] == "sending"]) == len(ends_of)
+    async with served(restarted) as (client, person, _):
+        result = await client.call_tool(NAME, wanted(*THREE))
+        assert result.is_error, said(result)
+        assert (after.posts, person.asked) == ([], [])
+        if 13 not in again:
+            result = await client.call_tool(NAME, wanted(movie(13)))
+            assert "Refused by a limit: a pause for this target." in said(result)
+        result = await client.call_tool(NAME, wanted(*(movie(number) for number in again)))
+    assert not result.is_error, said(result)
+    assert (len(person.asked), after.posts) == (int(len(again) > 1), again)  # one movie: none

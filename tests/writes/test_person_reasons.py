@@ -146,7 +146,9 @@ async def test_who_confirms(
         assert structured["confirm_token"]
     elif can_ask:
         assert (structured["status"], len(asked), sent) == ("applied", 1, 1)
-        assert reason is None or SENTENCE[reason] in asked[0]
+        # Why a person is asked is not said to that person where the question shows it.
+        shown = reason in (PersonReason.MANY, PersonReason.SHOW)
+        assert reason is None or (SENTENCE[reason] in asked[0]) is not shown
     else:
         assert result.is_error
         assert (asked, sent) == ([], 0)

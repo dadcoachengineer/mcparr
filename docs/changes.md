@@ -145,7 +145,7 @@ What it does not cover:
 ## Approving a request
 
 `seerr_approve_request` approves **pending** requests in Seerr, Overseerr or Jellyseerr, movies and
-shows together, 25 at most. Switch on **Approve a request** for your Seerr, as
+shows together, 20 in one call at the default limits and never more than 25. Switch on **Approve a request** for your Seerr, as
 [above](#switching-it-on). The token needs the level **Read, write and search**, set under
 **Settings, Access**.
 
@@ -170,8 +170,13 @@ shows together, 25 at most. Switch on **Approve a request** for your Seerr, as
 - **Jellyseerr and Overseerr approve a request in any state,** so there MCParr's own look right
   before the send is the only guard.
 
-More than 25 requests take more than one yes. Seerr refuses with HTTP 403 if its CSRF protection is
-on, or if the key may not manage requests.
+One call holds no more than the hourly (or daily) limit of indexer changes, 20 an hour by default.
+A larger call is refused at once, before anything is read or asked, and says how many fit. So more
+than 20 requests take more than one yes; raise the limit for up to 25. A call also has a limit of
+time: where Seerr answers very slowly (about a second each time), the last requests of a large call
+are not begun. They are named, and can be asked for again.
+
+Seerr refuses with HTTP 403 if its CSRF protection is on, or if the key may not manage requests.
 
 ## Declining a request
 
@@ -221,7 +226,8 @@ answer for you.
 
 - A change of more than one item, such as monitoring two episodes: a person confirms, whatever you
   set. One call asks once, so ask your assistant to put several items in one call. More than 25
-  items, or items of different tools, take more than one yes.
+  items (20 requests to approve, at the default limits), or items of different tools, take more
+  than one yes.
 - Any other change: MCParr asks you, unless you choose otherwise below.
 
 MCParr counts only its own questions. Your program may ask before it runs a tool; MCParr cannot turn

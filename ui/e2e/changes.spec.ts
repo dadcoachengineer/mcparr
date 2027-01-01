@@ -1,6 +1,13 @@
 import type { Page } from "@playwright/test";
 
-import { CHANGES, ENTRIES, JOURNAL, LONG, openAll, PRUNE_HELD } from "./changes-fixture";
+import {
+  CHANGES,
+  ENTRIES,
+  JOURNAL,
+  LONG,
+  openAll,
+  PRUNE_HELD,
+} from "./changes-fixture";
 import { PASSWORD, tokenName } from "./fake-api";
 import { expect, test } from "./test";
 
@@ -18,7 +25,9 @@ async function logIn(page: Page, hash: string): Promise<void> {
 
 async function overflow(page: Page): Promise<number> {
   return page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    () =>
+      document.documentElement.scrollWidth -
+      document.documentElement.clientWidth,
   );
 }
 
@@ -27,7 +36,10 @@ interface Put {
   changes: unknown;
 }
 
-async function fakeChanges(page: Page, answer: unknown = CHANGES): Promise<Put[]> {
+async function fakeChanges(
+  page: Page,
+  answer: unknown = CHANGES,
+): Promise<Put[]> {
   const saves: Put[] = [];
   await page.route("**/api/v1/settings/writes", async (route) => {
     if (route.request().method() === "PUT") {
@@ -38,12 +50,17 @@ async function fakeChanges(page: Page, answer: unknown = CHANGES): Promise<Put[]
   return saves;
 }
 
-async function fakeJournal(page: Page, answer: unknown = JOURNAL): Promise<string[]> {
+async function fakeJournal(
+  page: Page,
+  answer: unknown = JOURNAL,
+): Promise<string[]> {
   const posts: string[] = [];
   await page.route(/\/api\/v1\/journal(\/[a-z-]+)?(\?.*)?$/, async (route) => {
     const url = new URL(route.request().url());
     if (route.request().method() === "POST") {
-      posts.push(`${url.pathname.split("/").pop()} ${route.request().postData() ?? ""}`);
+      posts.push(
+        `${url.pathname.split("/").pop()} ${route.request().postData() ?? ""}`,
+      );
       await route.fulfill({
         json: { rows: 12, removed: 0, problem: null, bad_row: null },
       });
@@ -54,56 +71,78 @@ async function fakeJournal(page: Page, answer: unknown = JOURNAL): Promise<strin
   return posts;
 }
 
-test("on a default install every switch is off and nothing is offered", async ({ page }) => {
+test("on a default install every switch is off and nothing is offered", async ({
+  page,
+}) => {
   await logIn(page, "/settings/changes");
   const main = page.getByRole("switch", { name: "Allow changes" });
   await expect(main).toHaveAttribute("aria-checked", "false");
-  await expect(page.locator('[role="switch"][aria-checked="true"]')).toHaveCount(0);
+  await expect(
+    page.locator('[role="switch"][aria-checked="true"]'),
+  ).toHaveCount(0);
   await expect(page.getByText("Off. No change can be made.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Save" })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Turn everything off" })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Turn everything off" }),
+  ).toBeDisabled();
   await expect(page.locator(".warn")).toHaveCount(0);
 });
 
-test("with no action in the build the page says so and offers no switch", async ({ page }) => {
-  await fakeChanges(page, { ...CHANGES, has_actions: false, offered: [], instances: [] });
+test("with no action in the build the page says so and offers no switch", async ({
+  page,
+}) => {
+  await fakeChanges(page, {
+    ...CHANGES,
+    has_actions: false,
+    offered: [],
+    instances: [],
+  });
   await logIn(page, "/settings/changes");
-  await expect(page.getByRole("heading", { name: "Nothing to switch on" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Nothing to switch on" }),
+  ).toBeVisible();
   await expect(page.getByRole("switch")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
   await expect(page.getByText("Advanced")).toHaveCount(0);
   await expect(page.locator(".warn")).toHaveCount(0);
 });
 
-test("a fresh install has an empty journal and says when one is written", async ({ page }) => {
+test("a fresh install has an empty journal and says when one is written", async ({
+  page,
+}) => {
   await logIn(page, "/journal");
-  await expect(page.getByRole("heading", { name: "Journal", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Journal", exact: true }),
+  ).toBeVisible();
   await expect(page.getByText(/The journal is empty/)).toBeVisible();
   await expect(page.locator(".notice")).toHaveCount(0);
   await page.getByRole("button", { name: "Check the journal" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "nothing to check" })).toBeVisible();
+  await expect(
+    page.getByRole("status").filter({ hasText: "nothing to check" }),
+  ).toBeVisible();
 });
 
-test("a token can be made with its level, and read only is the default", async ({ page }) => {
+test("a token can be made with its level, and read only is the default", async ({
+  page,
+}) => {
   await logIn(page, "/settings/access");
   await page.getByRole("button", { name: "Make a token" }).first().click();
   const dialog = page.getByRole("dialog");
   const row = (name: string) =>
     page
       .locator("table.tokens tbody tr")
-      .filter({ has: page.locator("code", { hasText: new RegExp(`^${name}$`) }) });
+      .filter({
+        has: page.locator("code", { hasText: new RegExp(`^${name}$`) }),
+      });
   const level = dialog.getByLabel("Level");
   await expect(level).toBeEnabled();
   await expect(level).toHaveValue("read");
   // The levels above these two are the searches' own, and tested with them.
   const searchLevels = /External|Indexer|search/;
-  await expect(level.locator("option").filter({ hasNotText: searchLevels })).toHaveText([
-    "Read only",
-    "Read and write",
-  ]);
-  await expect(level).toHaveAccessibleDescription(
-    "Can't change anything.",
-  );
+  await expect(
+    level.locator("option").filter({ hasNotText: searchLevels }),
+  ).toHaveText(["Read only", "Read and write"]);
+  await expect(level).toHaveAccessibleDescription("Can't change anything.");
   await expect(dialog.locator(".warn")).toHaveCount(0);
   await level.selectOption({ label: "Read and write" });
   await expect(level).toHaveAccessibleDescription(
@@ -119,7 +158,9 @@ test("a token can be made with its level, and read only is the default", async (
   expect((await posted).postDataJSON()).toMatchObject({ name, tier: "local" });
   await dialog.getByLabel("I have saved the token").check();
   await dialog.getByRole("button", { name: "Done" }).click();
-  await expect(row(name).locator('[data-label="Level"]')).toHaveText("Read and write");
+  await expect(row(name).locator('[data-label="Level"]')).toHaveText(
+    "Read and write",
+  );
 
   await page.goto("./#/journal");
   await expect(page.locator(".drawer .entry-subject").first()).toHaveText(
@@ -133,24 +174,34 @@ test("a token can be made with its level, and read only is the default", async (
   await dialog.getByRole("button", { name: "Make the token" }).click();
   await dialog.getByLabel("I have saved the token").check();
   await dialog.getByRole("button", { name: "Done" }).click();
-  await expect(row(plain).locator('[data-label="Level"]')).toHaveText("Read only");
+  await expect(row(plain).locator('[data-label="Level"]')).toHaveText(
+    "Read only",
+  );
 });
 
-test("Journal follows Activity and Changes follows Access", async ({ page }) => {
+test("Journal follows Activity and Changes follows Access", async ({
+  page,
+}) => {
   await logIn(page, "/");
-  const links = page.getByRole("navigation", { name: "Sections" }).getByRole("link");
+  const links = page
+    .getByRole("navigation", { name: "Sections" })
+    .getByRole("link");
   const names = (await links.allInnerTexts()).map((text) => text.trim());
   expect(names.indexOf("Journal")).toBe(names.indexOf("Activity") + 1);
   expect(names.indexOf("Changes")).toBe(names.indexOf("Access") + 1);
 });
 
-test("a switch warns while unsaved, and only what was changed is sent", async ({ page }) => {
+test("a switch warns while unsaved, and only what was changed is sent", async ({
+  page,
+}) => {
   const saves = await fakeChanges(page);
   await logIn(page, "/settings/changes");
   await openAll(page);
   const main = page.getByRole("switch", { name: "Allow changes" });
   await expect(main).toHaveAttribute("aria-checked", "false");
-  const own = page.getByRole("switch", { name: "sonarr: Monitor or unmonitor a series" });
+  const own = page.getByRole("switch", {
+    name: "sonarr: Monitor or unmonitor a series",
+  });
   const warnings = app(page, /^sonarr/i).locator(".change-notes .warn");
   await expect(warnings).toHaveCount(0);
   // By keyboard.
@@ -161,7 +212,9 @@ test("a switch warns while unsaved, and only what was changed is sent", async ({
   await page.keyboard.press("Enter");
   // What the change can do, and that nobody is asked.
   await expect(warnings).toHaveCount(2);
-  await expect(warnings.first()).toContainText("Sonarr's automatic checks can then download");
+  await expect(warnings.first()).toContainText(
+    "Sonarr's automatic checks can then download",
+  );
   await expect(warnings.last()).toContainText("MCParr won't ask you.");
   await expect(page.getByText("2 unsaved changes")).toBeVisible();
   await page.getByRole("button", { name: "Save" }).click();
@@ -173,7 +226,10 @@ test("a switch warns while unsaved, and only what was changed is sent", async ({
         enabled: true,
         duration: 3600,
         instances: {
-          sonarr: { classes: { local: true }, actions: { sonarr_set_monitored: true } },
+          sonarr: {
+            classes: { local: true },
+            actions: { sonarr_set_monitored: true },
+          },
         },
       },
     },
@@ -209,7 +265,9 @@ test("one choice for every instance says who confirms, and warns of the assistan
   const second = app(page, /second copy/);
   // Shown where the change is on: in one app of the two so far, and said to be for both.
   await expect(page.getByRole("combobox", { name: WHO })).toHaveCount(1);
-  await expect(second.locator(".change-who")).toContainText("For every Sonarr.");
+  await expect(second.locator(".change-who")).toContainText(
+    "For every Sonarr.",
+  );
   const choice = second.getByRole("combobox", { name: WHO });
   await expect(choice).toHaveValue("person");
   await expect(choice.locator("option")).toHaveText(["Me", "The assistant"]);
@@ -222,35 +280,50 @@ test("one choice for every instance says who confirms, and warns of the assistan
   // It covers the other instance too, which shows it although its change is off.
   const other = first.getByRole("combobox", { name: WHO });
   await expect(other).toHaveValue("model");
-  await expect(first.locator(".change-notes .warn")).toContainText("MCParr won't ask you.");
-  await first.getByRole("switch", { name: "sonarr: Monitor or unmonitor a series" }).click();
+  await expect(first.locator(".change-notes .warn")).toContainText(
+    "MCParr won't ask you.",
+  );
+  await first
+    .getByRole("switch", { name: "sonarr: Monitor or unmonitor a series" })
+    .click();
   await other.selectOption("person");
   await expect(choice).toHaveValue("person");
-  await expect(page.locator(".change-notes .warn")).toHaveText(/Sonarr's automatic checks/);
+  await expect(page.locator(".change-notes .warn")).toHaveText(
+    /Sonarr's automatic checks/,
+  );
   await other.selectOption("model");
   await page.getByRole("button", { name: "Save" }).click();
   expect(saves.map((save) => save.changes)).toEqual([
     {
       instances: {
-        sonarr: { classes: { local: true }, actions: { sonarr_set_monitored: true } },
+        sonarr: {
+          classes: { local: true },
+          actions: { sonarr_set_monitored: true },
+        },
       },
       confirmers: { sonarr_set_monitored: "model" },
     },
   ]);
 });
 
-test("a saved choice of the assistant stays warned of, and can be taken back", async ({ page }) => {
+test("a saved choice of the assistant stays warned of, and can be taken back", async ({
+  page,
+}) => {
   const saves = await fakeChanges(page, choiceOf("model"));
   await logIn(page, "/settings/changes");
   // Said while the app is closed.
-  await expect(app(page, /second copy/).locator(":scope > summary")).toContainText(
-    "assistant confirms",
-  );
+  await expect(
+    app(page, /second copy/).locator(":scope > summary"),
+  ).toContainText("assistant confirms");
   await openAll(page);
   const row = app(page, /second copy/);
-  await expect(row.locator(".change-notes .warn")).toContainText("without showing anybody");
+  await expect(row.locator(".change-notes .warn")).toContainText(
+    "without showing anybody",
+  );
   await row.getByRole("combobox", { name: WHO }).selectOption("person");
-  await expect(row.locator(":scope > summary")).not.toContainText("assistant confirms");
+  await expect(row.locator(":scope > summary")).not.toContainText(
+    "assistant confirms",
+  );
   await page.getByRole("button", { name: "Save" }).click();
   expect(saves.map((save) => save.changes)).toEqual([
     { confirmers: { sonarr_set_monitored: "person" } },
@@ -278,7 +351,8 @@ const searching = (confirmer: string, line: string, asks = false) => ({
     },
   ],
 });
-const LINE = "No question, up to 20 an hour, 100 a day. Asks me for more than one.";
+const LINE =
+  "No question, up to 20 an hour, 100 a day. Asks me for more than one.";
 
 for (const [size, width, height] of [
   ["wide", 1280, 900],
@@ -292,17 +366,26 @@ for (const [size, width, height] of [
     await logIn(page, "/settings/changes");
     await openAll(page);
     const row = app(page, /second copy/);
-    const choice = row.getByRole("combobox", { name: `Who confirms: ${SEARCH} (Sonarr)` });
+    const choice = row.getByRole("combobox", {
+      name: `Who confirms: ${SEARCH} (Sonarr)`,
+    });
     await expect(choice.locator("option")).toHaveText(["Me", "No one"]);
     await expect(row.locator(".change-notes .warn")).toHaveCount(0);
     await choice.selectOption("model");
     await expect(row.locator(".change-notes .warn")).toHaveText(LINE);
-    await expect(row.locator(":scope > summary")).toContainText("runs without asking");
-    await expect(row.locator(":scope > summary")).not.toContainText("assistant confirms");
+    await expect(row.locator(":scope > summary")).toContainText(
+      "runs without asking",
+    );
+    await expect(row.locator(":scope > summary")).not.toContainText(
+      "assistant confirms",
+    );
     expect(await overflow(page)).toBe(0);
     const shot = process.env["MCPARR_E2E_SHOTS"];
     if (shot !== undefined) {
-      await page.screenshot({ path: `${shot}/confirm-${size}.png`, fullPage: true });
+      await page.screenshot({
+        path: `${shot}/confirm-${size}.png`,
+        fullPage: true,
+      });
     }
     await page.getByRole("button", { name: "Save" }).click();
     expect(saves.map((save) => save.changes)).toEqual([
@@ -311,17 +394,49 @@ for (const [size, width, height] of [
   });
 }
 
-test("where the limits make it ask, the row says so and claims nothing else", async ({ page }) => {
-  await fakeChanges(page, searching("model", "No hourly limit, so it asks me.", true));
+test("the row that approves says it asks for shows and for more than one", async ({
+  page,
+}) => {
+  const line =
+    "No question for one movie, up to 20 an hour, 100 a day. Asks me for shows, or more than one.";
+  const found = searching("model", line);
+  await fakeChanges(page, {
+    ...found,
+    confirmers: [{ ...found.confirmers[0]!, title: "Approve a request" }],
+  });
   await logIn(page, "/settings/changes");
   await openAll(page);
   const row = app(page, /second copy/);
-  await expect(row.locator(".change-notes .warn")).toHaveText("No hourly limit, so it asks me.");
-  await expect(row.locator(":scope > summary")).not.toContainText("runs without asking");
-  await expect(row.locator(":scope > summary")).not.toContainText("assistant confirms");
+  await expect(
+    row.getByRole("combobox", { name: /Who confirms: Approve a request/ }),
+  ).toHaveValue("model");
+  await expect(row.locator(".change-notes .warn")).toHaveText(line);
 });
 
-test("the journal says that nobody was asked, and who No one is", async ({ page }) => {
+test("where the limits make it ask, the row says so and claims nothing else", async ({
+  page,
+}) => {
+  await fakeChanges(
+    page,
+    searching("model", "No hourly limit, so it asks me.", true),
+  );
+  await logIn(page, "/settings/changes");
+  await openAll(page);
+  const row = app(page, /second copy/);
+  await expect(row.locator(".change-notes .warn")).toHaveText(
+    "No hourly limit, so it asks me.",
+  );
+  await expect(row.locator(":scope > summary")).not.toContainText(
+    "runs without asking",
+  );
+  await expect(row.locator(":scope > summary")).not.toContainText(
+    "assistant confirms",
+  );
+});
+
+test("the journal says that nobody was asked, and who No one is", async ({
+  page,
+}) => {
   const config = ENTRIES[2]!;
   const plan = "writes.confirmers.sonarr_set_monitored: not set -> model";
   const saved = { ...config, steps: [{ ...config.steps[0]!, plan }] };
@@ -335,7 +450,10 @@ test("the journal says that nobody was asked, and who No one is", async ({ page 
     entries: [saved, unasked],
     actions: {
       ...JOURNAL.actions,
-      sonarr_set_monitored: { ...JOURNAL.actions.sonarr_set_monitored, at_once: true },
+      sonarr_set_monitored: {
+        ...JOURNAL.actions.sonarr_set_monitored,
+        at_once: true,
+      },
     },
   });
   await logIn(page, "/journal");
@@ -358,13 +476,19 @@ const WHEN =
 const ASSISTANT = {
   "a choice": {
     ...choiceOf("model"),
-    confirmers: choiceOf("model").confirmers.map((choice) => ({ ...choice, asks_anyway: WHEN })),
+    confirmers: choiceOf("model").confirmers.map((choice) => ({
+      ...choice,
+      asks_anyway: WHEN,
+    })),
   },
   "no choice": {
     ...CHANGES,
     instances: CHANGES.instances.map((instance) => ({
       ...instance,
-      actions: instance.actions.map((action) => ({ ...action, asks_anyway: WHEN })),
+      actions: instance.actions.map((action) => ({
+        ...action,
+        asks_anyway: WHEN,
+      })),
     })),
   },
 };
@@ -379,8 +503,12 @@ for (const [how, answer] of Object.entries(ASSISTANT)) {
       await logIn(page, "/settings/changes");
       await openAll(page);
       const warning = app(page, /second copy/).locator(".change-notes .warn");
-      await expect(warning).toContainText(`MCParr won't ask you, except ${WHEN}.`);
-      await expect(warning).toContainText("Keep your client asking before it runs a tool.");
+      await expect(warning).toContainText(
+        `MCParr won't ask you, except ${WHEN}.`,
+      );
+      await expect(warning).toContainText(
+        "Keep your client asking before it runs a tool.",
+      );
       const cut = await warning.evaluate((box) => [
         box.scrollWidth - box.clientWidth,
         box.scrollHeight - box.clientHeight,
@@ -393,11 +521,15 @@ for (const [how, answer] of Object.entries(ASSISTANT)) {
   }
 }
 
-test("with no reason to ask a person the warning reads in full", async ({ page }) => {
+test("with no reason to ask a person the warning reads in full", async ({
+  page,
+}) => {
   await fakeChanges(page, choiceOf("model"));
   await logIn(page, "/settings/changes");
   await openAll(page);
-  await expect(app(page, /second copy/).locator(".change-notes .warn")).toHaveText(
+  await expect(
+    app(page, /second copy/).locator(".change-notes .warn"),
+  ).toHaveText(
     "MCParr won't ask you. The assistant can do this without showing anybody. Keep your client " +
       "asking before it runs a tool.",
   );
@@ -408,7 +540,10 @@ test("a change that cannot be delegated shows no choice", async ({ page }) => {
     ...CHANGES,
     instances: CHANGES.instances.map((instance) => ({
       ...instance,
-      actions: instance.actions.map((action) => ({ ...action, asks_a_person: true })),
+      actions: instance.actions.map((action) => ({
+        ...action,
+        asks_a_person: true,
+      })),
     })),
   };
   await fakeChanges(page, always);
@@ -416,12 +551,16 @@ test("a change that cannot be delegated shows no choice", async ({ page }) => {
   await openAll(page);
   await expect(page.getByRole("combobox")).toHaveCount(0);
   await expect(page.getByText("Who confirms")).toHaveCount(0);
-  await expect(app(page, /second copy/).getByText("Always asks me")).toBeVisible();
+  await expect(
+    app(page, /second copy/).getByText("Always asks me"),
+  ).toBeVisible();
   // Said where the change is on, not where it is off.
   await expect(page.getByText("Always asks me")).toHaveCount(1);
 });
 
-test("no choice is taken while a person confirms everything", async ({ page }) => {
+test("no choice is taken while a person confirms everything", async ({
+  page,
+}) => {
   await fakeChanges(page, { ...PERSON, all_person: true });
   await logIn(page, "/settings/changes");
   await openAll(page);
@@ -441,7 +580,10 @@ test("a choice not yet saved is dropped where a person comes to confirm everythi
       if (saves.length === 1) {
         // The file has come to hold a confirmer that cannot be read.
         now = { ...on, revision: "r2", all_person: true };
-        await route.fulfill({ status: 409, json: { error: "the file changed", code: "stale" } });
+        await route.fulfill({
+          status: 409,
+          json: { error: "the file changed", code: "stale" },
+        });
         return;
       }
     }
@@ -469,11 +611,19 @@ test("a choice not yet saved is dropped where a person comes to confirm everythi
   expect(saves[1]).toEqual({ revision: "r2", changes: { enabled: false } });
 });
 
-test("a switch of an instance that is gone is no longer counted as unsaved", async ({ page }) => {
-  await alwaysStale(page, CHANGES, { ...CHANGES, revision: "r2", instances: [] });
+test("a switch of an instance that is gone is no longer counted as unsaved", async ({
+  page,
+}) => {
+  await alwaysStale(page, CHANGES, {
+    ...CHANGES,
+    revision: "r2",
+    instances: [],
+  });
   await logIn(page, "/settings/changes");
   await openAll(page);
-  await page.getByRole("switch", { name: "sonarr: Monitor or unmonitor a series" }).click();
+  await page
+    .getByRole("switch", { name: "sonarr: Monitor or unmonitor a series" })
+    .click();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("alert")).toContainText("has been read again");
   await expect(page.getByText(/unsaved change/)).toHaveCount(0);
@@ -484,7 +634,9 @@ test("switching off warns of nothing", async ({ page }) => {
   await fakeChanges(page);
   await logIn(page, "/settings/changes");
   await openAll(page);
-  await page.getByRole("switch", { name: `${LONG}: Monitor or unmonitor a series` }).click();
+  await page
+    .getByRole("switch", { name: `${LONG}: Monitor or unmonitor a series` })
+    .click();
   await expect(page.getByText("1 unsaved change")).toBeVisible();
   await expect(page.locator(".change-notes .warn")).toHaveCount(0);
 });
@@ -493,13 +645,19 @@ test("a switched-on change says why it is not offered", async ({ page }) => {
   await fakeChanges(page);
   await logIn(page, "/settings/changes");
   // Allow changes is off: the switch says it, and nothing is on.
-  await expect(app(page, /second copy/).locator(":scope > summary")).toContainText("1 on");
+  await expect(
+    app(page, /second copy/).locator(":scope > summary"),
+  ).toContainText("1 on");
   await expect(page.getByText("Off. No change can be made.")).toBeVisible();
   await expect(page.getByText(/No token may make changes yet/)).toBeVisible();
 });
 
 for (const [why, answer, said] of [
-  ["the server", { ...CHANGES, enabled: true }, "Not offered by the running server."],
+  [
+    "the server",
+    { ...CHANGES, enabled: true },
+    "Not offered by the running server.",
+  ],
   [
     "a disabled app",
     {
@@ -510,14 +668,19 @@ for (const [why, answer, said] of [
     "This app is disabled, so none of its changes is offered.",
   ],
 ] as const) {
-  test(`a change that is on and not offered is said, for ${why}`, async ({ page }) => {
+  test(`a change that is on and not offered is said, for ${why}`, async ({
+    page,
+  }) => {
     await fakeChanges(page, answer);
     await logIn(page, "/settings/changes");
     const summary = app(page, /second copy/).locator(":scope > summary");
     // The closed line shows that there is something inside.
-    await expect(summary).toContainText(why === "a disabled app" ? "disabled" : "warning", {
-      useInnerText: true,
-    });
+    await expect(summary).toContainText(
+      why === "a disabled app" ? "disabled" : "warning",
+      {
+        useInnerText: true,
+      },
+    );
     // Disabled says enough: "warning" beside it is kept for a real one.
     if (why === "a disabled app") {
       await expect(summary.locator(".flag-warning")).toBeHidden();
@@ -552,31 +715,53 @@ test("what the running server still offers is said above a file that says off", 
   await logIn(page, "/settings/changes");
   const now = page.getByRole("region", { name: "On now" });
   await expect(now).toHaveClass("on-now notice");
-  await expect(now).toContainText("The server is not running what config.yaml holds");
+  await expect(now).toContainText(
+    "The server is not running what config.yaml holds",
+  );
   await expect(now).toContainText("The server still offers:");
-  await expect(now.getByRole("listitem")).toHaveText([`${LONG}: monitor or unmonitor a series`]);
-  await expect(app(page, /second copy/).locator(":scope > summary .flag-warning")).toBeVisible();
+  await expect(now.getByRole("listitem")).toHaveText([
+    `${LONG}: monitor or unmonitor a series`,
+  ]);
+  await expect(
+    app(page, /second copy/).locator(":scope > summary .flag-warning"),
+  ).toBeVisible();
   await openAll(page);
-  await expect(page.getByText("Off in config.yaml, but the running server")).toBeVisible();
+  await expect(
+    page.getByText("Off in config.yaml, but the running server"),
+  ).toBeVisible();
   await expect(page.getByText(/no change is offered/)).toHaveCount(0);
 });
 
-test("a locked journal is said, with nothing about trying again", async ({ page }) => {
-  await fakeChanges(page, { ...CHANGES, journal_locked: true, record_waiting: true });
+test("a locked journal is said, with nothing about trying again", async ({
+  page,
+}) => {
+  await fakeChanges(page, {
+    ...CHANGES,
+    journal_locked: true,
+    record_waiting: true,
+  });
   await logIn(page, "/settings/changes");
   await expect(page.getByText("The journal takes no entry")).toBeVisible();
   await expect(page.getByText(/tries again/)).toHaveCount(0);
   await expect(page.getByText("Off. No change can be made.")).toBeVisible();
 });
 
-test("a record that waits and a right held elsewhere are each said", async ({ page }) => {
+test("a record that waits and a right held elsewhere are each said", async ({
+  page,
+}) => {
   await fakeChanges(page, { ...CHANGES, record_waiting: true, no_lease: true });
   await logIn(page, "/settings/changes");
-  await expect(page.getByText(/so no change is offered\. MCParr tries again/)).toBeVisible();
-  await expect(page.getByText(/does not hold the right to make changes/)).toBeVisible();
+  await expect(
+    page.getByText(/so no change is offered\. MCParr tries again/),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/does not hold the right to make changes/),
+  ).toBeVisible();
 });
 
-test("a config.yaml that cannot be used says what stays in force", async ({ page }) => {
+test("a config.yaml that cannot be used says what stays in force", async ({
+  page,
+}) => {
   await fakeChanges(page, {
     revision: null,
     error: "config.yaml cannot be read",
@@ -589,7 +774,9 @@ test("a config.yaml that cannot be used says what stays in force", async ({ page
     paused_until: null,
   });
   await logIn(page, "/settings/changes");
-  await expect(page.getByText("The last good settings stay in force")).toBeVisible();
+  await expect(
+    page.getByText("The last good settings stay in force"),
+  ).toBeVisible();
   await expect(page.getByText("The server still offers:")).toBeVisible();
   await expect(page.getByRole("switch")).toHaveCount(0);
 });
@@ -603,11 +790,15 @@ test("limits are under a closed fold, with units, bounds and a warning when wide
   await expect(perHour).toBeHidden();
   await page.locator(".advanced > summary").click();
   await expect(perHour).toHaveValue("60");
-  await expect(perHour).toHaveAccessibleDescription("Default 60. From 0 to 10000.");
+  await expect(perHour).toHaveAccessibleDescription(
+    "Default 60. From 0 to 10000.",
+  );
   await perHour.fill("20");
   await expect(page.locator(".limit .warn")).toHaveCount(0);
   await perHour.fill("90");
-  await expect(page.locator(".limit .warn")).toContainText("more changes in one hour");
+  await expect(page.locator(".limit .warn")).toContainText(
+    "more changes in one hour",
+  );
   const keep = page.getByLabel("Keep journal entries for");
   await keep.fill("12");
   await expect(keep).toHaveAttribute("aria-invalid", "true");
@@ -616,13 +807,17 @@ test("limits are under a closed fold, with units, bounds and a warning when wide
   expect(saves).toEqual([]);
   await keep.fill("120");
   await keep.press("Enter");
-  await expect.poll(() => saves.map((s) => s.changes)).toEqual([
-    { limits: { "local.per_hour": 90, journal_retention_days: 120 } },
-  ]);
+  await expect
+    .poll(() => saves.map((s) => s.changes))
+    .toEqual([
+      { limits: { "local.per_hour": 90, journal_retention_days: 120 } },
+    ]);
 });
 
 // The numbers as the server gives them where the file switches one off or cannot be read.
-function limitsAs(changed: Record<string, { state: string; in_force: number | null }>) {
+function limitsAs(
+  changed: Record<string, { state: string; in_force: number | null }>,
+) {
   return {
     ...CHANGES,
     limits: CHANGES.limits.map((limit) =>
@@ -633,7 +828,9 @@ function limitsAs(changed: Record<string, { state: string; in_force: number | nu
   };
 }
 
-test("no limit is the widest there is, whichever way a number widens", async ({ page }) => {
+test("no limit is the widest there is, whichever way a number widens", async ({
+  page,
+}) => {
   await fakeChanges(
     page,
     limitsAs({
@@ -677,7 +874,9 @@ function gate(): { wait: Promise<void>; open: () => void } {
   return { wait, open };
 }
 
-test("while a save or a reading is under way nothing is taken", async ({ page }) => {
+test("while a save or a reading is under way nothing is taken", async ({
+  page,
+}) => {
   const save = gate();
   const read = gate();
   let puts = 0;
@@ -699,7 +898,9 @@ test("while a save or a reading is under way nothing is taken", async ({ page })
   await expect(button).toBeDisabled();
   await expect(main).toBeDisabled();
   save.open();
-  await expect(page.getByRole("status").filter({ hasText: "Saved" })).toBeFocused();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Saved" }),
+  ).toBeFocused();
   expect(puts).toBe(1);
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect(main).toBeDisabled();
@@ -707,7 +908,9 @@ test("while a save or a reading is under way nothing is taken", async ({ page })
   await expect(main).toBeEnabled();
 });
 
-test("unsaved switches are kept unless leaving or refreshing is confirmed", async ({ page }) => {
+test("unsaved switches are kept unless leaving or refreshing is confirmed", async ({
+  page,
+}) => {
   await fakeChanges(page);
   await logIn(page, "/settings/changes");
   const main = page.getByRole("switch", { name: "Allow changes" });
@@ -728,14 +931,19 @@ test("unsaved switches are kept unless leaving or refreshing is confirmed", asyn
   await expect(page.getByText("1 unsaved change")).toBeVisible();
 });
 
-test("a stale page is read again and keeps what was typed", async ({ page }) => {
+test("a stale page is read again and keeps what was typed", async ({
+  page,
+}) => {
   const revisions: string[] = [];
   let now = CHANGES;
   await page.route("**/api/v1/settings/writes", async (route) => {
     if (route.request().method() === "PUT") {
       revisions.push((route.request().postDataJSON() as Put).revision);
       now = { ...CHANGES, revision: "r2", no_lease: true };
-      await route.fulfill({ status: 409, json: { error: "the file changed", code: "stale" } });
+      await route.fulfill({
+        status: 409,
+        json: { error: "the file changed", code: "stale" },
+      });
       return;
     }
     await route.fulfill({ json: now });
@@ -744,21 +952,30 @@ test("a stale page is read again and keeps what was typed", async ({ page }) => 
   await page.getByRole("switch", { name: "Allow changes" }).click();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("alert")).toContainText("has been read again");
-  await expect(page.getByText(/does not hold the right to make changes/)).toBeVisible();
+  await expect(
+    page.getByText(/does not hold the right to make changes/),
+  ).toBeVisible();
   await expect(page.getByText("1 unsaved change")).toBeVisible();
   await page.getByRole("button", { name: "Save" }).click();
   await expect.poll(() => revisions).toEqual(["r1", "r2"]);
 });
 
 // The server answers each save with 409 and holds the next of these readings afterwards.
-async function alwaysStale(page: Page, first: unknown, ...later: unknown[]): Promise<Put[]> {
+async function alwaysStale(
+  page: Page,
+  first: unknown,
+  ...later: unknown[]
+): Promise<Put[]> {
   let now = first;
   const saves: Put[] = [];
   await page.route("**/api/v1/settings/writes", async (route) => {
     if (route.request().method() === "PUT") {
       saves.push(route.request().postDataJSON() as Put);
       now = later.shift() ?? now;
-      await route.fulfill({ status: 409, json: { error: "the file changed", code: "stale" } });
+      await route.fulfill({
+        status: 409,
+        json: { error: "the file changed", code: "stale" },
+      });
       return;
     }
     await route.fulfill({ json: now });
@@ -767,13 +984,22 @@ async function alwaysStale(page: Page, first: unknown, ...later: unknown[]): Pro
 }
 
 for (const what of ["switch", "number"] as const) {
-  test(`a ${what} put back is no change, also after the page is read again`, async ({ page }) => {
+  test(`a ${what} put back is no change, also after the page is read again`, async ({
+    page,
+  }) => {
     const previewsAt = (value: number) =>
       CHANGES.limits.map((limit) =>
-        limit.key === "preview_per_hour" ? { ...limit, value, in_force: value } : limit,
+        limit.key === "preview_per_hour"
+          ? { ...limit, value, in_force: value }
+          : limit,
       );
     const on = { ...CHANGES, enabled: true };
-    const off = { ...on, revision: "r2", enabled: false, limits: previewsAt(30) };
+    const off = {
+      ...on,
+      revision: "r2",
+      enabled: false,
+      limits: previewsAt(30),
+    };
     const saves = await alwaysStale(page, on, off);
     await logIn(page, "/settings/changes");
     const main = page.getByRole("switch", { name: "Allow changes" });
@@ -798,7 +1024,9 @@ for (const what of ["switch", "number"] as const) {
   });
 }
 
-test("a value that the page read again holds already leaves what is unsaved", async ({ page }) => {
+test("a value that the page read again holds already leaves what is unsaved", async ({
+  page,
+}) => {
   const on = { ...CHANGES, revision: "r2", enabled: true };
   await alwaysStale(page, CHANGES, on, { ...CHANGES, revision: "r3" });
   await logIn(page, "/settings/changes");
@@ -816,7 +1044,9 @@ test("a value that the page read again holds already leaves what is unsaved", as
   await expect(page.getByText("1 unsaved change")).toBeVisible();
 });
 
-test("a switch is described by its pill, its state and its warning", async ({ page }) => {
+test("a switch is described by its pill, its state and its warning", async ({
+  page,
+}) => {
   await fakeChanges(page);
   await logIn(page, "/settings/changes");
   await openAll(page);
@@ -825,18 +1055,29 @@ test("a switch is described by its pill, its state and its warning", async ({ pa
   await main.click();
   await expect(main).toHaveAccessibleDescription("unsaved");
   await main.click();
-  const own = page.getByRole("switch", { name: "sonarr: Monitor or unmonitor a series" });
+  const own = page.getByRole("switch", {
+    name: "sonarr: Monitor or unmonitor a series",
+  });
   await own.click();
-  await expect(own).toHaveAccessibleDescription(/^unsaved Monitors or unmonitors one series/);
+  await expect(own).toHaveAccessibleDescription(
+    /^unsaved Monitors or unmonitors one series/,
+  );
 });
 
-test("a row names the action, and a change of a level who made it", async ({ page }) => {
+test("a row names the action, and a change of a level who made it", async ({
+  page,
+}) => {
   const config = ENTRIES[2]!;
   const level = {
     ...config,
     steps: [
-      { ...config.steps[0]!, token_id: "k3m9q2xa", token: "desk", tier: "local",
-        plan: "level read -> local (token desk)" },
+      {
+        ...config.steps[0]!,
+        token_id: "k3m9q2xa",
+        token: "desk",
+        tier: "local",
+        plan: "level read -> local (token desk)",
+      },
     ],
   };
   await fakeJournal(page, { ...JOURNAL, entries: [level, ENTRIES[1]] });
@@ -847,13 +1088,19 @@ test("a row names the action, and a change of a level who made it", async ({ pag
     "level Read only -> Read and write (token desk)",
   );
   const sent = rows.nth(1);
-  await expect(sent.locator(".entry-what")).toHaveText("Monitor or unmonitor a series");
+  await expect(sent.locator(".entry-what")).toHaveText(
+    "Monitor or unmonitor a series",
+  );
   await expect(sent.locator(".entry-who")).toHaveText("living-room");
   await sent.locator("summary").click();
-  await expect(sent.locator(".drawer-body code")).toHaveText("sonarr_set_monitored");
+  await expect(sent.locator(".drawer-body code")).toHaveText(
+    "sonarr_set_monitored",
+  );
 });
 
-test("a change of settings is in the Changes page's words", async ({ page }) => {
+test("a change of settings is in the Changes page's words", async ({
+  page,
+}) => {
   const config = ENTRIES[2]!;
   const plan = [
     "writes.instances.sonarr.local: not set -> on",
@@ -873,7 +1120,13 @@ test("a change of settings is in the Changes page's words", async ({ page }) => 
   const edited = {
     ...config,
     id: 9,
-    steps: [{ ...config.steps[0]!, client: null, plan: "writes.enabled: not set -> on" }],
+    steps: [
+      {
+        ...config.steps[0]!,
+        client: null,
+        plan: "writes.enabled: not set -> on",
+      },
+    ],
   };
   await fakeJournal(page, {
     ...JOURNAL,
@@ -914,8 +1167,15 @@ test("a tie to a media server, and a restart that one held up, are said in words
     "writes.docker.box.media_servers.films: shows -> not set",
   ].join("; ");
   const saved = { ...config, steps: [{ ...config.steps[0]!, plan }] };
-  const held = { ...ENTRIES[3]!, steps: [{ ...ENTRIES[3]!.steps[0]!, detail: "voided; playing" }] };
-  await fakeJournal(page, { ...JOURNAL, entries: [saved, held], labels: { box: "Server" } });
+  const held = {
+    ...ENTRIES[3]!,
+    steps: [{ ...ENTRIES[3]!.steps[0]!, detail: "voided; playing" }],
+  };
+  await fakeJournal(page, {
+    ...JOURNAL,
+    entries: [saved, held],
+    labels: { box: "Server" },
+  });
   await logIn(page, "/journal");
   const entries = page.locator(".drawer");
   await entries.first().locator("summary").click();
@@ -924,7 +1184,9 @@ test("a tie to a media server, and a restart that one held up, are said in words
     "Media server of films on Server: shows -> none",
   ]);
   await entries.nth(1).locator("summary").click();
-  await expect(entries.nth(1)).toContainText("Not sent: its media server was playing.");
+  await expect(entries.nth(1)).toContainText(
+    "Not sent: its media server was playing.",
+  );
 });
 
 test("a change's switch is in its title, and a kind's row saved with it is left out", async ({
@@ -978,8 +1240,8 @@ test("a change's switch is in its title, and a kind's row saved with it is left 
     "Radarr, local changes: off -> on",
     "Radarr, Change a movie's tags: on -> off; Radarr, local changes: off -> on",
     "Radarr, Change a movie's tags: off -> on; Radarr, local changes: off -> on",
-    "Radarr, radarr_gone: on -> off; Radarr, local changes: on -> off; "
-      + "Who confirms, radarr_gone: The assistant -> Me",
+    "Radarr, radarr_gone: on -> off; Radarr, local changes: on -> off; " +
+      "Who confirms, radarr_gone: The assistant -> Me",
   ]);
 });
 
@@ -991,20 +1253,26 @@ test("a kind's row of another instance is not left out", async ({ page }) => {
       {
         ...config.steps[0]!,
         plan:
-          "writes.instances.radarr.actions.radarr_change_tags: on -> not set; "
-          + "writes.instances.other.local: on -> not set",
+          "writes.instances.radarr.actions.radarr_change_tags: on -> not set; " +
+          "writes.instances.other.local: on -> not set",
         detail: "source: web",
       },
     ],
   };
-  await fakeJournal(page, { ...JOURNAL, names: { radarr: "Radarr" }, entries: [saved] });
+  await fakeJournal(page, {
+    ...JOURNAL,
+    names: { radarr: "Radarr" },
+    entries: [saved],
+  });
   await logIn(page, "/journal");
   await expect(page.locator(".drawer .entry-subject")).toHaveText([
     "Radarr, Change a movie's tags: on -> off; other, local changes: on -> off",
   ]);
 });
 
-test("a limit with no name does not read the removed-value mark as one", async ({ page }) => {
+test("a limit with no name does not read the removed-value mark as one", async ({
+  page,
+}) => {
   const refused = ENTRIES[3]!;
   const entry = {
     ...refused,
@@ -1015,11 +1283,15 @@ test("a limit with no name does not read the removed-value mark as one", async (
   const drawer = page.locator(".drawer");
   await drawer.locator("summary").click();
   const body = drawer.locator(".drawer-body");
-  await expect(body).toContainText("A stored password or key was removed from this entry.");
+  await expect(body).toContainText(
+    "A stored password or key was removed from this entry.",
+  );
   await expect(body).not.toContainText("held_value_removed");
 });
 
-test("a refusal says which limit, and a late answer is no new end", async ({ page }) => {
+test("a refusal says which limit, and a late answer is no new end", async ({
+  page,
+}) => {
   const refused = ENTRIES[3]!;
   const first = refused.steps[0]!;
   const limit = {
@@ -1028,8 +1300,8 @@ test("a refusal says which limit, and a late answer is no new end", async ({ pag
       {
         ...first,
         detail:
-          "limit; a pause for this target; a change to it was tried 3 minutes ago; "
-          + "held_value_removed",
+          "limit; a pause for this target; a change to it was tried 3 minutes ago; " +
+          "held_value_removed",
       },
     ],
   };
@@ -1047,8 +1319,8 @@ test("a refusal says which limit, and a late answer is no new end", async ({ pag
   const entries = page.locator(".drawer");
   await entries.first().locator("summary").click();
   await expect(entries.first().locator(".drawer-body")).toContainText(
-    "Refused by a limit: a pause for this target. A change to it was tried 3 minutes ago. "
-      + "A stored password or key was removed from this entry.",
+    "Refused by a limit: a pause for this target. A change to it was tried 3 minutes ago. " +
+      "A stored password or key was removed from this entry.",
   );
   await expect(entries.nth(1).locator("summary")).toContainText("no answer");
   await entries.nth(1).locator("summary").click();
@@ -1057,7 +1329,9 @@ test("a refusal says which limit, and a late answer is no new end", async ({ pag
     /^No answer/,
     /^Late answer/,
   ]);
-  await expect(entries.nth(1)).toContainText("It came after the question had closed.");
+  await expect(entries.nth(1)).toContainText(
+    "It came after the question had closed.",
+  );
 });
 
 test("the end of a time limit is said in words", async ({ page }) => {
@@ -1081,7 +1355,9 @@ test("the end of a time limit is said in words", async ({ page }) => {
   await expect(page.locator(".drawer summary")).not.toContainText("->");
 });
 
-test("a name or a key the page doesn't expect never blanks the Journal", async ({ page }) => {
+test("a name or a key the page doesn't expect never blanks the Journal", async ({
+  page,
+}) => {
   const config = ENTRIES[2]!;
   const keys = [
     "writes.docker.box.restartable",
@@ -1099,12 +1375,20 @@ test("a name or a key the page doesn't expect never blanks the Journal", async (
     "constructor",
     "__proto__",
   ];
-  const plan = [...keys.map((key) => `${key}: not set -> on`), "writes.enabled", ""].join("; ");
+  const plan = [
+    ...keys.map((key) => `${key}: not set -> on`),
+    "writes.enabled",
+    "",
+  ].join("; ");
   const odd = {
     ...config,
     steps: [{ ...config.steps[0]!, instance: "toString", plan }],
   };
-  const empty = { ...config, id: 9, steps: [{ ...config.steps[0]!, plan: null, detail: null }] };
+  const empty = {
+    ...config,
+    id: 9,
+    steps: [{ ...config.steps[0]!, plan: null, detail: null }],
+  };
   await fakeJournal(page, {
     ...JOURNAL,
     entries: [odd, empty],
@@ -1134,7 +1418,9 @@ test("a name or a key the page doesn't expect never blanks the Journal", async (
   ]);
 });
 
-test("one entry for each change opens to its steps, by keyboard", async ({ page }) => {
+test("one entry for each change opens to its steps, by keyboard", async ({
+  page,
+}) => {
   await fakeJournal(page);
   await logIn(page, "/journal");
   const entries = page.locator(".drawer");
@@ -1145,12 +1431,19 @@ test("one entry for each change opens to its steps, by keyboard", async ({ page 
   await expect(entries.nth(2).locator("summary")).toContainText(
     "Allow changes: on -> off; Changes per hour: default -> 20",
   );
-  await expect(entries.nth(2).locator("summary")).not.toContainText("instance_is");
+  await expect(entries.nth(2).locator("summary")).not.toContainText(
+    "instance_is",
+  );
   await expect(entries.nth(3).locator("summary")).toContainText("refused");
   await entries.nth(1).locator("summary").focus();
   await page.keyboard.press("Enter");
-  await expect(entries.nth(1).locator(".steps h3")).toHaveText([/^Sent/, /^Outcome/]);
-  await expect(entries.nth(1)).toContainText("the assistant, with the preview's code");
+  await expect(entries.nth(1).locator(".steps h3")).toHaveText([
+    /^Sent/,
+    /^Outcome/,
+  ]);
+  await expect(entries.nth(1)).toContainText(
+    "the assistant, with the preview's code",
+  );
   await expect(entries.nth(1)).toContainText("HTTP 202");
 });
 
@@ -1162,7 +1455,13 @@ test("a change that a limit refused shows what was asked, and an older row none"
     ...refused,
     id: 3,
     attempt: "a0",
-    steps: [{ ...refused.steps[0]!, plan: null, target: "An Older Made Up Show (2018)" }],
+    steps: [
+      {
+        ...refused.steps[0]!,
+        plan: null,
+        target: "An Older Made Up Show (2018)",
+      },
+    ],
   };
   await fakeJournal(page, { ...JOURNAL, entries: [refused, older] });
   await logIn(page, "/journal");
@@ -1172,7 +1471,9 @@ test("a change that a limit refused shows what was asked, and an older row none"
     "An Older Made Up Show (2018)",
   ]);
   await rows.first().click();
-  await expect(page.locator(".drawer[open] .facts")).toContainText("monitored: yes -> no");
+  await expect(page.locator(".drawer[open] .facts")).toContainText(
+    "monitored: yes -> no",
+  );
 });
 
 test("a takeover says that a restart is the usual reason", async ({ page }) => {
@@ -1181,8 +1482,13 @@ test("a takeover says that a restart is the usual reason", async ({ page }) => {
     ...config,
     attempt: "a4",
     steps: [
-      { ...config.steps[0]!, event: "lease", client: null, plan: null,
-        detail: "taken over at 2026-01-02 03:04:05 UTC" },
+      {
+        ...config.steps[0]!,
+        event: "lease",
+        client: null,
+        plan: null,
+        detail: "taken over at 2026-01-02 03:04:05 UTC",
+      },
     ],
   };
   await fakeJournal(page, {
@@ -1197,16 +1503,24 @@ test("a takeover says that a restart is the usual reason", async ({ page }) => {
   // The list cuts off a name that is too long, and the text read above would not show it.
   for (const width of [320, 1280]) {
     await page.setViewportSize({ width, height: 800 });
-    expect(await name.evaluate((cell) => cell.scrollWidth - cell.clientWidth)).toBe(0);
+    expect(
+      await name.evaluate((cell) => cell.scrollWidth - cell.clientWidth),
+    ).toBe(0);
   }
-  await expect(page.getByLabel("Event").locator("option[value=lease]")).toHaveText(
-    "MCParr took over changes",
-  );
+  await expect(
+    page.getByLabel("Event").locator("option[value=lease]"),
+  ).toHaveText("MCParr took over changes");
   await entries.first().locator("summary").click();
   const opened = entries.first().locator(".drawer-body");
-  await expect(opened).toContainText("normal if MCParr was restarted or upgraded");
-  await expect(opened).toContainText("a second MCParr may be using the same data folder");
-  await expect(opened).toContainText("Changes were taken over at 2026-01-02 03:04:05 UTC.");
+  await expect(opened).toContainText(
+    "normal if MCParr was restarted or upgraded",
+  );
+  await expect(opened).toContainText(
+    "a second MCParr may be using the same data folder",
+  );
+  await expect(opened).toContainText(
+    "Changes were taken over at 2026-01-02 03:04:05 UTC.",
+  );
   // Another kind of entry has no such note.
   await entries.nth(1).locator("summary").click();
   await expect(entries.nth(1).locator(".steps")).toBeVisible();
@@ -1218,11 +1532,15 @@ test("an unknown outcome is marked as looked at", async ({ page }) => {
   await logIn(page, "/journal");
   await page.locator(".drawer summary").first().click();
   await page.getByRole("button", { name: "I've looked at it" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Marked as looked at" })).toBeFocused();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Marked as looked at" }),
+  ).toBeFocused();
   expect(posts).toEqual(['review {"attempt":"a3"}']);
 });
 
-test("the filters ask the server and the check says what it found", async ({ page }) => {
+test("the filters ask the server and the check says what it found", async ({
+  page,
+}) => {
   await fakeJournal(page);
   const asked: string[] = [];
   page.on("request", (request) => {
@@ -1236,30 +1554,46 @@ test("the filters ask the server and the check says what it found", async ({ pag
   await page.getByLabel("Needs a look").check();
   await expect.poll(() => asked.at(-1)).toBe("?event=refused&attention=1");
   await page.getByRole("button", { name: "Check the journal" }).click();
-  await expect(page.getByText("The journal checks out: 12 records.")).toBeVisible();
+  await expect(
+    page.getByText("The journal checks out: 12 records."),
+  ).toBeVisible();
 });
 
-test("a restored backup is explained and accepted with its revision", async ({ page }) => {
+test("a restored backup is explained and accepted with its revision", async ({
+  page,
+}) => {
   const posts = await fakeJournal(page, {
     ...JOURNAL,
     state: { kind: "restored", revision: "abc" },
   });
   await logIn(page, "/journal");
-  await expect(page.getByText(/changes stay limited for an hour/)).toBeVisible();
-  await page.getByRole("button", { name: "I restored a backup on purpose" }).click();
+  await expect(
+    page.getByText(/changes stay limited for an hour/),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "I restored a backup on purpose" })
+    .click();
   await expect.poll(() => posts).toEqual(['restored {"revision":"abc"}']);
 });
 
 for (const kind of ["broken", "no_key", "clock", "unreadable"]) {
-  test(`damage with no way out is explained without a button: ${kind}`, async ({ page }) => {
+  test(`damage with no way out is explained without a button: ${kind}`, async ({
+    page,
+  }) => {
     await fakeJournal(page, { ...JOURNAL, state: { kind } });
     await logIn(page, "/journal");
-    await expect(page.locator(".notice").first()).toContainText("No change can be made");
-    await expect(page.locator(".notice").first().getByRole("button")).toHaveCount(0);
+    await expect(page.locator(".notice").first()).toContainText(
+      "No change can be made",
+    );
+    await expect(
+      page.locator(".notice").first().getByRole("button"),
+    ).toHaveCount(0);
   });
 }
 
-test("old entries are removed only where the journal held them back", async ({ page }) => {
+test("old entries are removed only where the journal held them back", async ({
+  page,
+}) => {
   const posts = await fakeJournal(page, { ...JOURNAL, prune_held: PRUNE_HELD });
   await logIn(page, "/journal");
   const notice = page.getByRole("region", { name: "Old entries are waiting" });
@@ -1302,7 +1636,10 @@ test("nothing is said to be empty until a reading for those filters says so", as
       await slow.wait;
       await route.fulfill({ json: NOTHING });
     } else if (event === "config") {
-      await route.fulfill({ status: 503, json: { error: "the journal cannot be read" } });
+      await route.fulfill({
+        status: 503,
+        json: { error: "the journal cannot be read" },
+      });
     } else {
       await route.fulfill({ json: { ...JOURNAL, next_before: 4 } });
     }
@@ -1313,19 +1650,27 @@ test("nothing is said to be empty until a reading for those filters says so", as
   await page.getByLabel("Event").selectOption("refused");
   await expect(page.getByText("Reading the journal.")).toBeVisible();
   await expect(older).toHaveCount(0);
-  await expect(page.getByText(/No entry matches|journal is empty/)).toHaveCount(0);
+  await expect(page.getByText(/No entry matches|journal is empty/)).toHaveCount(
+    0,
+  );
   slow.open();
   await expect(page.getByText("No entry matches these filters.")).toBeVisible();
   await page.getByLabel("Event").selectOption("config");
   await expect(page.getByRole("alert")).toContainText("cannot be read");
-  await expect(page.getByText(/No entry matches|journal is empty/)).toHaveCount(0);
+  await expect(page.getByText(/No entry matches|journal is empty/)).toHaveCount(
+    0,
+  );
   await expect(older).toHaveCount(0);
 });
 
-test("a reading that arrives late does not replace a newer one", async ({ page }) => {
+test("a reading that arrives late does not replace a newer one", async ({
+  page,
+}) => {
   const slow = gate();
   await page.route(/\/api\/v1\/journal(\?.*)?$/, async (route) => {
-    if (new URL(route.request().url()).searchParams.get("event") === "refused") {
+    if (
+      new URL(route.request().url()).searchParams.get("event") === "refused"
+    ) {
       await slow.wait;
       await route.fulfill({ json: NOTHING });
       return;
@@ -1336,12 +1681,17 @@ test("a reading that arrives late does not replace a newer one", async ({ page }
   await page.getByLabel("Event").selectOption("refused");
   await page.getByLabel("Event").selectOption("config");
   await expect(page.locator(".drawer")).toHaveCount(4);
-  const arrived = page.waitForResponse((response) => response.url().includes("event=refused"));
+  const arrived = page.waitForResponse((response) =>
+    response.url().includes("event=refused"),
+  );
   slow.open();
   await (await arrived).finished();
   // The page has had the answer once two frames are drawn after it, and still takes a click.
   await page.evaluate(
-    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done)),
+      ),
   );
   const first = page.locator(".drawer").first();
   await first.locator("summary").click();
@@ -1349,13 +1699,17 @@ test("a reading that arrives late does not replace a newer one", async ({ page }
   await expect(page.locator(".drawer")).toHaveCount(4);
 });
 
-test("a filter changed while the journal is checked is the one read", async ({ page }) => {
+test("a filter changed while the journal is checked is the one read", async ({
+  page,
+}) => {
   const check = gate();
   const asked: string[] = [];
   await page.route(/\/api\/v1\/journal(\/[a-z-]+)?(\?.*)?$/, async (route) => {
     if (route.request().method() === "POST") {
       await check.wait;
-      await route.fulfill({ json: { rows: 12, removed: 0, problem: null, bad_row: null } });
+      await route.fulfill({
+        json: { rows: 12, removed: 0, problem: null, bad_row: null },
+      });
       return;
     }
     asked.push(new URL(route.request().url()).search);
@@ -1411,7 +1765,10 @@ test("a list that changed while the dialog was open is what the dialog shows", a
   await page.route(/\/api\/v1\/settings\/tokens(\/.*)?$/, async (route) => {
     if (route.request().method() === "PUT") {
       puts.push(route.request().postDataJSON());
-      await route.fulfill({ status: 409, json: { error: "stale", code: "stale" } });
+      await route.fulfill({
+        status: 409,
+        json: { error: "stale", code: "stale" },
+      });
       return;
     }
     const response = { revision, max: 20, levels: LEVELS };
@@ -1426,7 +1783,9 @@ test("a list that changed while the dialog was open is what the dialog shows", a
   level = "read";
   revision = "r2";
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog.getByRole("alert")).toContainText("The list is loaded again");
+  await expect(dialog.getByRole("alert")).toContainText(
+    "The list is loaded again",
+  );
   await expect(dialog.getByLabel("Name")).toHaveValue("study");
   // With the name put back, the level is the one the token has now.
   await dialog.getByLabel("Name").fill("desk");
@@ -1438,14 +1797,20 @@ test("a list that changed while the dialog was open is what the dialog shows", a
   listed = false;
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByText("That token is no longer in the list.")).toBeVisible();
+  await expect(
+    page.getByText("That token is no longer in the list."),
+  ).toBeVisible();
 });
 
-test("a level that cannot be read can be written over as shown", async ({ page }) => {
+test("a level that cannot be read can be written over as shown", async ({
+  page,
+}) => {
   const puts: unknown[] = [];
   await fakeTokens(page, puts, { ...aToken("desk", "read"), tier_fault: true });
   await logIn(page, "/settings/access");
-  await expect(page.locator(".level-notes li")).toContainText("pick a level and Save");
+  await expect(page.locator(".level-notes li")).toContainText(
+    "pick a level and Save",
+  );
   await page.getByRole("button", { name: "Edit desk" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("dialog")).toBeHidden();
@@ -1473,14 +1838,22 @@ function aToken(name: string, tier: string): Record<string, unknown> {
   };
 }
 
-async function fakeTokens(page: Page, puts: unknown[], ...only: unknown[]): Promise<void> {
+async function fakeTokens(
+  page: Page,
+  puts: unknown[],
+  ...only: unknown[]
+): Promise<void> {
   const list = {
     revision: "r1",
     max: 20,
     levels: LEVELS,
     tokens: only.length
       ? only
-      : [aToken("default", "read"), aToken("laptop", "read"), aToken("desk", "local")],
+      : [
+          aToken("default", "read"),
+          aToken("laptop", "read"),
+          aToken("desk", "local"),
+        ],
   };
   await page.route(/\/api\/v1\/settings\/tokens(\/.*)?$/, async (route) => {
     if (route.request().method() === "PUT") {
@@ -1510,7 +1883,9 @@ test("raising a level warns, lowering does not, and default stays read-only", as
   await expect(dialog.locator(".warn")).toHaveCount(0);
   await dialog.getByLabel("Level").selectOption("local");
   await dialog.getByLabel("Name").fill("study");
-  await expect(dialog.getByText(/A rename sets the level back to Read only/)).toBeVisible();
+  await expect(
+    dialog.getByText(/A rename sets the level back to Read only/),
+  ).toBeVisible();
   await expect(dialog.getByLabel("Level")).toHaveValue("read");
   await expect(dialog.getByLabel("Level")).toBeDisabled();
   await page.keyboard.press("Escape");
@@ -1532,7 +1907,10 @@ test("raising a level warns, lowering does not, and default stays read-only", as
 for (const scheme of ["light", "dark"] as const) {
   for (const width of [320, 390, 1280]) {
     test(`long names fit, ${scheme} at ${width}`, async ({ page }) => {
-      await page.addInitScript((kept) => window.localStorage.setItem("mcparr.theme", kept), scheme);
+      await page.addInitScript(
+        (kept) => window.localStorage.setItem("mcparr.theme", kept),
+        scheme,
+      );
       await page.setViewportSize({ width, height: 900 });
       await fakeChanges(page, STILL_OFFERED);
       await fakeJournal(page, {
@@ -1565,10 +1943,14 @@ for (const scheme of ["light", "dark"] as const) {
   }
 }
 
-test("the pause after a restored backup is said with when it ends", async ({ page }) => {
+test("the pause after a restored backup is said with when it ends", async ({
+  page,
+}) => {
   await fakeChanges(page, { ...CHANGES, paused_until: 1_780_003_600 });
   await logIn(page, "/settings/changes");
-  await expect(page.getByText(/paused after a restored backup, until .*2026/)).toBeVisible();
+  await expect(
+    page.getByText(/paused after a restored backup, until .*2026/),
+  ).toBeVisible();
 });
 
 test("no pause is said where there is none", async ({ page }) => {
@@ -1582,7 +1964,9 @@ for (const [clock, ahead] of [
   ["40 days behind", -40 * 24 * 3600_000],
   ["an hour ahead", 3600_000],
 ] as const) {
-  test(`a pause is asked for calmly with the browser's clock ${clock}`, async ({ page }) => {
+  test(`a pause is asked for calmly with the browser's clock ${clock}`, async ({
+    page,
+  }) => {
     await page.clock.install({ time: Date.now() + ahead });
     await fakeChanges(page);
     let asked = 0;
@@ -1620,7 +2004,9 @@ for (const [clock, ahead] of [
       shown = await note.innerText();
     }
     // Seen again: at once, without waiting for the turn.
-    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
     await expect(note).not.toHaveText(shown);
     expect(asked).toBe(first + 4);
 
@@ -1650,7 +2036,9 @@ for (const [clock, ahead] of [
     await expect(perHour).toHaveValue("12");
     const last = asked;
     await page.clock.runFor(300_000);
-    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
     expect(asked).toBe(last);
   });
 }
@@ -1664,7 +2052,10 @@ async function heldPause(page: Page) {
   const state = { asked: 0, hold: false, refuse: false, hours: 1 };
   await page.route("**/api/v1/settings/writes", async (route) => {
     if (route.request().method() === "PUT" && state.refuse) {
-      await route.fulfill({ status: 409, json: { error: "config.yaml changed" } });
+      await route.fulfill({
+        status: 409,
+        json: { error: "config.yaml changed" },
+      });
       return;
     }
     state.asked += 1;
@@ -1689,7 +2080,9 @@ for (const [how, button] of [
   ["saved", "Save"],
   ["read again after a refused save", "Save"],
 ] as const) {
-  test(`a pause asked for while the page is ${how} does not overwrite it`, async ({ page }) => {
+  test(`a pause asked for while the page is ${how} does not overwrite it`, async ({
+    page,
+  }) => {
     const { state, held, note } = await heldPause(page);
     await page.getByRole("switch", { name: "Allow changes" }).click();
     page.on("dialog", (dialog) => void dialog.accept());
@@ -1713,7 +2106,9 @@ for (const [how, button] of [
   });
 }
 
-test("a pause asked for before the page is read again does not overwrite it", async ({ page }) => {
+test("a pause asked for before the page is read again does not overwrite it", async ({
+  page,
+}) => {
   const { state, held, note } = await heldPause(page);
   const first = state.asked;
   const old = await note.innerText();
@@ -1732,7 +2127,9 @@ test("a pause asked for before the page is read again does not overwrite it", as
   await expect(note).toHaveText(newer);
 });
 
-test("a question of the pause that never ends is given up, and asked again", async ({ page }) => {
+test("a question of the pause that never ends is given up, and asked again", async ({
+  page,
+}) => {
   const { state, held, note } = await heldPause(page);
   const first = state.asked;
   const old = await note.innerText();
@@ -1755,15 +2152,24 @@ test("a page that was left asks for no pause", async ({ page }) => {
   let asked = 0;
   await page.route("**/api/v1/settings/writes", async (route) => {
     asked += 1;
-    await route.fulfill({ json: { ...CHANGES, paused_until: Date.now() / 1000 + 600 } });
+    await route.fulfill({
+      json: { ...CHANGES, paused_until: Date.now() / 1000 + 600 },
+    });
   });
   await logIn(page, "/settings/changes");
   await expect(page.getByText(/paused after a restored backup/)).toBeVisible();
   const before = asked;
-  await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Home" }).click();
-  await expect(page.getByRole("heading", { name: "Home", level: 1 })).toBeVisible();
+  await page
+    .getByRole("navigation", { name: "Sections" })
+    .getByRole("link", { name: "Home" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Home", level: 1 }),
+  ).toBeVisible();
   await page.clock.runFor(120_000);
-  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
   expect(asked).toBe(before);
 });
 
@@ -1776,7 +2182,9 @@ test("the journal says its short words as sentences, and keeps one it does not k
     ...first!,
     id,
     attempt: `w${id}`,
-    steps: [{ ...base, event: "refused", outcome: null, plan, target: null, detail }],
+    steps: [
+      { ...base, event: "refused", outcome: null, plan, target: null, detail },
+    ],
   });
   await fakeJournal(page, {
     ...JOURNAL,
@@ -1785,14 +2193,23 @@ test("the journal says its short words as sentences, and keeps one it does not k
       refused(12, "guard: the request body", "voided; held_value_removed"),
       refused(13, null, "not sent: unreachable"),
       refused(14, "guard: a new place", "a_new_word"),
-      refused(15, null, "the head was row 5 abc; the database ends at row 3 def"),
+      refused(
+        15,
+        null,
+        "the head was row 5 abc; the database ends at row 3 def",
+      ),
       refused(16, null, "not sent: a new reason"),
       refused(17, null, "the head was none; the database ends at row 3 def"),
       refused(18, null, "the head was one row behind, at row 9"),
       refused(19, null, "removed 12 rows through row 40"),
       refused(20, null, "removed 1 rows through row 41"),
-      refused(21, null, "after_token; too_fast; elicit_error; limit; source: file"),
+      refused(
+        21,
+        null,
+        "after_token; too_fast; elicit_error; limit; source: file",
+      ),
       refused(22, null, "not sent: the row was not read; the read back failed"),
+      refused(23, null, "voided; not sent"),
     ],
   });
   await logIn(page, "/journal");
@@ -1800,14 +2217,22 @@ test("the journal says its short words as sentences, and keeps one it does not k
     await summary.click();
   }
   const said = page.locator(".drawer-body");
-  await expect(said.nth(0)).toContainText("The safety check refused it in the argument “label”.");
-  await expect(said.nth(0)).toContainText("Refused before anyone was asked or anything was sent.");
+  await expect(said.nth(0)).toContainText(
+    "The safety check refused it in the argument “label”.",
+  );
+  await expect(said.nth(0)).toContainText(
+    "Refused before anyone was asked or anything was sent.",
+  );
   await expect(said.nth(0)).not.toContainText("guard:");
-  await expect(said.nth(1)).toContainText("The safety check refused it in the body of the request.");
+  await expect(said.nth(1)).toContainText(
+    "The safety check refused it in the body of the request.",
+  );
   await expect(said.nth(1)).toContainText(
     "No longer valid: the settings or the token's level changed, or the time limit was reached. A stored",
   );
-  await expect(said.nth(2)).toContainText("Not sent. The app could not be reached.");
+  await expect(said.nth(2)).toContainText(
+    "Not sent. The app could not be reached.",
+  );
   await expect(said.nth(3)).toContainText("guard: a new place");
   await expect(said.nth(3)).toContainText("a_new_word");
   await expect(said.nth(4)).toContainText(
@@ -1819,12 +2244,20 @@ test("the journal says its short words as sentences, and keeps one it does not k
   await expect(said.nth(7)).toContainText(
     "The head file was one entry behind. The journal ended at entry 9.",
   );
-  await expect(said.nth(8)).toContainText("Removed 12 old entries, up to entry 40.");
-  await expect(said.nth(9)).toContainText("Removed 1 old entry, up to entry 41.");
+  await expect(said.nth(8)).toContainText(
+    "Removed 12 old entries, up to entry 40.",
+  );
+  await expect(said.nth(9)).toContainText(
+    "Removed 1 old entry, up to entry 41.",
+  );
   await expect(said.nth(10)).toContainText(
     "Refused after its preview was used. The answer came too fast to be a person's. " +
       "The question to a person failed. Refused by a limit. Read from the configuration.",
   );
+  await expect(said.nth(12)).toContainText(
+    "Not sent: an earlier one of the same question stopped it.",
+  );
+  await expect(said.nth(12)).not.toContainText("No longer valid");
   await expect(said.nth(11)).toContainText(
     "Not sent. The journal failed while this was being recorded. The check after it failed.",
   );

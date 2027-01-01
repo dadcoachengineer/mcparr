@@ -283,7 +283,7 @@ async def test_two_parents_are_one_question_and_one_post(
     assert len(person.asked) == 1
     question = person.asked[0]
     assert "2 in all" in question
-    assert "takes more than one item" in question
+    assert "takes more than one item" not in question  # the person is being asked
     parent = {EPISODES: "The Made-Up Harbour", MOVIES: "The Made-Up Harbour"}
     assert parent.get(tool, "The Made-Up Choir") in question
     (posted,) = app.posted()

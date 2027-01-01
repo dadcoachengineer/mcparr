@@ -44,7 +44,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Annotated, Any, Final
+from typing import Annotated, Any, Final, cast
 
 import anyio
 from pydantic import Field
@@ -447,9 +447,10 @@ def _show_sentences(
     searches = not facts["prevent_search"]
     if held is not None:
         if not searches:
+            becomes = "becomes" if held.asked == 1 else "become"
             said = [
                 f"By what your Sonarr has, {_many(held.asked, 'missing episode')} of these "
-                "seasons become monitored."
+                f"seasons {becomes} monitored."
             ]
         elif held.others:
             total = held.asked + held.others
@@ -731,20 +732,23 @@ def meaning(plan: Plan) -> str:
     if isinstance(each, tuple):
         if all(f["prevent_search"] for f in each):
             return (
-                "Seerr sends each to Radarr or Sonarr and asks for no search; they can still be "
-                f"downloaded later. {TOLD_EACH}"
+                "Seerr asks TMDB and sends each to Radarr or Sonarr, and asks for no search; "
+                f"they can still be downloaded later. {TOLD_EACH}"
             )
         return (
-            "Seerr sends each to Radarr or Sonarr, which can search your indexers and download. "
-            f"{TOLD_EACH}"
+            "Seerr asks TMDB and sends each to Radarr or Sonarr, which can search your indexers "
+            f"and download. {TOLD_EACH}"
         )
     app = _APPS.get(str(plan.facts.get("type")), "Radarr or Sonarr")
     if plan.facts.get("prevent_search"):
         return (
-            f"Seerr sends it to {app} and asks for no search; it can still be downloaded later. "
-            f"{TOLD}"
+            f"Seerr asks TMDB and sends it to {app}, and asks for no search; it can still be "
+            f"downloaded later. {TOLD}"
         )
-    return f"Seerr sends it to {app}, which can search your indexers and download it. {TOLD}"
+    return (
+        f"Seerr asks TMDB and sends it to {app}, which can search your indexers and download it. "
+        f"{TOLD}"
+    )
 
 
 def phrase(plan: Plan) -> str:
@@ -815,10 +819,11 @@ APPROVE_REQUEST: Final = ActionSpec(
     title="Approve a request",
     description=(
         "Approves pending requests in Seerr, Overseerr or Jellyseerr, movies and shows together, "
-        "25 at most. Put every request the user asked for in one call. Seerr then sends each to "
-        "Radarr or Sonarr, which can search your indexers and download; for a series Sonarr has, "
-        "also its missing episodes of other seasons. The person who asked can be told, and "
-        "MCParr can't undo it. Seerr refuses this with CSRF protection on."
+        "25 at most, and no more than the hourly limit of indexer changes (20 by default). Put "
+        "every request the user asked for in one call. Seerr then sends each to Radarr or Sonarr, "
+        "which can search your indexers and download; for a series Sonarr has, also its missing "
+        "episodes of other seasons. The person who asked can be told, and MCParr can't undo it. "
+        "Seerr refuses this with CSRF protection on."
     ),
     service=seerr.KIND,
     cls=ActionClass.INDEXER,
@@ -860,12 +865,12 @@ APPROVE_REQUEST: Final = ActionSpec(
         split=split,
         skips=frozenset({"changed", "not_pending", "not_found", "uncertain_type"}),
         done="approved",
+        wanted=lambda arguments: len(cast(ApproveRequestInput, arguments).requests),
     ),
     items_capped=True,
     items_word="requests",
     idempotent=True,
     meaning_names_audience=True,
-    meaning_names_effects=True,
     # Seerr answers 404 for any error inside its handler.
     unknown_statuses=frozenset({404}),
     refusal_notes={

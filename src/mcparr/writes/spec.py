@@ -451,6 +451,9 @@ class SendsEach:
     it is left unsent and named, and the next one goes on."""
     done: str
     """What a thing is once its request ended as planned, MCParr's word: "approved"."""
+    wanted: Callable[[ToolInput], int]
+    """How many things a call names, from its arguments alone: a call larger than a limit is
+    refused before anything is read for it."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -519,8 +522,6 @@ class ActionSpec:
     """What the action makes of an allowed tag before it compares it, where that is not the tag as
     written."""
     meaning_names_audience: bool = False
-    meaning_names_effects: bool = False
-    """``meaning`` says what follows from the change, so the question lists no effects after it."""
     sends_each: SendsEach | None = None
     items_capped: bool = False
     """The plan's ``items`` are the things the change changes (episodes, albums), so the owner's
@@ -619,8 +620,6 @@ class ActionSpec:
                 for kind, names in reads.items()
             ):
                 self._refuse("media_reads and other_reads are tuples of rule names, by kind")
-        if type(self.meaning_names_effects) is not bool:
-            self._refuse("meaning_names_effects is true or false")
         if self.sends_each is not None and (
             self.confirmed_by is not Confirmer.PERSON or not self.items_capped
         ):
