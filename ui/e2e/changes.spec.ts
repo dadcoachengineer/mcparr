@@ -864,6 +864,42 @@ test("a change's switch is in its title, and a kind's row saved with it is left 
   ]);
 });
 
+test("a kind's row of another instance is not left out", async ({ page }) => {
+  const config = ENTRIES[2]!;
+  const saved = {
+    ...config,
+    steps: [
+      {
+        ...config.steps[0]!,
+        plan:
+          "writes.instances.radarr.actions.radarr_change_tags: on -> not set; "
+          + "writes.instances.other.local: on -> not set",
+        detail: "source: web",
+      },
+    ],
+  };
+  await fakeJournal(page, { ...JOURNAL, names: { radarr: "Radarr" }, entries: [saved] });
+  await logIn(page, "/journal");
+  await expect(page.locator(".drawer .entry-subject")).toHaveText([
+    "Radarr, Change a movie's tags: on -> off; other, local changes: on -> off",
+  ]);
+});
+
+test("a limit with no name does not read the removed-value mark as one", async ({ page }) => {
+  const refused = ENTRIES[3]!;
+  const entry = {
+    ...refused,
+    steps: [{ ...refused.steps[0]!, detail: "limit; held_value_removed" }],
+  };
+  await fakeJournal(page, { ...JOURNAL, entries: [entry] });
+  await logIn(page, "/journal");
+  const drawer = page.locator(".drawer");
+  await drawer.locator("summary").click();
+  const body = drawer.locator(".drawer-body");
+  await expect(body).toContainText("A stored password or key was removed from this entry.");
+  await expect(body).not.toContainText("held_value_removed");
+});
+
 test("a refusal says which limit, and a late answer is no new end", async ({ page }) => {
   const refused = ENTRIES[3]!;
   const first = refused.steps[0]!;

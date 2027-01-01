@@ -1519,3 +1519,90 @@ async def test_an_answer_to_a_question_that_ran_out_stays_vague_where_no_row_can
             patched.setattr(s.rig.service.journal, "rows", broken)
             result = await c.reply(state)
     assert the_end(result) == noted(ENDED)
+
+
+async def test_an_old_state_without_an_answer_says_closed_and_adds_no_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = quick(make_rig(tmp_path, monkeypatch))
+    async with serving(rig) as s:
+        state = await closed_by_time(s, monkeypatch)
+        async with legs(s) as c:
+            result = await c.send(state)
+    assert isinstance(result, types.CallToolResult)
+    assert the_end(result).startswith(CLOSED)
+    assert names(rig) == ["asked", "timed_out"]
+
+
+async def test_a_late_answer_tells_no_minutes_of_another_callers_pause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = person_document({**PERSON, "limits": {"cooldown_minutes": 10}})
+    rig = quick(make_rig(tmp_path, monkeypatch, config=config))
+    async with serving(rig) as s:
+        state = await closed_by_time(s, monkeypatch)
+        # Past the first question's pause, so that another token can be asked.
+        mono, wall = s.harness.limits._monotonic, s.harness.limits._wall
+        s.harness.limits._monotonic = lambda: mono() + 700
+        s.harness.limits._wall = lambda: wall() + 700
+        written = s.rig.service.journal._wall
+        s.rig.service.journal._wall = lambda: written() + 700
+        later(monkeypatch, 700)
+        s.harness.store._wall = time.time
+        async with legs(s, who="second") as d:
+            await d.reply(await d.ask(), {"action": "decline"})
+        assert names(rig) == ["asked", "timed_out", "asked", "declined"]
+        async with legs(s) as c:
+            result = await c.reply(state)
+    assert the_end(result) == f"{CLOSED} {PAUSE_NOTE}"
+
+
+async def test_late_answers_at_once_are_recorded_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = quick(make_rig(tmp_path, monkeypatch))
+    async with serving(rig) as s:
+        state = await closed_by_time(s, monkeypatch)
+        journal = s.rig.service.journal
+        real = journal.rows
+        results: list[types.CallToolResult] = []
+
+        def slow(attempt: str | None = None) -> list[dict[str, object]]:
+            found = real(attempt)
+            time.sleep(0.2)
+            return found
+
+        async with legs(s) as c:
+
+            async def reply() -> None:
+                results.append(await c.send(state, answer()))
+
+            with monkeypatch.context() as patched:
+                patched.setattr(journal, "rows", slow)
+                async with anyio.create_task_group() as group:
+                    for _ in range(4):
+                        group.start_soon(reply)
+    assert len(results) == 4
+    assert all(the_end(result).startswith(CLOSED) for result in results)
+    assert rows(rig) == [("asked", None), ("timed_out", None), ("refused", LATE)]
+
+
+async def test_a_late_answer_that_cannot_be_recorded_still_says_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = quick(make_rig(tmp_path, monkeypatch))
+    async with serving(rig) as s:
+        state = await closed_by_time(s, monkeypatch)
+        tried: list[str] = []
+
+        def full(event: str, *args: object, **kwargs: object) -> None:
+            tried.append(event)
+            raise Refused(Code.UNWRITABLE, "the journal cannot be written")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(s.rig.service.journal, "record", full)
+            async with legs(s) as c:
+                result = await c.reply(state)
+    assert tried == ["refused"]
+    assert the_end(result).startswith(CLOSED)
+    assert names(rig) == ["asked", "timed_out"]
