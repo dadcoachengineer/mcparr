@@ -86,6 +86,9 @@ _MAX_LISTED: Final = 200
 _MAX_TEXT: Final = 100
 TAG_LISTS: Final = ("allowed", "protected")
 RESTART_LISTS: Final = ("restartable", "safe_to_bounce", "essential")
+# Beside them under writes.docker.<d>: a container's name to the instance of its media server.
+MEDIA_KEY: Final = "media_servers"
+MEDIA_KINDS: Final = ("plex", "jellyfin", "emby")
 _CLASSES: Final = {cls.value: cls for cls in ActionClass}
 _TOP: Final = frozenset(
     {
@@ -225,6 +228,9 @@ class Restarts:
     restartable: frozenset[str] = frozenset()
     safe_to_bounce: frozenset[str] = frozenset()
     essential: frozenset[str] = frozenset()
+    # ``media_servers`` as written: a container to the name of its media server's instance, or
+    # None. A container that has a key is tied, whatever the value; one with no key is not.
+    media: Mapping[str, str | None] = field(default_factory=dict)
     # As :attr:`Tags.faults`: where this is not empty, the lists were not read and hold nothing.
     faults: tuple[tuple[str, str | None], ...] = field(default=(), compare=False)
 
@@ -347,6 +353,9 @@ class WriteSettings:
             for key in ("restartable", "safe_to_bounce", "essential"):
                 if containers := getattr(restarts, key):
                     found[f"writes.docker.{name}.{key}"] = sorted(containers)
+            for container, tied in restarts.media.items():
+                server = tied if tied is not None and is_name(tied) else "no instance"
+                found[f"writes.docker.{name}.{MEDIA_KEY}.{container}"] = server
         for name, user in self.acting_user.items():
             found[f"writes.acting_user.{name}"] = user
         for name in self.notify_model:
@@ -367,6 +376,8 @@ class WriteSettings:
         named = {name for name, s in self.instances.items() if s.classes or s.actions}
         named |= {name for name, r in self.docker.items() if r != Restarts()}
         named |= set(self.acting_user) | self.notify_model
+        # The media server a container is tied to: a changed address is recorded too.
+        named |= {tied for r in self.docker.values() for tied in r.media.values() if tied}
         for name in named & set(self.targets):
             found[f"{TARGET_KEY}{name}"] = self.targets[name]
         return found
@@ -377,10 +388,26 @@ def _target(instance: Instance) -> str:
     return f"{instance.kind} {address[:12]}"
 
 
-def drop_instance(section: object, name: str) -> object:
+def _retie(docker: object, name: str, to: str | None) -> bool:
+    """Change each tie to the media server ``name`` into one to ``to``. A tie is never removed:
+    with None the container stays tied, to nothing, and is not restarted."""
+    changed = False
+    for entry in docker.values() if isinstance(docker, dict) else ():
+        ties = entry.get(MEDIA_KEY) if isinstance(entry, dict) else None
+        if not isinstance(ties, dict):
+            continue
+        for container, tied in list(ties.items()):
+            if tied == name:
+                ties[container] = to
+                changed = True
+    return changed
+
+
+def drop_instance(section: object, name: str, *, renamed_to: str | None = None) -> object:
     """``section`` without what it holds for the instance ``name``: what a delete or a rename
-    writes, so that another instance of that name inherits no opt-in. None where nothing is
-    left."""
+    writes, so that another instance of that name inherits no opt-in. A container tied to it as
+    its media server stays tied: to ``renamed_to``, which only restricts, or to nothing. None
+    where nothing is left."""
     if not isinstance(section, Mapping):
         return section
     kept = copy.deepcopy(dict(section))
@@ -392,6 +419,8 @@ def drop_instance(section: object, name: str) -> object:
             removed = True
             if not entries:
                 del kept[key]
+    if _retie(kept.get("docker"), name, renamed_to):
+        removed = True
     if not removed:
         return section
     return kept or None
@@ -481,15 +510,32 @@ def name_list_fault(value: object, *, containers: bool) -> str | None:
     return None
 
 
+def media_fault(value: object) -> str | None:
+    """Why ``value``, a ``media_servers`` mapping, cannot be read, or None where it can. Which
+    instance a value names is not asked here."""
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        return "not container names, each with an instance's name"
+    if fault := name_list_fault(list(value), containers=True):
+        return fault
+    if any(tied is not None and not isinstance(tied, str) for tied in value.values()):
+        return "a value is not an instance's name"
+    return None
+
+
 def lists_of(entry: object, keys: tuple[str, ...]) -> dict[str, list[str]] | None:
     """The lists of ``writes.tags`` (``TAG_LISTS``) or of one instance under ``writes.docker``
     (``RESTART_LISTS``) as written, or None where the reader cannot read the whole of it: then
     every tag is protected, or nothing is restarted."""
     if entry is None:
         entry = {}
-    if not isinstance(entry, Mapping) or set(entry) - set(keys):
-        return None
     containers = keys == RESTART_LISTS
+    beside = {MEDIA_KEY} if containers else set()
+    if not isinstance(entry, Mapping) or set(entry) - set(keys) - beside:
+        return None
+    if containers and media_fault(entry.get(MEDIA_KEY)) is not None:
+        return None
     if any(name_list_fault(entry.get(key), containers=containers) for key in keys):
         return None
     return {key: list(entry.get(key) or []) for key in keys}
@@ -629,10 +675,17 @@ class _Reader:
                 faults.append((path, _bad_name(entry.get(key))))
         return Tags(read.get("allowed", frozenset()), read.get("protected"), tuple(faults))
 
-    def restarts(self, name: str, entry: object, hosts: frozenset[str]) -> Restarts:
+    def restarts(
+        self,
+        name: str,
+        entry: object,
+        hosts: frozenset[str],
+        kinds: Mapping[str, str] | None,
+    ) -> Restarts:
+        """``kinds`` maps each configured instance to its app, None where that is not asked."""
         path = f"writes.docker.{name}"
         found = self.mapping(entry, path)
-        if found is None or set(found) - set(RESTART_LISTS):
+        if found is None or set(found) - set(RESTART_LISTS) - {MEDIA_KEY}:
             if found is not None:
                 self.note(path, "an unknown key, so nothing may be restarted")
             return Restarts(faults=((path, None),))
@@ -643,6 +696,9 @@ class _Reader:
                 read.append(self.names(found.get(key), f"{path}.{key}", containers=True))
             except ValueError:
                 faults.append((f"{path}.{key}", _bad_name(found.get(key), containers=True)))
+        if (fault := media_fault(found.get(MEDIA_KEY))) is not None:
+            self.note(f"{path}.{MEDIA_KEY}", fault)
+            faults.append((f"{path}.{MEDIA_KEY}", None))
         if faults:
             return Restarts(faults=tuple(faults))
         restartable, safe, essential = read
@@ -650,7 +706,15 @@ class _Reader:
             if any(c.casefold() in hosts for c in listed):
                 self.note(f"{path}.{key}", "names the instance's own proxy, never restarted")
         kept = frozenset(c for c in restartable - essential if c.casefold() not in hosts)
-        return Restarts(kept, safe & kept, essential)
+        media = dict(cast("Mapping[str, str | None]", found.get(MEDIA_KEY) or {}))
+        for container, tied in media.items():
+            where = f"{path}.{MEDIA_KEY}.{visible(container)}"
+            if kinds is not None and (tied is None or kinds.get(tied) not in MEDIA_KINDS):
+                why = "no Plex, Jellyfin or Emby instance of this name, so it is not restarted"
+                self.note(where, why)
+            if container not in restartable:
+                self.note(where, "no container of this name is under May be restarted")
+        return Restarts(kept, safe & kept, essential, media)
 
 
 def _short(value: object) -> bool:
@@ -705,8 +769,9 @@ def resolve(
     }
     person_actions, model_actions, all_person = read.confirmers(section.get("confirmers"), actions)
     hosts = {} if configured is None else {n: proxy_hosts(i.url) for n, i in configured.items()}
+    kinds = None if configured is None else {n: i.kind for n, i in configured.items()}
     docker = {
-        name: read.restarts(name, entry, hosts.get(name, frozenset()))
+        name: read.restarts(name, entry, hosts.get(name, frozenset()), kinds)
         for name, entry in read.entries(section.get("docker"), "writes.docker", names).items()
     }
     if not isinstance(section.get("docker"), Mapping | None):

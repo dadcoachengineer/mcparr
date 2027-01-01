@@ -28,7 +28,7 @@ import secrets
 import time
 import unicodedata
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Collection
+from collections.abc import AsyncIterator, Callable, Collection, Iterable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final, Literal
 from urllib.parse import parse_qsl
@@ -42,6 +42,7 @@ from pydantic import BaseModel, ValidationError
 from starlette.requests import HTTPConnection
 
 from mcparr import reasons
+from mcparr.config import Instance
 from mcparr.db import Database
 from mcparr.health import Health, Severity
 from mcparr.kinds.common import text as app_text
@@ -77,6 +78,7 @@ from mcparr.writes.spec import (
     FIELD_NAME,
     ActionSpec,
     ExpectedRequest,
+    MediaServer,
     OwnerSetting,
     Plan,
     PlanRefused,
@@ -308,19 +310,22 @@ class Unmade(Stop):
     catches it writes one (:meth:`Previews.recording`, or the end of a call with a code).
     ``why`` is MCParr's own sentence, without any text of the app."""
 
-    def __init__(self, reply: Reply, why: str) -> None:
+    def __init__(self, reply: Reply, why: str, *, passing: bool = False) -> None:
         super().__init__(reply)
         self.why = why
+        # As :class:`PlanRefused` says it.
+        self.passing = passing
 
 
 def refused(text: str, reason: str = reasons.REFUSED) -> Stop:
     return Stop(Reply("refused", reason, text))
 
 
-def unmade(text: str, why: str | None = None) -> Unmade:
+def unmade(text: str, why: str | None = None, *, passing: bool = False) -> Unmade:
     """:func:`refused` for a change that gets a row; ``why`` is the row's sentence where it is
     not the answer's."""
-    return Unmade(Reply("refused", reasons.REFUSED, text), text if why is None else why)
+    reply = Reply("refused", reasons.REFUSED, text)
+    return Unmade(reply, text if why is None else why, passing=passing)
 
 
 class PlanContext:
@@ -336,7 +341,12 @@ class PlanContext:
         instance: str,
         writes: WriteSettings,
         named: frozenset[OwnerSetting],
+        *,
+        instances: Iterable[Instance] = (),
+        media_kinds: Collection[str] = (),
     ) -> None:
+        # The configured instances of the kinds whose tied server the action may read.
+        self._media = {i.name: i for i in instances if i.kind in media_kinds}
         self._named = named
         self._inner = inner
         self._kind = kind
@@ -381,6 +391,19 @@ class PlanContext:
         self._only(instance)
         self._reads(OwnerSetting.RESTARTS)
         return self._restarts
+
+    def media_server(self, container: str) -> MediaServer:
+        """The tie is the previewed instance's own: no caller names the media server."""
+        self._reads(OwnerSetting.RESTARTS)
+        tied = self._restarts.media.get(container)
+        found = None if tied is None else self._media.get(tied)
+        if found is None:
+            return MediaServer()
+        if not found.enabled:
+            return MediaServer(found.kind)
+        client = self._inner.client(found.name)
+        self.clients.append(client)
+        return MediaServer(found.kind, client)
 
     async def close(self) -> None:
         """Close every client that was given out. A cancel does not cut this short."""
@@ -962,6 +985,8 @@ class Previews:
             gate.instance,
             gate.runtime.writes,
             action.owner_settings,
+            instances=gate.runtime.config.instances,
+            media_kinds=action.media_reads,
         )
         try:
             plan = None
@@ -989,7 +1014,8 @@ class Previews:
             await self.build_maskers(call)
             with holding(self._service.held_since(call.began)):
                 words = refusal_words(action.service, found)
-            raise unmade(f"{words} {NOTHING}", found.message) from None
+            said = f"{words} {NOTHING}"
+            raise unmade(said, found.message, passing=found.passing) from None
         except (ToolError, ServiceError) as error:
             raise Stop(Reply("error", reasons.of(error), str(error))) from None
         except RequestNotAllowed as error:

@@ -20,6 +20,7 @@ const NOTES: Record<string, string> = {
   prompt_fatigue: "Too many questions went unanswered, so nobody was asked.",
   voided:
     "No longer valid: the settings or the token's level changed, or the time limit was reached.",
+  "voided; playing": "Not sent: its media server was playing.",
   "gate; late answer": "It came after the question had closed.",
   // Why a target was paused, after the limit's name.
   "the last question about it ended in a no": "The last question about it ended in a no.",
@@ -161,11 +162,14 @@ export function noteWords(note: string): string {
   }
   // Parts are joined with "; ", and one may hold that itself: what is not known stays as written.
   const parts = note.split("; ");
-  // Two parts that are said as one: a late answer, and a limit with its name.
+  // Two parts that are said as one: a late answer, a limit with its name, and a restart that a
+  // playing media server held up (counted as voided).
   if (isLateAnswer(note)) {
     parts.splice(0, 2, LATE);
   } else if (parts[0] === "limit" && parts[1] !== undefined && parts[1] !== "held_value_removed") {
     parts.splice(0, 2, `Refused by a limit: ${parts[1]}.`);
+  } else if (parts[0] === "voided" && parts[1] === "playing") {
+    parts.splice(0, 2, "voided; playing");
   }
   return parts
     .map((part) => partWords(part) ?? part)

@@ -1198,6 +1198,14 @@ export interface ChangeTags {
 
 export type ContainerList = "restartable" | "safe_to_bounce" | "essential";
 
+// A media server, with the containers of one Docker instance that are tied to it.
+export interface ChangeMedia {
+  name: string;
+  label: string;
+  enabled: boolean;
+  containers: string[];
+}
+
 // The lists of containers of one instance, as config.yaml has them.
 export interface ChangeContainers extends Record<ContainerList, string[]> {
   // As ChangeTags.refused, of the names under restartable.
@@ -1214,6 +1222,10 @@ export interface ChangeContainers extends Record<ContainerList, string[]> {
   proxy: string[];
   // The changes that restart here and that the owner may give to the assistant.
   restart_actions: string[];
+  // One for each Plex, Jellyfin and Emby instance.
+  media: ChangeMedia[];
+  // Containers tied to a media server MCParr does not have: never restarted.
+  media_broken: string[];
 }
 
 export interface ChangeSettings extends ChangeRunning {
@@ -1253,7 +1265,13 @@ export interface ChangePatch {
   limits?: Record<string, number>;
   confirmers?: Record<string, ChangeConfirmer>;
   tags?: Partial<Record<"allowed" | "protected", string[]>>;
-  containers?: Record<string, Partial<Record<ContainerList, string[]>>>;
+  containers?: Record<
+    string,
+    Partial<Record<ContainerList, string[]>> & {
+      // By media server, the containers of each edited row; under "" the broken ties that stay.
+      media_servers?: Record<string, string[]>;
+    }
+  >;
 }
 
 export function changeSettings(signal?: AbortSignal): Promise<ChangeSettings> {

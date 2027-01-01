@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import type { Page, Route } from "@playwright/test";
 
-import { LISTS, LONG, manyNames, ODD, openAll } from "./changes-fixture";
+import { LISTS, LONG, manyNames, ODD, openAll, TIED } from "./changes-fixture";
 import { PASSWORD } from "./fake-api";
 import { expect, test } from "./test";
 
@@ -729,3 +729,242 @@ for (const width of [320, 1280]) {
     }
   }
 }
+
+const ties = (page: Page) => page.getByRole("group", { name: "Media servers" });
+const tie = (page: Page, server: string) =>
+  box(page, `Container that runs ${server} on docker`);
+
+test("with no media server set up nothing is said of one", async ({ page }) => {
+  await fake(page);
+  await expect(box(page, "May be restarted on docker")).toBeVisible();
+  await expect(page.getByText("Media servers")).toHaveCount(0);
+});
+
+test("each media server has a row, and a move is sent as one change", async ({ page }) => {
+  const saves = await fake(page, () => TIED);
+  await expect(ties(page)).toContainText(
+    "Only a container listed here is checked: it is not restarted while its server plays.",
+  );
+  await expect(tie(page, "Living room")).toHaveValue("player");
+  await expect(tie(page, "jellyfin")).toHaveValue("films");
+  await expect(ties(page)).toContainText("Disabled: not restarted.");
+  await expect(ties(page)).toContainText("Tied to a missing server");
+
+  // A container that loses its tie, and may be restarted, is warned of.
+  await tie(page, "Living room").fill("");
+  await expect(ties(page)).toContainText(
+    "Once saved, restarted without looking for streams: player.",
+  );
+  await tie(page, "jellyfin").fill("films\nplayer\nghost");
+  await expect(ties(page)).not.toContainText("without looking for streams");
+  await expect(ties(page)).toContainText("No effect (not under May be restarted): ghost.");
+
+  await page.getByRole("button", { name: "Clear indexer" }).click();
+  await expect(ties(page)).toContainText(
+    "Once saved, restarted without looking for streams: indexer.",
+  );
+  await save(page).click();
+  await expect
+    .poll(() => saves)
+    .toEqual([
+      {
+        containers: {
+          docker: {
+            media_servers: { plex: [], jellyfin: ["films", "player", "ghost"], "": ["indexer"] },
+          },
+        },
+      },
+    ]);
+});
+
+test("the ties fit a narrow screen", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await fake(page, () => TIED);
+  await expect(tie(page, "Living room")).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    ),
+  ).toBe(0);
+});
+
+// TIED with the ties of its one Docker instance as given.
+type Media = (typeof TIED)["containers"][number]["media"];
+const tiedWith = (revision: string, media: Media, broken: string[]) => ({
+  ...TIED,
+  revision,
+  containers: [{ ...TIED.containers[0]!, media, media_broken: broken }],
+});
+// A media server whose name holds every kind of character a name may have: letters, digits,
+// hyphens. The page splits a field's name on dots, which none holds.
+const DEN = { name: "a1-den-2", label: "Den", enabled: true, containers: ["player"] };
+const FILMS = { name: "jellyfin", label: "jellyfin", enabled: true, containers: ["films"] };
+const sent = (ties: Record<string, string[]>) => ({
+  containers: { docker: { media_servers: ties } },
+});
+
+// The first save is refused as made against an older file, and ``after`` is read.
+async function overtaken(
+  page: Page,
+  before: ReturnType<typeof tiedWith>,
+  after: ReturnType<typeof tiedWith>,
+): Promise<unknown[]> {
+  let now = before;
+  let first = true;
+  return fake(
+    page,
+    () => now,
+    async (route) => {
+      if (first) {
+        first = false;
+        now = after;
+        await route.fulfill({ status: 409, json: { error: "the file changed", code: "stale" } });
+        return;
+      }
+      await route.fulfill({ json: now });
+    },
+  );
+}
+
+test("a tie that breaks under the page is not cleared with one the owner cleared", async ({
+  page,
+}) => {
+  const saves = await overtaken(
+    page,
+    tiedWith("r1", [DEN, FILMS], ["indexer"]),
+    tiedWith("r2", [FILMS], ["indexer", "player"]),
+  );
+  await page.getByRole("button", { name: "Clear indexer" }).click();
+  await save(page).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "These lists changed: Tied to a missing server on docker.",
+  );
+  await expect(ties(page)).toContainText("Changed. Now saved: indexer, player.");
+  await expect(page.getByRole("button", { name: "Clear player" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Clear indexer" })).toHaveCount(0);
+  await save(page).click();
+  await expect.poll(() => saves).toEqual([sent({ "": ["indexer"] }), sent({ "": ["indexer"] })]);
+});
+
+test("a cleared tie that is no longer broken is not sent", async ({ page }) => {
+  const saves = await overtaken(
+    page,
+    tiedWith("r1", [DEN], ["films", "indexer"]),
+    tiedWith("r2", [DEN, FILMS], ["indexer"]),
+  );
+  await page.getByRole("button", { name: "Clear films" }).click();
+  await save(page).click();
+  await expect(page.getByRole("alert")).toContainText("has been read again");
+  await expect(page.getByText(/unsaved change/)).toHaveCount(0);
+  await expect(save(page)).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Clear indexer" })).toBeVisible();
+  expect(saves).toHaveLength(1);
+});
+
+test("a cleared tie that broke again is shown and not cleared unasked", async ({ page }) => {
+  const reads = [
+    tiedWith("r1", [DEN], ["films", "indexer"]),
+    tiedWith("r2", [DEN, FILMS], ["indexer"]),
+    tiedWith("r3", [DEN], ["films", "indexer"]),
+  ];
+  let now = 0;
+  const saves = await fake(
+    page,
+    () => reads[now],
+    async (route) => {
+      if (now < reads.length - 1) {
+        now += 1;
+        await route.fulfill({ status: 409, json: { error: "the file changed", code: "stale" } });
+        return;
+      }
+      await route.fulfill({ json: reads[now] });
+    },
+  );
+  await page.getByRole("button", { name: "Clear films" }).click();
+  await page.getByRole("button", { name: "Clear indexer" }).click();
+  await save(page).click();
+  await expect(ties(page)).toContainText("Changed. Now saved: indexer.");
+  await save(page).click();
+  await expect(ties(page)).toContainText("Changed. Now saved: films, indexer.");
+  await expect(page.getByRole("button", { name: "Clear films" })).toBeVisible();
+  await save(page).click();
+  await expect
+    .poll(() => saves)
+    .toEqual([
+      sent({ "": ["films", "indexer"] }),
+      sent({ "": ["indexer"] }),
+      sent({ "": ["indexer"] }),
+    ]);
+});
+
+test("when the last broken tie goes elsewhere its block says so", async ({ page }) => {
+  await overtaken(
+    page,
+    tiedWith("r1", [DEN], ["indexer"]),
+    tiedWith("r2", [{ ...DEN, containers: ["player", "indexer"] }], []),
+  );
+  await tie(page, "Den").fill("player\nfilms");
+  await save(page).click();
+  await expect(page.getByRole("alert")).toContainText("Tied to a missing server on docker");
+  await expect(ties(page)).toContainText("Tied to a missing server");
+  await expect(ties(page)).toContainText("Changed. Now saved: nothing.");
+});
+
+test("a row that another save changed says what it holds now", async ({ page }) => {
+  await overtaken(
+    page,
+    tiedWith("r1", [DEN], []),
+    tiedWith("r2", [{ ...DEN, containers: ["player", "indexer"] }], []),
+  );
+  await tie(page, "Den").fill("player\nfilms");
+  await save(page).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "These lists changed: Container that runs Den on docker.",
+  );
+  await expect(tie(page, "Den")).toHaveValue("player\nfilms");
+  await expect(tie(page, "Den")).toHaveAccessibleDescription(
+    /Changed\. Now saved: player, indexer\./,
+  );
+  await expect(ties(page)).toContainText(
+    "Once saved, restarted without looking for streams: indexer.",
+  );
+});
+
+test("a row whose server is gone is said as dropped, and its ties as broken", async ({
+  page,
+}) => {
+  await overtaken(
+    page,
+    tiedWith("r1", [DEN], []),
+    tiedWith("r2", [FILMS], ["player"]),
+  );
+  await expect(page.getByText("Tied to a missing server")).toHaveCount(0);
+  await tie(page, "Den").fill("player\nindexer");
+  await save(page).click();
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("These lists changed: Tied to a missing server on docker.");
+  await expect(alert).toContainText(
+    "What you typed was dropped, as they can't be edited here now: Container that runs Den on docker.",
+  );
+  await expect(ties(page)).toContainText("Changed. Now saved: player.");
+  await expect(page.getByRole("button", { name: "Clear player" })).toBeVisible();
+});
+
+test("a tie is counted as unsaved on its app's row", async ({ page }) => {
+  await fake(page, () => tiedWith("r1", [DEN], ["indexer"]));
+  const row = page.locator("details.change-app", { has: ties(page) }).locator(":scope > summary");
+  await expect(row).not.toContainText("unsaved");
+  await tie(page, "Den").fill("player\nfilms");
+  await expect(row).toContainText("1 unsaved");
+  await page.getByRole("button", { name: "Clear indexer" }).click();
+  await expect(row).toContainText("2 unsaved");
+});
+
+test("only a container that may be restarted is warned of as unchecked", async ({ page }) => {
+  await fake(page, () => tiedWith("r1", [{ ...DEN, containers: ["player", "ghost"] }], []));
+  await tie(page, "Den").fill("");
+  await expect(ties(page)).toContainText(
+    "Once saved, restarted without looking for streams: player.",
+  );
+  await expect(ties(page)).not.toContainText("ghost");
+});

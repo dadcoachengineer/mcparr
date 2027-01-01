@@ -1130,6 +1130,9 @@ button.danger {
 .name-list .opt-state {
   margin: 0;
 }
+.media-head {
+  margin-top: 24px;
+}
 .problems {
   margin: 0;
   padding-left: 20px;

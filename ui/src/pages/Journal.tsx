@@ -102,6 +102,7 @@ const ACTION_KEY = /^writes\.instances\.(.+)\.actions\.([a-z0-9_]+)$/;
 const CONFIRMER_KEY = /^writes\.confirmers\.([a-z0-9_]+)$/;
 const TAGS_KEY = /^writes\.tags\.(allowed|protected)$/;
 const CONTAINERS_KEY = /^writes\.docker\.(.+)\.([a-z_]+)$/;
+const MEDIA_KEY = /^writes\.docker\.([^.]+)\.media_servers\.(.+)$/;
 const LIMIT_KEY =
   /^writes\.(?:limits\.((?:local|external|indexer|destructive)\.per_(?:hour|day)|[a-z_]+)|(journal_retention_days))$/;
 
@@ -159,6 +160,12 @@ function settingWords(key: string, said: Said): readonly [string, string | null]
   const tags = TAGS_KEY.exec(key);
   if (tags !== null) {
     return [TAG_WORDS[tags[1] as keyof typeof TAG_WORDS].label, null];
+  }
+  // Before the lists: a container's name may end like one.
+  const media = MEDIA_KEY.exec(key);
+  if (media !== null) {
+    const [, instance = "", container = ""] = media;
+    return [`Media server of ${container} on ${labelOf(labels, instance)}`, "none"];
   }
   // The name is put beside the words, never into a key that is taken apart again: it may hold
   // anything, a dot included.

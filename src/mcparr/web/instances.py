@@ -1029,13 +1029,15 @@ def _with_instances(
     typed: Iterable[str] = (),
     *,
     dropped: Iterable[str] = (),
+    renamed: Mapping[str, str] | None = None,
 ) -> Config:
     """The config with ``entries`` as its instances. ``dropped`` names lose what the settings of
-    changes hold for them."""
+    changes hold for them. ``renamed`` maps an old name to the new one, which a tie of a
+    container to its media server is carried to."""
     document = config_document(ws.config)
     for name in dropped:
         if "writes" in document:
-            left = drop_instance(document["writes"], name)
+            left = drop_instance(document["writes"], name, renamed_to=(renamed or {}).get(name))
             if left is None:
                 del document["writes"]
             else:
@@ -1244,8 +1246,12 @@ def plan_save(
         entries[index] = draft.entry
     # A name that is left, or taken by a new or renamed instance, carries no opt-in.
     name = str(draft.entry["name"])
-    dropped = () if previous == name else tuple(n for n in (previous, name) if n is not None)
-    config = _with_instances(ws, entries, draft.new_values.values(), dropped=dropped)
+    # The new name first, so that a tie that named it already is not given to the renamed one.
+    dropped = () if previous == name else tuple(n for n in (name, previous) if n is not None)
+    renamed = {} if previous is None else {previous: name}
+    config = _with_instances(
+        ws, entries, draft.new_values.values(), dropped=dropped, renamed=renamed
+    )
     instance = next(i for i in config.instances if i.name == draft.entry["name"])
     stored = _stored_values(instance, draft, previous, ws)
     moment = time.time() if now is None else now

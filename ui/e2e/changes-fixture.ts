@@ -272,6 +272,25 @@ export const LISTS = {
       restartable: ["player", "indexer"],
       safe_to_bounce: ["player"],
       essential: ["database"],
+      // No media server is set up, so nothing is said of one.
+      media: [] as { name: string; label: string; enabled: boolean; containers: string[] }[],
+      media_broken: [] as string[],
+    },
+  ],
+};
+
+// The same with two media servers, and a tie to one that is gone.
+export const TIED = {
+  ...LISTS,
+  containers: [
+    {
+      ...LISTS.containers[0]!,
+      restartable: ["player", "indexer", "films"],
+      media: [
+        { name: "plex", label: "Living room", enabled: true, containers: ["player"] },
+        { name: "jellyfin", label: "jellyfin", enabled: false, containers: ["films"] },
+      ],
+      media_broken: ["indexer"],
     },
   ],
 };

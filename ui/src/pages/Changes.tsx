@@ -21,10 +21,12 @@ import {
   ContainerLists,
   type Delegated,
   type ListEdit,
-  listChanged,
+  listEdited,
   listName,
+  mediaFields,
   namesOf,
   savedLists,
+  typedText,
   type SwitchedOn,
   TagList,
 } from "./ChangeLists";
@@ -195,7 +197,7 @@ function editedKeys(settings: ChangeSettings, draft: Draft): string[] {
     .map((limit) => limit.key);
   const offered = savedLists(settings);
   const lists = Object.entries(draft.lists)
-    .filter(([key, text]) => listChanged(offered[key] ?? [], text) && key in offered)
+    .filter(([key, text]) => listEdited(key, offered[key] ?? [], text) && key in offered)
     .map(([key]) => key);
   return [...switches, ...duration, ...numbers, ...lists];
 }
@@ -206,12 +208,16 @@ function pruned(settings: ChangeSettings, draft: Draft): Draft {
   const edited = new Set(editedKeys(settings, draft));
   const only = <T,>(values: Record<string, T>): Record<string, T> =>
     Object.fromEntries(Object.entries(values).filter(([key]) => edited.has(key)));
+  const offered = savedLists(settings);
+  const lists = Object.entries(only(draft.lists)).map(
+    ([key, text]) => [key, typedText(key, offered[key] ?? [], text)] as const,
+  );
   // A time goes with Allow changes turned on here, or with a new time for it while it is on.
   const timed = edited.has(MAIN) ? draft.switches[MAIN] === true : edited.has(DURATION);
   return {
     switches: only(draft.switches),
     numbers: only(draft.numbers),
-    lists: only(draft.lists),
+    lists: Object.fromEntries(lists),
     ...(timed && draft.duration !== undefined ? { duration: draft.duration } : {}),
   };
 }
@@ -267,6 +273,25 @@ function patchOf(settings: ChangeSettings, draft: Draft): ChangePatch {
           [one.name]: {
             ...patch.containers?.[one.name],
             [list]: namesOf(draft.lists[key] ?? ""),
+          },
+        };
+      }
+    }
+    for (const [key, server] of mediaFields(one)) {
+      if (edited.has(key)) {
+        patch.containers = {
+          ...patch.containers,
+          [one.name]: {
+            ...patch.containers?.[one.name],
+            media_servers: {
+              ...patch.containers?.[one.name]?.media_servers,
+              // Under "" the ties to clear: one that is no longer broken is not named.
+              [server]: namesOf(
+                server === ""
+                  ? typedText(key, one.media_broken, draft.lists[key] ?? "")
+                  : (draft.lists[key] ?? ""),
+              ),
+            },
           },
         };
       }
@@ -1293,9 +1318,12 @@ function AppRow(props: {
     ...(tags ? ["tags.allowed"] : []),
     ...(containers === undefined
       ? []
-      : ["restartable", "safe_to_bounce", "essential"].map(
-          (list) => `containers.${instance.name}.${list}`,
-        )),
+      : [
+          ...["restartable", "safe_to_bounce", "essential"].map(
+            (list) => `containers.${instance.name}.${list}`,
+          ),
+          ...mediaFields(containers).map(([field]) => field),
+        ]),
   ]);
   const unsaved = edited.filter((key) => mine.has(key)).length;
   return (

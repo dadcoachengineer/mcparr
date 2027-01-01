@@ -205,6 +205,11 @@ Each must be proven by a test.
   URL's host or port), one that mounts the Docker socket or a usual folder of it, an essential one, an image
   known by name as a database, an auto-remove one, one whose network others use and one that is not running
   (`tests/writes/test_action_docker.py`).
+  A restart is refused too for a container the owner tied to a Plex, Jellyfin or Emby instance
+  (`writes.docker.<instance>.media_servers`) while that server plays anything, paused or not, and
+  wherever MCParr cannot tell: at the preview and again before the send. The tie is the owner's
+  alone: never guessed, no argument, and no tool reads or sets it
+  (`tests/writes/test_restart_playing.py`, `tests/writes/test_media_ties.py`).
   MCParr starts no
   process and runs no command, in its own container or another (no `exec`, also not through the Docker
   module): every read is an HTTP request on its list (R1) or a read of a mounted file. A database that

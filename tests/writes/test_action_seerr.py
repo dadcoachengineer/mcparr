@@ -38,6 +38,7 @@ from mcparr.writes.settings import Restarts, Tags, resolve
 from mcparr.writes.spec import (
     Change,
     ExpectedRequest,
+    MediaServer,
     Outcome,
     Plan,
     PlanRefused,
@@ -229,6 +230,9 @@ class Context:
 
     def restarts(self, instance: str) -> Restarts:
         return Restarts()
+
+    def media_server(self, container: str) -> MediaServer:
+        return MediaServer()
 
     def writer(self, instance: str) -> WriteSender:
         assert instance == INSTANCE

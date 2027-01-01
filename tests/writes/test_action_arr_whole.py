@@ -273,4 +273,5 @@ def test_no_other_action_says_anything_before_its_send() -> None:
     """A new one has to be shown to hold nothing of an app's before it is said to be own."""
     folder = Path(arr_editor.__file__).parent
     saying = {one.name for one in folder.glob("*.py") if "before_send=" in one.read_text()}
-    assert saying == {"arr_editor.py"}
+    # docker.py says one fixed sentence, about the media server a container is tied to.
+    assert saying == {"arr_editor.py", "docker.py"}

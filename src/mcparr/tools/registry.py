@@ -1037,6 +1037,10 @@ def _check_action(spec: ActionSpec, request_rules: Mapping[str, frozenset[str]])
     unknown = set(spec.plan_reads) - rules
     if unknown:
         raise RegistryError(f"{spec.name}: reads not on the R1 list: {sorted(unknown)}")
+    for kind, names in spec.media_reads.items():
+        # A build without the kind has no instance of it to read.
+        if not names or (kind in request_rules and set(names) - request_rules[kind]):
+            raise RegistryError(f"{spec.name}: reads {kind} through no rule on an R1 list")
     every_read = frozenset().union(*request_rules.values())
     shared = {rule.name for rule in spec.write_rules} & every_read
     if shared:

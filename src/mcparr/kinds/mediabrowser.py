@@ -71,6 +71,7 @@ from mcparr.kinds.common import (
     plain_word,
     read_rows,
     text,
+    unexpected,
     when,
     whole,
     word,
@@ -2151,6 +2152,21 @@ def _session(d: Dialect, entry: Mapping[str, Any], playing: Mapping[str, Any]) -
         device=device_text(d.kind, "session.device", entry.get("DeviceName"), max_length=100),
         live=live,
     )
+
+
+async def playing_count(d: Dialect, client: ServiceClient) -> int:
+    """How many sessions play something, paused or not: those with a ``NowPlayingItem``. It
+    raises where an answer is not a list of sessions, each with that item, null or neither. An
+    envelope around the list is no such answer: an empty one would read as idle."""
+    rows = await get_json(client, "sessions")
+    if not isinstance(rows, list) or not all(
+        isinstance(row, dict)
+        and any(key in row for key in _ROW_KEYS)
+        and isinstance(row.get("NowPlayingItem"), dict | None)
+        for row in rows
+    ):
+        raise unexpected(d.kind, client.instance)
+    return sum(row.get("NowPlayingItem") is not None for row in rows)
 
 
 async def sessions(d: Dialect, context: ToolContext, arguments: InstanceInput) -> Sessions:

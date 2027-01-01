@@ -27,15 +27,17 @@ from __future__ import annotations
 
 import posixpath
 import re
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
 from enum import Enum
+from functools import partial
 from typing import Annotated, Any, Final
 
 import anyio
 from pydantic import Field
 
 from mcparr.config import proxy_hosts
+from mcparr.kinds import emby, jellyfin, mediabrowser, plex
 from mcparr.kinds.common import InstanceName, get_json
 from mcparr.kinds.docker import NAME_PATTERN
 from mcparr.outbound.client import ServiceClient, ServiceError
@@ -44,11 +46,13 @@ from mcparr.tools.registry import ToolError, ToolInput
 from mcparr.writes.classes import ActionClass, Confirmer, PersonReason
 from mcparr.writes.own_container import OwnContainer, read_own_container
 from mcparr.writes.spec import (
+    PLAYING_BEGINS,
     ActionSpec,
     ApplyContext,
     ApplyResult,
     Change,
     ExpectedRequest,
+    MediaServer,
     Outcome,
     OwnerSetting,
     Plan,
@@ -77,6 +81,17 @@ MAX_WAIT_SECONDS: Final = 180
 # The looks at the container after an answer that did not say the restart was done.
 LOOKS: Final = 5
 LOOK_SECONDS: Final = 3.0
+# The wait for the media server a container is tied to.
+MEDIA_SECONDS: Final = 10.0
+_COUNTS: Final[Mapping[str, Callable[[ServiceClient], Awaitable[int]]]] = {
+    "plex": plex.playing_count,
+    "jellyfin": partial(mediabrowser.playing_count, jellyfin.DIALECT),
+    "emby": partial(mediabrowser.playing_count, emby.DIALECT),
+}
+_STARTS_LATER: Final = (
+    "Nothing was playing on its media server when MCParr looked. A stream that starts before "
+    "the restart is cut off."
+)
 
 _ID: Final = re.compile(r"[0-9a-f]{64}")
 # Docker reads these as an id before it would look for a name that another container has.
@@ -311,9 +326,59 @@ async def _inspect(client: ServiceClient, name: str) -> Mapping[str, Any]:
     return _mapping(await get_json(client, "inspect", path={"name": name}))
 
 
+def _cannot_tell() -> PlanRefused:
+    return PlanRefused(
+        "media_unknown",
+        "MCParr can't tell whether anything is playing on the media server tied to this "
+        "container, so it does not restart it. Check that instance in MCParr.",
+    )
+
+
+def _playing(count: int) -> PlanRefused:
+    streams, them = ("stream", "it") if count == 1 else ("streams", "them")
+    return PlanRefused(
+        "media_playing",
+        f"{PLAYING_BEGINS}{count} {streams} (paused ones count). Restarting would cut {them} "
+        "off. Try again when nothing is playing.",
+        passing=True,
+    )
+
+
+async def _check_idle(context: PlanContext, name: str) -> None:
+    """Refuse unless the media server the tied container ``name`` belongs to says for certain
+    that nothing plays."""
+    count = None
+    server = MediaServer()
+    try:
+        server = context.media_server(name)
+        if server.kind is not None and server.client is not None:
+            with anyio.move_on_after(MEDIA_SECONDS):
+                count = await _COUNTS[server.kind](server.client)
+    except Exception:  # noqa: BLE001 - whatever went wrong, MCParr cannot tell
+        raise _cannot_tell() from None
+    if server.kind is None:
+        raise PlanRefused(
+            "media_missing",
+            "This container is tied to a media server instance that MCParr does not have. "
+            "Change the tie under Settings, Changes.",
+        )
+    if server.client is None:
+        raise PlanRefused(
+            "media_disabled",
+            "This container is tied to a media server instance that is disabled, so MCParr "
+            "can't tell whether anything is playing. Enable the instance, or change the tie "
+            "under Settings, Changes.",
+        )
+    if count is None:
+        raise _cannot_tell()
+    if count:
+        raise _playing(count)
+
+
 async def plan(context: PlanContext, arguments: RestartInput) -> Plan:
     """What a restart would do, or why MCParr will not. In order: the owner's lists and MCParr's
-    own id, before anything is read; then the container as Docker shows it."""
+    own id, before anything is read; then the container as Docker shows it; then, for a
+    container tied to a media server, what that server plays."""
     instance = _instance(context, arguments.instance)
     name = arguments.container
     restarts = context.restarts(instance)
@@ -446,6 +511,9 @@ async def plan(context: PlanContext, arguments: RestartInput) -> Plan:
     stop = config.get("StopTimeout")
     if stop is not None and type(stop) is not int:
         raise _unexpected()
+    tied = name in restarts.media
+    if tied:
+        await _check_idle(context, name)
     return Plan(
         target=Target(identity=f"container:{name}", title=name),
         changes=(Change("restarted", False, True),),
@@ -455,6 +523,7 @@ async def plan(context: PlanContext, arguments: RestartInput) -> Plan:
             if name in restarts.safe_to_bounce
             else frozenset({PersonReason.NOT_SAFE_TO_RESTART})
         ),
+        before_send=(_STARTS_LATER,) if tied else (),
     )
 
 
@@ -639,7 +708,8 @@ RESTART_CONTAINER: Final = ActionSpec(
         "Restarts one running container that the owner listed as restartable. Work running in "
         "the app is lost, and at startup it may contact trackers or indexers or scan its "
         "library. MCParr refuses some containers, such as itself, its proxy and known "
-        "databases, and says why."
+        "databases, and says why. It also refuses while the media server the owner tied to the "
+        "container plays something, or cannot be read."
     ),
     service=KIND,
     cls=ActionClass.LOCAL,
@@ -652,6 +722,7 @@ RESTART_CONTAINER: Final = ActionSpec(
     phrase=phrase,
     own_words=True,
     plan_reads=("inspect", "containers"),
+    media_reads={"plex": ("sessions",), "jellyfin": ("sessions",), "emby": ("sessions",)},
     owner_settings=frozenset({OwnerSetting.RESTARTS}),
     write_rules=(RESTART,),
     targets_torrent=False,

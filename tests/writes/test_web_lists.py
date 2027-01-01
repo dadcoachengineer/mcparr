@@ -301,6 +301,8 @@ async def test_the_lists_are_given_as_written_for_the_apps_that_read_them(
             "actions": ["fakearr_restart"],
             "restart_actions": [],
             **BOXES,
+            "media": [],
+            "media_broken": [],
             "refused": [],
         }
     ]

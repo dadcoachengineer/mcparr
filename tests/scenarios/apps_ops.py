@@ -241,6 +241,7 @@ def docker(world: World, request: httpx.Request) -> httpx.Response:
             "Ports": [{"PrivatePort": 8080, "PublicPort": 8080, "Type": "tcp"}],
             "Labels": {"com.docker.compose.project": "media", "com.docker.compose.service": c.name},
             "State": c.state,
+            "HostConfig": {"NetworkMode": "bridge"},
             "Status": "Up 9 days"
             if c.state == "running"
             else f"{c.state.capitalize()} (1) 2 hours ago",
@@ -259,6 +260,7 @@ def docker(world: World, request: httpx.Request) -> httpx.Response:
                 "State": {
                     "Status": c.state,
                     "Running": c.state == "running",
+                    "Paused": c.state == "paused",
                     "Restarting": c.state == "restarting",
                     "ExitCode": 0 if c.state == "running" else 1,
                     "StartedAt": f"{iso(c.started)[:-1]}.000000000Z",
@@ -269,7 +271,7 @@ def docker(world: World, request: httpx.Request) -> httpx.Response:
                         "Log": [],
                     },
                 },
-                "HostConfig": {"RestartPolicy": {"Name": "unless-stopped"}},
+                "HostConfig": {"RestartPolicy": {"Name": "unless-stopped"}, "AutoRemove": False},
                 "Config": {
                     "Image": c.image,
                     "Tty": False,
