@@ -194,7 +194,7 @@ def _said(kind: Kind, wanted: Sequence[Wanted], queue_read: bool, *, had: str) -
         )
     if any(not one.monitored for one in wanted):
         who = _some(wanted, "It is", "One or more are")
-        said.append(f"{who} not monitored; {app} searches anyway.")
+        said.append(f"{who} not monitored.")
     early = "so a fake or early release could be picked."
     if any(one.out is False for one in wanted):
         who = _some(wanted, "It is", "One or more are")
@@ -391,8 +391,8 @@ async def send_search(context: ApplyContext, kind: Kind, plan: Plan) -> ApplyRes
 
 def meaning(kind: Kind) -> str:
     return (
-        f"{kind.app.app} will ask your indexers and can send what it picks to your download client "
-        "on its own. The app's own notifications may go out."
+        f"{kind.app.app} can download what it picks without asking again, and may send its own "
+        "notifications."
     )
 
 
