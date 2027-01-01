@@ -197,13 +197,21 @@ _WITHHELD: Final = (
 )
 
 
+# A disabled instance left out of a long answer is listed with those that are well (#696).
+_WELL: Final = (
+    "The instances that are well and are not shown",
+    "The instances that are well or disabled and are not shown",
+)
+
+
 def as_now(text: str) -> str:
     """``text``, a list of tools as an older release sent it, with what has been changed on
     purpose since: ``sonarr_item`` got a title of its own (#645), in its annotations and itself,
     and ``sonarr_series`` got three filters and a field (#646), and the library lists' note on
-    what could not be answered names two more, and ``stack_health`` got ``changes_withheld`` (#680).
+    what could not be answered names two more, and ``stack_health`` got ``changes_withheld`` (#680)
+    and says that ``not_shown_well`` names disabled instances too (#696).
     Nothing else of the list may differ."""
-    for old, new in (*SERIES_CHANGES, _UNCLEAR):
+    for old, new in (*SERIES_CHANGES, _UNCLEAR, _WELL):
         text = text.replace(old, new)
     text = text.replace(_SWITCHED_OFF, _SWITCHED_OFF + _WITHHELD)
     text = text.replace(
