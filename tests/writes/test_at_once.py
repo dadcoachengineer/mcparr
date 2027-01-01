@@ -15,6 +15,7 @@ from typing import Any, cast
 import anyio
 import httpx
 import pytest
+from test_service import ARR
 
 from mcparr.kinds import KINDS
 from mcparr.service import (
@@ -55,7 +56,7 @@ from writes.person_rig import CLIENT, Hanging, Person, make_rig, person_document
 from writes.person_rig import said as asked_said
 from writes.preview_rig import ARGUMENTS, INSTANCE, NAME, Rig
 from writes.test_action_sonarr import SERIES_PATH, answer, cut
-from writes.web_rig import ARR, Site
+from writes.web_rig import Site
 
 pytestmark = pytest.mark.anyio
 
