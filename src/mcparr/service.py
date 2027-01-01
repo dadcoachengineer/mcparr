@@ -133,7 +133,7 @@ from mcparr.writes.confirm import (
     UNCERTAIN,
     own_line,
 )
-from mcparr.writes.elicit import NO_FIT, StateSeal, state_refused
+from mcparr.writes.elicit import NO_FIT, StateSeal, ran_out, state_refused
 from mcparr.writes.harness import Harness
 from mcparr.writes.journal import WITHHELD, Journal
 from mcparr.writes.preview import (
@@ -2234,6 +2234,13 @@ class McpService:
                     said = NO_FIT
                     if params.input_responses is not None:
                         said = f"{said} {LOOK_IF_ANSWERED}"
+                    preview_id = ran_out()
+                    if preview_id is not None and action is not None and self.harness is not None:
+                        try:
+                            late = self._action_call(ctx, action, arguments, began, params)
+                            said = await self.harness.person.closed(late, preview_id) or said
+                        except Exception as error:  # noqa: BLE001 - then the vague words stand
+                            _log_action_failure(f"{params.name}: the call failed", error)
                     # Only an action has a state. Named as a refusal further in names it.
                     kind = self.actions.actions[params.name].service
                     result = _error_result(

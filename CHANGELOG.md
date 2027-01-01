@@ -11,6 +11,10 @@ heading to the next, as the notes of that version's GitHub Release.
   `2 of 2 instances healthy, 1 disabled`. In an answer cut to fit, a disabled instance is no longer
   listed as one with a problem
   ([#696](https://github.com/dadcoachengineer/mcparr/issues/696)).
+- An answer that comes after its question closed now says so, with how long the pause lasts, and
+  the **Journal** records it. The **Journal** names a change's switch as the **Changes** page does,
+  and says which limit refused a call
+  ([#699](https://github.com/dadcoachengineer/mcparr/issues/699)).
 
 ## 0.9.0
 

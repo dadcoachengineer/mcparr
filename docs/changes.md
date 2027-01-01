@@ -172,6 +172,7 @@ ask you.
 | `The form came back without a choice.` | Neither **Run** nor **Do not run** was chosen. Nothing was sent. |
 | `The confirmation was cancelled.` | The question was closed. Nothing was sent. |
 | `Nobody answered in time.` | Nothing was sent. Ask again if you still want it. |
+| `The question closed without an answer.` | Your answer came too late. Nothing was sent. Ask again, after the pause if the answer names one. |
 | `The confirmation was answered too fast to be a person's.` | Nothing was sent. Ask again, and read the question first. |
 | `A question with this token is still waiting` | Answer it where it is open, or wait for it to run out. |
 | `This answer doesn't fit a question that is still open` | Answer the open question. If none is open, ask again. |
@@ -210,6 +211,9 @@ If a change is refused because a tag or a container is not on your lists, the **
 so and what was asked for. Not every other refusal has its reason there. An entry for a refusal that
 comes before a code or a question counts toward no limit or pause. Each token adds at most 60 of
 those an hour, and later ones are not recorded.
+
+A refusal by a limit names the limit. An answer that comes after its question closed is one
+**Late answer** step of that question, and counts toward no limit or pause.
 
 **MCParr took over changes** is normal if MCParr was restarted or upgraded before that entry. If
 it wasn't, a second MCParr may be using the same data folder. Only one of them makes changes at a

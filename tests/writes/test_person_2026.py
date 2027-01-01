@@ -9,6 +9,7 @@ import threading
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from mcparr.writes.classes import Tier
 from mcparr.writes.elicit import (
     BAD_ANSWER,
     CANCELLED,
+    CLOSED,
     DECLINED,
     NEEDS_PERSON,
     NO_CHOICE,
@@ -31,7 +33,6 @@ from mcparr.writes.elicit import (
     NOT_RUN,
     OWNER_MAY_DELEGATE,
     PAUSE_NOTE,
-    TIMED_OUT,
     TOO_FAST,
     PersonAsker,
 )
@@ -64,6 +65,7 @@ def noted(text: str) -> str:
 
 
 MADE = "The change was made."
+COOLED = "limit; a pause for this target; the last question about it ended in a no"
 YES: dict[str, Any] = {"action": "accept", "content": {"decision": "Run"}}
 # What a call that carried an answer says where its question is over.
 ENDED = confirm.ANSWER_ENDED
@@ -548,8 +550,8 @@ async def test_an_unanswered_question_gets_one_timed_out_row(
         await until(lambda: "timed_out" in names(rig))
         if late:
             result = await c.reply(state)
-            assert the_end(result) == noted(ENDED)
-    assert names(rig) == ["asked", "timed_out"]
+            assert the_end(result).startswith(f"{CLOSED} A pause for this target ends in about ")
+    assert names(rig) == ["asked", "timed_out", *(["refused"] if late else [])]
     assert puts(rig) == 0
 
 
@@ -562,8 +564,8 @@ async def test_an_answer_after_the_preview_ran_out_is_recorded_timed_out_without
         state = await c.ask()
         expire(s)
         result = await c.reply(state)
-        assert the_end(result) in (noted(ENDED), TIMED_OUT)
-    assert names(rig) == ["asked", "timed_out"]
+        assert the_end(result).startswith(f"{CLOSED} A pause for this target ends in about ")
+    assert names(rig) == ["asked", "timed_out", "refused"]
     assert puts(rig) == 0
 
 
@@ -655,14 +657,14 @@ async def test_the_prompt_limit_asks_nobody_and_a_no_cools_the_target(
     async with serving(rig) as s, legs(s) as c:
         result = await c.send()
     assert "questions to a person per hour" in said(result)
-    assert rows(rig) == [("refused", "limit")]
+    assert rows(rig) == [("refused", "limit; questions to a person per hour")]
 
     rig = make_rig(tmp_path / "no", monkeypatch)
     async with serving(rig) as s, legs(s) as c:
         await c.reply(await c.ask(), {"action": "decline"})
         result = await c.send()
     assert "a pause for this target" in said(result)
-    assert rows(rig) == [("asked", None), ("declined", None), ("refused", "limit")]
+    assert rows(rig) == [("asked", None), ("declined", None), ("refused", COOLED)]
 
 
 async def test_the_question_hides_held_values_and_has_no_numbered_marker(
@@ -699,7 +701,10 @@ async def test_a_yes_that_is_then_refused_sends_nothing_and_ends_the_question(
     assert said(result).removeprefix(f"{NAME}: ") in said(again)
     assert rows(rig) == [
         ("asked", None),
-        ("refused", "after_token" if why == "the journal" else "limit"),
+        (
+            "refused",
+            "after_token" if why == "the journal" else "limit; changes per hour for this class",
+        ),
     ]
     assert puts(rig) == 0
 
@@ -781,8 +786,12 @@ async def test_a_no_after_the_question_was_ended_says_that_it_ended(
             expire(s)
             await until(lambda: "timed_out" in names(rig))
         result = await c.reply(state, {"action": answered})
-    assert the_end(result) == noted(ENDED)
-    assert names(rig) == ["asked", "cancelled" if ended_by == "close" else "timed_out"]
+    if ended_by == "close":
+        assert the_end(result) == noted(ENDED)
+        assert names(rig) == ["asked", "cancelled"]
+    else:
+        assert the_end(result).startswith(f"{CLOSED} A pause for this target ends in about ")
+        assert names(rig) == ["asked", "timed_out", "refused"]
 
 
 async def test_questions_that_a_stop_ended_pause_nothing(
@@ -1156,8 +1165,12 @@ async def test_an_end_says_that_a_pause_may_apply(
             told = await _end_on_handshake(s, end)
         async with legs(s) as c:
             after = await c.send()
-    assert told.count(PAUSE_NOTE) == 1, told
-    assert not re.search(r"\d+ minutes?", told)
+    if (version, end) == ("2026", "nobody answered"):
+        # The journal shows that the question closed, so the caller's own pause is told.
+        assert told.endswith("A pause for this target ends in about 10 minutes."), told
+    else:
+        assert told.count(PAUSE_NOTE) == 1, told
+        assert not re.search(r"\d+ minutes?", told)
     assert isinstance(after, types.CallToolResult)
     assert said(after).startswith(f"{NAME}: Refused by a limit:")
     assert re.search(r"It ends in about \d+ minutes?\.", said(after))
@@ -1327,3 +1340,182 @@ async def test_a_title_neither_brings_nor_keeps_away_the_word_of_a_pause(
         assert confirm.FIRST_ANSWERED in again, again
         _speaks_of_a_pause(again, expected)
     assert puts(rig) == 1
+
+
+# --- an answer after its question closed ----------------------------------------------------------
+
+LATE = "gate; late answer"
+
+
+def later(monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() + seconds)
+
+
+async def closed_by_time(s: Served, monkeypatch: pytest.MonkeyPatch, seconds: float = 360) -> str:
+    """A question that nobody answered, ``seconds`` ago by the time of day: the seal of its state
+    has run out too."""
+    async with legs(s) as c:
+        state = await c.ask()
+    expire(s)
+    await until(lambda: "timed_out" in names(s.rig))
+    later(monkeypatch, seconds)
+    return state
+
+
+async def test_a_late_answer_says_that_the_question_closed_and_is_recorded_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = quick(make_rig(tmp_path, monkeypatch))
+    async with serving(rig) as s:
+        state = await closed_by_time(s, monkeypatch)
+        async with legs(s) as c:
+            first = await c.reply(state)
+            again = await c.reply(state)
+    assert first.is_error
+    assert again.is_error
+    assert the_end(first).startswith(f"{CLOSED} A pause for this target ends in about ")
+    assert the_end(again) == the_end(first)
+    assert rows(rig) == [("asked", None), ("timed_out", None), ("refused", LATE)]
+    asked, _, late = rig.rows()
+    for column in ("attempt", "token_id", "tool", "instance", "target", "target_ref"):
+        assert late[column] == asked[column]
+    assert puts(rig) == 0
+
+
+async def test_a_late_answers_row_starts_no_pause_and_counts_for_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Past the ten minutes of the target's pause, which the row of the answer starts no anew.
+    config = person_document({**PERSON, "limits": {"cooldown_minutes": 10}})
+    rig = quick(make_rig(tmp_path, monkeypatch, config=config))
+    async with serving(rig) as s:
+        state = await closed_by_time(s, monkeypatch)
+        real = s.harness.limits._monotonic
+        s.harness.limits._monotonic = lambda: real() + 700
+        wall = s.harness.limits._wall
+        s.harness.limits._wall = lambda: wall() + 700
+        later(monkeypatch, 700)
+        async with legs(s) as c:
+            told = await c.reply(state)
+            assert the_end(told) == f"{CLOSED} Call again."
+            next_one = await c.send()
+    assert isinstance(next_one, types.InputRequiredResult)
+    # The next question was still open when the server closed.
+    assert names(rig) == ["asked", "timed_out", "refused", "asked", "cancelled"]
+
+
+@pytest.mark.parametrize("case", ["altered", "another token", "other arguments"])
+async def test_an_old_state_that_is_not_this_calls_stays_vague(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    rig = quick(make_rig(tmp_path, monkeypatch))
+    arguments, who = None, "local"
+    async with serving(rig) as s:
+        state = await closed_by_time(s, monkeypatch)
+        if case == "altered":
+            state = altered(state)
+        if case == "another token":
+            who = "second"
+        if case == "other arguments":
+            arguments = {**ARGUMENTS, "dry_run": False, "instance": "sonarr-main"}
+        async with legs(s, who=who) as d:
+            result = await d.reply(state, arguments=arguments)
+    assert the_end(result).endswith(f"{NO_FIT} {confirm.LOOK_IF_ANSWERED}")
+    assert names(rig)[:2] == ["asked", "timed_out"]
+    assert LATE not in [r["detail"] for r in rig.rows()]
+
+
+async def test_an_old_state_of_an_answered_question_does_not_say_nothing_was_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = quick(make_rig(tmp_path, monkeypatch))
+    async with serving(rig) as s, legs(s) as c:
+        state = await c.ask()
+        assert MADE in said(await c.reply(state))
+        later(monkeypatch, 360)
+        result = await c.reply(state)
+    assert the_end(result) == f"{NO_FIT} {confirm.LOOK_IF_ANSWERED}"
+    assert LATE not in [r["detail"] for r in rig.rows()]
+    assert puts(rig) == 1
+
+
+async def test_a_late_answer_that_comes_before_the_sweeper_finds_the_question_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = make_rig(tmp_path, monkeypatch)
+    async with serving(rig, tasks=False) as s, legs(s) as c:
+        s.harness.lease.acquire()
+        state = await c.ask()
+        expire(s)
+        later(monkeypatch, 360)
+        result = await c.reply(state)
+    assert the_end(result).startswith(f"{CLOSED} A pause for this target ends in about ")
+    assert names(rig) == ["asked", "timed_out", "refused"]
+
+
+def ran_out_of(rig: Rig, questions: int) -> bool:
+    return names(rig).count("timed_out") == questions
+
+
+@pytest.mark.parametrize(
+    ("limits", "told"),
+    [
+        ({"cooldown_minutes": "off"}, "Call again."),
+        # The third question in a row that nobody answered pauses the tool.
+        ({"cooldown_minutes": "off"}, "A pause for this tool ends in about 60 minutes."),
+    ],
+    ids=["no pause", "the tool's"],
+)
+async def test_a_late_answer_tells_the_pause_that_the_next_call_meets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limits: dict[str, Any], told: str
+) -> None:
+    config = person_document({**PERSON, "limits": limits})
+    rig = quick(make_rig(tmp_path, monkeypatch, config=config))
+    questions = 3 if "tool" in told else 1
+    async with serving(rig) as s:
+        for asked in range(1, questions + 1):
+            s.harness.store._wall = time.time
+            async with legs(s) as c:
+                state = await c.ask()
+            expire(s)
+            await until(partial(ran_out_of, rig, asked))
+        later(monkeypatch, 360)
+        async with legs(s) as c:
+            result = await c.reply(state)
+    assert the_end(result) == f"{CLOSED} {told}"
+
+
+async def test_a_late_answer_stays_vague_where_the_journal_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = quick(make_rig(tmp_path, monkeypatch))
+    async with serving(rig) as s:
+        state = await closed_by_time(s, monkeypatch)
+
+        def broken(attempt: str | None = None) -> list[dict[str, object]]:
+            raise Refused(Code.UNREAD, "the journal cannot be read")
+
+        monkeypatch.setattr(s.rig.service.journal, "rows", broken)
+        async with legs(s) as c:
+            result = await c.reply(state)
+    assert the_end(result).endswith(f"{NO_FIT} {confirm.LOOK_IF_ANSWERED}")
+
+
+async def test_an_answer_to_a_question_that_ran_out_stays_vague_where_no_row_can_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also on the path where the state still passes, with the preview gone."""
+    rig = quick(make_rig(tmp_path, monkeypatch))
+    async with serving(rig) as s, legs(s) as c:
+        state = await c.ask()
+        expire(s)
+        await until(lambda: "timed_out" in names(rig))
+
+        def broken(attempt: str | None = None) -> list[dict[str, object]]:
+            raise Refused(Code.UNREAD, "the journal cannot be read")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(s.rig.service.journal, "rows", broken)
+            result = await c.reply(state)
+    assert the_end(result) == noted(ENDED)

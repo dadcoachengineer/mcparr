@@ -181,6 +181,15 @@ export const JOURNAL = {
   events: ["sending", "settled", "refused", "config"],
   to_look_at: true,
   labels: { sonarr: "sonarr" },
+  names: { sonarr: "Sonarr" } as Record<string, string>,
+  actions: {
+    sonarr_set_monitored: {
+      title: "Monitor or unmonitor a series",
+      app: "Sonarr",
+      class: "local",
+    },
+    radarr_change_tags: { title: "Change a movie's tags", app: "Radarr", class: "local" },
+  },
   state: null as { kind: string; revision?: string } | null,
   prune_held: null as string | null,
 };

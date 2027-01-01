@@ -61,6 +61,7 @@ from mcparr.writes.confirm import (
     own_line,
 )
 from mcparr.writes.elicit import (
+    CLOSED,
     NO_FIT,
     PAUSE_NOTE,
     TIMED_OUT,
@@ -76,7 +77,7 @@ from mcparr.writes.elicit import (
     session_of,
 )
 from mcparr.writes.journal import LOCK_SECONDS, Entry, Journal
-from mcparr.writes.limits import SERVER_STOPPED, Limits, Reason, Subject
+from mcparr.writes.limits import SERVER_STOPPED, Limit, Limits, Reason, Subject
 from mcparr.writes.preview import (
     NOTHING,
     TIME_LIMIT,
@@ -110,6 +111,9 @@ CONFIRMED_BY: Final = "person-elicitation"
 NOT_ASKED: Final = f"MCParr's journal could not be written, so nobody was asked. {NOTHING}"
 STOPPED: Final = SERVER_STOPPED
 CUT_OFF: Final = "the call was cut off"
+# The detail of the row for an answer that came after its question had closed. Its reason is the
+# quiet one of the gate, so it counts toward no limit or pause.
+LATE_ANSWER: Final = f"{Reason.GATE.value}; late answer"
 # How long the ends of a closing server's questions go on waiting for the journal's locks while
 # none of them is written: what one row waits. Past it each end still gets one short try, so that
 # a lock which came free is used.
@@ -312,7 +316,7 @@ class PersonConfirms:
         assert preview_id is not None  # noqa: S101 - the harness routes by it
         question = self._legs.get(preview_id)
         if question is None:
-            return ended
+            return await self._late(call, preview_id) or ended
         if (declined := await self._no(call, question)) is not None:
             return declined
         if not self._confirms.may_see(call):
@@ -334,9 +338,72 @@ class PersonConfirms:
         # Gone from the store while the question was open: it ran out.
         if preview_id not in self._store:
             self._end(preview_id, "timed_out")
-            return ended
+            return await self._late(call, preview_id) or ended
         # The question is there, and this is not the call it was asked for.
         return no_fit
+
+    async def _late(self, call: Call, preview_id: str) -> Reply | None:
+        said = await self.closed(call, preview_id)
+        return None if said is None else Reply("refused", reasons.REFUSED, said)
+
+    async def closed(self, call: Call, preview_id: str) -> str | None:
+        """What to say to a call about a question that closed without an answer, or None where
+        the journal does not show just that. ``preview_id`` is from a state that passed as this
+        caller's own. An answer that comes with the call gets one row for the question, ever."""
+        # What the sweeper does each second, done now, so that a question that ran out just now
+        # has its end.
+        self._store.sweep(self.expired)
+        await self._ends_of_a_call()
+        answered = call.responses is not None
+        try:
+            return await anyio.to_thread.run_sync(
+                self._closed, call, preview_id, answered, limiter=self._confirms.pool
+            )
+        except Exception as error:  # noqa: BLE001 - then the vague words stand
+            _log.warning("a closed question was not looked at (%s)", type(error).__name__)
+            return None
+
+    def _closed(self, call: Call, preview_id: str, answered: bool) -> str | None:
+        with self._writing:
+            rows = self._journal.rows(preview_id)
+            late = [str(row["detail"]).startswith(LATE_ANSWER) for row in rows]
+            ends = [row["event"] for row, one in zip(rows, late, strict=True) if not one]
+            if ends != ["asked", "timed_out"]:
+                return None
+            if answered and not any(late):
+                self._record_late(call, preview_id, rows[0])
+        pause = self._limits.after_unanswered(preview_id)
+        if pause is None:
+            return f"{CLOSED} Call again."
+        if pause.limit not in (Limit.COOLDOWN, Limit.BREAKER) or pause.lasts is None:
+            return f"{CLOSED} {PAUSE_NOTE}"
+        what = pause.limit.value
+        return f"{CLOSED} {what[:1].upper()}{what[1:]} {pause.lasts}."
+
+    def _record_late(self, call: Call, preview_id: str, asked: dict[str, object]) -> None:
+        def text(column: str) -> str | None:
+            value = asked[column]
+            return value if isinstance(value, str) else None
+
+        entry = Entry(
+            token_id=text("token_id"),
+            tier=text("tier"),
+            client=call.client,
+            address=call.address,
+            tool=text("tool"),
+            instance=text("instance"),
+            action_class=text("class"),
+            target=text("target"),
+            target_ref=text("target_ref"),
+            detail=LATE_ANSWER,
+            # The target is read from the row, where it was masked already.
+            declared=(),
+        )
+        try:
+            self._journal.record("refused", entry, attempt=preview_id)
+            self._limits.observe()
+        except Exception as error:  # noqa: BLE001 - the answer is the same without the row
+            _log.warning("a late answer was not recorded (%s)", type(error).__name__)
 
     async def _take(self, call: Call, question: _Question, turn: Turn, level: Tier) -> Reply:
         """The turn of a question that waits."""
@@ -614,6 +681,7 @@ class PersonConfirms:
                 plan=ask.plan,
                 state=kept.fingerprint,
                 attempt=preview_id,
+                limit=refusal,
             )
             return Veto(refusal.message, Reason.LIMIT.value)
         entry = self._confirms.entry(
