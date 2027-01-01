@@ -22,9 +22,10 @@ from mcparr.safety.redact import HeldSecrets
 from mcparr.tokens import set_token_tier
 from mcparr.tools.registry import ActionRegistry, RegistryError, ToolInput
 from mcparr.writes.actions import arr_editor, arr_search, lidarr, radarr, sonarr
-from mcparr.writes.classes import Tier
+from mcparr.writes.classes import Audience, Effect, Tier
+from mcparr.writes.elicit import build_prompt
 from mcparr.writes.guard import GuardRefused, check_arguments
-from mcparr.writes.spec import Plan, Target
+from mcparr.writes.spec import ActionSpec, Change, Plan, Target
 from mcparr.writes.token import MAX_PROMPT_CHARS
 from mcparr.writes.wrules import WriteList, WriteRule, build_write_request
 from writes.arr_rig import ARTIST_MBID, CLIENT_NAME, ArrRig, FakeArr, switches
@@ -321,7 +322,7 @@ async def test_a_dry_run_under_no_one_sends_nothing_and_says_what_a_search_would
     text, _, _ = await call(rig, tool, {**ONE[tool], "dry_run": True})
     assert apps[KIND[tool]].writes == []
     assert "Preview: nothing has been changed." in text
-    assert "will ask your indexers and can send what it picks" in text
+    assert "can download what it picks without asking again" in text
 
 
 @pytest.mark.parametrize("tool", SEARCHES)
@@ -447,8 +448,8 @@ def sentence(what: str, app: str, had: str) -> str:
     return {
         "file": file,
         "file unsaid": file,
-        "item unmonitored": f"It is not monitored; {app} searches anyway.",
-        "parent unmonitored": f"It is not monitored; {app} searches anyway.",
+        "item unmonitored": "It is not monitored.",
+        "parent unmonitored": "It is not monitored.",
         "not out": f"It is not out yet, {early}",
         "no date": f"{app} has no date for it, {early}",
         "queue partly": "MCParr couldn't read the whole queue.",
@@ -656,6 +657,56 @@ async def test_two_movies_that_are_masked_alike_are_not_asked_about(
     assert (person.asked, apps["radarr"].writes) == ([], [])
 
 
+def question_of(action: ActionSpec) -> str:
+    plan = Plan(
+        target=Target("episode:1:tvdb:2", "S01E01 Made-Up Part 1"),
+        changes=(Change("search_requested", False, True),),
+        facts={},
+    )
+    return build_prompt(instance=None, action=action, plan=plan, mask=lambda text: text)
+
+
+STATED: Final = "the app can search your indexers"
+
+
+def test_a_question_that_begins_by_saying_it_searches_says_it_once() -> None:
+    question = question_of(sonarr.SEARCH_EPISODE)
+    assert question.startswith("Search your indexers for <<")
+    assert question.count("your indexers") == 1
+    assert "It also means" not in question
+
+
+@pytest.mark.parametrize(
+    "words",
+    ["Start a search for", "Search your library for", "Ask for", None],
+    ids=["another verb", "another place", "says nothing", "no words of its own"],
+)
+def test_a_search_the_first_words_do_not_state_is_still_said(words: str | None) -> None:
+    phrase = None if words is None else (lambda _: words)
+    question = question_of(dataclasses.replace(sonarr.SEARCH_EPISODE, phrase=phrase))
+    assert f"It also means: {STATED}." in question
+
+
+def test_a_search_named_only_by_the_items_title_is_still_said() -> None:
+    action = dataclasses.replace(sonarr.SEARCH_EPISODE, phrase=lambda _: "Take")
+    plan = Plan(
+        target=Target("episode:1:tvdb:2", "Search your indexers "),
+        changes=(),
+        facts={},
+    )
+    question = build_prompt(instance=None, action=action, plan=plan, mask=lambda text: text)
+    assert f"It also means: {STATED}." in question
+
+
+def test_the_other_effects_of_a_search_are_still_said() -> None:
+    action = dataclasses.replace(
+        sonarr.SEARCH_EPISODE,
+        effects=frozenset({Effect.SEARCH, Effect.NOTIFY}),
+        audience=Audience.REQUESTER,
+    )
+    assert "It also means: people are told." in question_of(action)
+
+
 # --- the wait on each item ------------------------------------------------------------------------
 
 
@@ -797,7 +848,7 @@ async def test_a_finished_search_of_one_says_the_number_the_app_sent(
         "The change was made",
     ):
         assert claim not in answered(result)
-    assert "will ask your indexers" not in text
+    assert "can download what it picks" not in text
     end = rig.rows()[-1]
     assert (end["outcome"], said_so in str(end["detail"])) == ("applied", True)
     clean(rig, result, caplog)

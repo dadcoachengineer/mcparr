@@ -291,6 +291,9 @@ _EFFECT_WORDS: Final[Mapping[Effect, str]] = {
     Effect.LOST_WORK: "work in progress is lost",
     Effect.DATA_LOSS: "data can be lost for good",
 }
+# An effect that the question's first words state is not said a second time. It is known by those
+# words themselves, so that an action that words itself otherwise has the effect said.
+_STATED_BY_PHRASE: Final[Mapping[Effect, str]] = {Effect.SEARCH: "Search your indexers "}
 _AUDIENCE_WORDS: Final[Mapping[Audience, str]] = {
     Audience.REQUESTER: "the person who asked",
     Audience.ADMINS: "whoever the app's administrators set it to tell",
@@ -443,9 +446,10 @@ def build_prompt(
     else:
         title = shown("title", target.title, cap=most)
     identity = shown("id", target.identity, cap=most)
+    phrase = action.title + ":" if action.phrase is None else said(action.phrase(plan))
     parts = [
         _ASKS.format(
-            phrase=action.title + ":" if action.phrase is None else said(action.phrase(plan)),
+            phrase=phrase,
             title=title,
             app=app,
             instance="" if instance is None else f" ({_unbracketed(clean_text(instance))[:most]})",
@@ -486,6 +490,7 @@ def build_prompt(
         for effect, words in _EFFECT_WORDS.items()
         if effect in action.effects
         and not (effect is Effect.NOTIFY and action.meaning_names_audience)
+        and not (effect in _STATED_BY_PHRASE and f"{phrase} ".startswith(_STATED_BY_PHRASE[effect]))
     ]
     if effects:
         parts.append(_ALSO.format(effects="; ".join(effects)))

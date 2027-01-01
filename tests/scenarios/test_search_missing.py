@@ -137,5 +137,5 @@ async def test_a_missing_item_is_found_and_its_search_previewed(
         answer = await c.call({**arguments, "dry_run": True}, name=action.name)
     assert not answer["isError"], said(answer)
     assert "Preview: nothing has been changed." in said(answer)
-    assert "will ask your indexers" in said(answer)
+    assert "can download what it picks without asking again" in said(answer)
     assert {r.method for r in stack.sent} == {"GET"}
