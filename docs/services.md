@@ -796,7 +796,7 @@ and fails for a sentence of the text that is not in `notes`. (`stack_health`'s `
 
 A log (`docker_logs`) is cut from its old end, so its newest lines stay, and the line says that
 older lines are not shown. `stack_health` first shortens each app's own warnings (3, 1, then none,
-counted in `more`), then does not show instances that are well, then, only if there are more with a
+counted in `more`), then does not show instances that are well or disabled, then, only if there are more with a
 problem than fit, those with a problem, and names each in `not_shown_well` or
 `not_shown_with_problem`. The sentence then says to ask again with `instance` (one instance) or
 `kind`, which `stack_health` takes like the other tools do; an answer for one of them says so in its

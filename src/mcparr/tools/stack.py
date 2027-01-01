@@ -169,10 +169,10 @@ class Message(ToolItem):
 
 def _has_problem(item: InstanceHealth) -> bool:
     """An instance that is not well, or says it is not, or is not set up: the last to go from an
-    answer that is cut to fit (#532)."""
+    answer that is cut to fit (#532). A disabled one was switched off on purpose (#696)."""
     reported = item.reported
     return (
-        item.state not in {"ok", "file_source"}
+        item.state not in {"ok", "file_source", "disabled"}
         or bool(item.incomplete)
         or (reported is not None and (not reported.read or reported.warnings + reported.errors > 0))
     )
@@ -229,8 +229,9 @@ class StackHealth(ToolOutput):
     )
     not_shown_well: list[str] = Field(
         default_factory=list,
-        description="The instances that are well and are not shown, to keep the answer short "
-        "enough for a client, by kind and name. Those with a problem are left until last",
+        description="The instances that are well or disabled and are not shown, to keep the "
+        "answer short enough for a client, by kind and name. Those with a problem are left "
+        "until last",
     )
 
     def first(self, count: int) -> Self:
@@ -321,7 +322,15 @@ class StackHealth(ToolOutput):
                 or (i.reported.read and not i.reported.warnings + i.reported.errors)
             )
         )
-        head = f"{healthy} of {len(whole.instances)} instances healthy; "
+        # A disabled instance is not checked, so it is named beside the total, not in it (#696).
+        disabled = {f"{i.kind} {i.instance}" for i in whole.instances if i.state == "disabled"}
+        enabled = len(whole.instances) - len(disabled)
+        if disabled and not enabled:
+            none = "No" if self.only is None else "no"
+            head = f"{none} instances checked, {len(disabled)} disabled; "
+        else:
+            beside = f", {len(disabled)} disabled" if disabled else ""
+            head = f"{healthy} of {enabled} instances healthy{beside}; "
         if self.only is not None:
             head = f"Only {self.only} was asked for: {head}"
         if reporting:
@@ -365,7 +374,8 @@ class StackHealth(ToolOutput):
         if self.not_shown_with_problem:
             lines.append(f"not shown, with a problem: {', '.join(self.not_shown_with_problem)}")
         if self.not_shown_well:
-            lines.append(f"not shown, well: {', '.join(self.not_shown_well)}")
+            well = "well or disabled" if disabled.intersection(self.not_shown_well) else "well"
+            lines.append(f"not shown, {well}: {', '.join(self.not_shown_well)}")
         lines.extend(f"{m.severity}: {m.message}" for m in self.messages)
         return "\n".join(lines)
 

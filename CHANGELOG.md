@@ -3,6 +3,15 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
+## Unreleased
+
+**Fixed:**
+
+- `stack_health`'s first line no longer counts a disabled instance in the total: it reads
+  `2 of 2 instances healthy, 1 disabled`. In an answer cut to fit, a disabled instance is no longer
+  listed as one with a problem
+  ([#696](https://github.com/dadcoachengineer/mcparr/issues/696)).
+
 ## 0.9.0
 
 **Settings, Changes** is simpler: what is on now is at the top, and changes can turn themselves off
