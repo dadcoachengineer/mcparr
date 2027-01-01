@@ -9,7 +9,8 @@ import dataclasses
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import anyio
 import httpx
@@ -41,6 +42,7 @@ from mcparr.writes.elicit import (
     OWNER_MAY_LET_RUN,
 )
 from mcparr.writes.limits import held_back
+from mcparr.writes.preview import Call, Previews
 from mcparr.writes.settings import resolve
 from mcparr.writes.spec import ActionSpec, ActionSpecError, ExpectedRequest, Plan, person_reasons
 from mcparr.writes.token import fingerprint
@@ -587,6 +589,99 @@ async def test_the_way_out_says_what_the_owner_could_choose(
         text = asked_said(await s.ask(client))
         assert (OWNER_MAY_LET_RUN in text) is (way_out is not None)
         assert OWNER_MAY_DELEGATE not in text
+
+
+# --- how an unasked change can end ----------------------------------------------------------------
+
+
+async def test_a_failure_after_the_send_says_that_it_may_have_been_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("made up")
+
+    async with served(tmp_path, monkeypatch) as (s, client, _):
+        monkeypatch.setattr(confirm.Confirms, "_said", broken)
+        text = asked_said(await s.ask(client))
+        assert sent(s) == 1
+        assert "may have been made. Look in Sonarr and in the journal" in text
+        assert "same code" not in text
+
+
+async def test_a_failure_before_the_send_says_that_nothing_was_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("made up")
+
+    async with served(tmp_path, monkeypatch) as (s, client, _):
+        monkeypatch.setattr(confirm.Confirms, "_turn", broken)
+        text = asked_said(await s.ask(client))
+        assert sent(s) == 0
+        assert text.endswith("internal error. Nothing was sent.")
+        assert "earlier" not in text
+
+
+@pytest.mark.parametrize("may_have_sent", [False, True], ids=["before", "after"])
+async def test_a_cut_off_call_without_a_question_speaks_of_no_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, may_have_sent: bool
+) -> None:
+    rig = make_rig(tmp_path, monkeypatch, config=person_document(writes()), action=at_once())
+    assert rig.service.harness is not None
+    call = SimpleNamespace(
+        may_have_sent=lambda: may_have_sent,
+        person=False,
+        in_turn=False,
+        answers=False,
+        at_once=True,
+        action=at_once(),
+    )
+    reply = rig.service.harness.confirms.cut_off(cast("Call", call), stopping=False)
+    assert ("may have been made" in reply.text) is may_have_sent
+    assert ("Nothing was sent." in reply.text) is not may_have_sent
+    assert "code" not in reply.text
+    assert "earlier" not in reply.text
+
+
+async def test_a_limit_switched_off_while_it_is_under_way_asks_instead(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with served(tmp_path, monkeypatch) as (s, client, person):
+        issue = Previews.issue
+
+        def then_switched_off(previews: Previews, *args: Any, **kwargs: Any) -> Any:
+            made = issue(previews, *args, **kwargs)
+            off = writes(limits={"cooldown_minutes": "off"})
+            s.rig.reload(person_document(off))
+            return made
+
+        monkeypatch.setattr(Previews, "issue", then_switched_off)
+        text = asked_said(await s.ask(client))
+        assert confirm.NOW_ASK in text
+        assert "code" not in text
+        assert (person.asked, sent(s)) == ([], 0)
+
+
+async def test_a_call_that_took_too_long_says_to_call_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(confirm, "_expired", lambda *_, **__: True)
+    async with served(tmp_path, monkeypatch) as (s, client, _):
+        text = asked_said(await s.ask(client))
+        assert text.endswith(confirm.TOOK_TOO_LONG)
+        assert sent(s) == 0
+
+
+async def test_a_refusal_at_the_send_says_call_again_not_preview_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    why = "the journal was busy, so preview again"
+    monkeypatch.setattr(confirm.Confirms, "_why_not", lambda *_: why)
+    async with served(tmp_path, monkeypatch) as (s, client, _):
+        text = asked_said(await s.ask(client))
+        assert sent(s) == 0
+        assert "call again" in text
+        assert "preview again" not in text
 
 
 # --- dry runs -------------------------------------------------------------------------------------
