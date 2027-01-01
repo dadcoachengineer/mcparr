@@ -21,12 +21,11 @@ export const namesOf = (text: string): string[] => [
 ];
 
 // The fields of one instance's ties, each with the containers saved in it: a row for each media
-// server, and under the server "" the broken ties.
+// server, and under the server "" the broken ties. The last is there also with none, so that a
+// tie that breaks under the page is said as a change.
 export function mediaFields(one: ChangeContainers): [string, string, string[]][] {
   const rows: [string, string[]][] = one.media.map((row) => [row.name, row.containers]);
-  if (one.media_broken.length > 0) {
-    rows.push(["", one.media_broken]);
-  }
+  rows.push(["", one.media_broken]);
   return rows.map(([server, names]) => [
     `containers.${one.name}.media_servers.${server}`,
     server,
@@ -70,7 +69,20 @@ export function listName(field: string, containers: ChangeContainers[]): string 
   return `${CONTAINER_WORDS[third as ContainerList].label} on ${label}`;
 }
 
-export function listChanged(saved: string[], text: string): boolean {
+// The field of the broken ties. What is typed in it is the ties to clear, not those to keep: one
+// that broke under the page is then never taken out by a save that was made before it.
+const clears = (field: string): boolean => field.endsWith(".media_servers.");
+
+// What is typed in a field, as far as it still says something of what is saved.
+export function typedText(field: string, saved: string[], text: string): string {
+  return clears(field) ? namesOf(text).filter((name) => saved.includes(name)).join("\n") : text;
+}
+
+export function listEdited(field: string, saved: string[], text: string): boolean {
+  return clears(field) ? typedText(field, saved, text) !== "" : listChanged(saved, text);
+}
+
+function listChanged(saved: string[], text: string): boolean {
   return JSON.stringify(namesOf(text)) !== JSON.stringify(namesOf(saved.join("\n")));
 }
 
@@ -140,6 +152,9 @@ interface Told {
   notes?: string[] | undefined;
 }
 
+const nowSaved = (saved: string[]): string =>
+  `Changed. Now saved: ${saved.length === 0 ? "nothing" : saved.join(", ")}.`;
+
 function NameList(
   props: Told & {
     field: string;
@@ -156,9 +171,7 @@ function NameList(
   const text = edit.drafts[field] ?? saved.join("\n");
   const unsaved = edit.edited.includes(field);
   const refused = edit.refused?.field === field ? besideField(edit.refused.message) : null;
-  const moved = edit.moved.includes(field)
-    ? `Changed. Now saved: ${saved.length === 0 ? "nothing" : saved.join(", ")}.`
-    : null;
+  const moved = edit.moved.includes(field) ? nowSaved(saved) : null;
   const notes = [...(moved === null ? [] : [moved]), ...(props.notes ?? [])];
   const described = [
     `${id}-hint`,
@@ -470,11 +483,16 @@ function MediaTies(props: {
 }): ReactNode {
   const { one, edit } = props;
   const heading = useId();
-  const fields = mediaFields(one);
+  const fields = mediaFields(one).filter(
+    // Broken ties are shown where there are any, or were any until just now.
+    ([field, server, saved]) => server !== "" || saved.length > 0 || edit.moved.includes(field),
+  );
   if (fields.length === 0) {
     return null;
   }
-  const tied = fields.flatMap(([field, , saved]) => typed(edit, field, saved));
+  const tied = fields.flatMap(([field, server, saved]) =>
+    server === "" ? kept(edit, field, saved) : typed(edit, field, saved),
+  );
   // What the save lets MCParr restart without a look at a media server.
   const unchecked = (saved: string[]): string | undefined =>
     naming(
@@ -526,6 +544,10 @@ function MediaTies(props: {
   );
 }
 
+// The broken ties that are not to be cleared.
+const kept = (edit: ListEdit, field: string, saved: string[]): string[] =>
+  without(saved, namesOf(edit.drafts[field] ?? ""));
+
 // Ties to a server that is not there. Each can be cleared, which is saved with the rest.
 function BrokenTies(props: {
   field: string;
@@ -535,7 +557,8 @@ function BrokenTies(props: {
   warning: string | undefined;
 }): ReactNode {
   const { field, saved, edit } = props;
-  const names = typed(edit, field, saved);
+  const cleared = namesOf(edit.drafts[field] ?? "");
+  const names = without(saved, cleared);
   return (
     <div className="name-list">
       <div className="name-list-head">
@@ -554,12 +577,13 @@ function BrokenTies(props: {
             className="link-button"
             disabled={edit.disabled}
             aria-label={`Clear ${name}`}
-            onClick={() => edit.change(field, without(names, [name]).join("\n"))}
+            onClick={() => edit.change(field, [...cleared, name].join("\n"))}
           >
             Clear
           </button>
         </div>
       ))}
+      {edit.moved.includes(field) && <p className="opt-state moved">{nowSaved(saved)}</p>}
       <div aria-live="polite">
         {props.warning !== undefined && <p className="warn">{props.warning}</p>}
       </div>

@@ -2156,9 +2156,9 @@ def _session(d: Dialect, entry: Mapping[str, Any], playing: Mapping[str, Any]) -
 
 async def playing_count(d: Dialect, client: ServiceClient) -> int:
     """How many sessions play something, paused or not: those with a ``NowPlayingItem``. It
-    raises where an answer is not a list of sessions, each with that item, null or neither."""
-    answer = await get_json(client, "sessions")
-    rows = answer.get("Items") if isinstance(answer, dict) else answer
+    raises where an answer is not a list of sessions, each with that item, null or neither. An
+    envelope around the list is no such answer: an empty one would read as idle."""
+    rows = await get_json(client, "sessions")
     if not isinstance(rows, list) or not all(
         isinstance(row, dict)
         and any(key in row for key in _ROW_KEYS)

@@ -208,8 +208,9 @@ volume at `/config`.
 0.9.0 does not know [`media_servers`](changes.md#while-something-is-playing). While the key is in
 `config.yaml`, it starts, but **restarts nothing on that Docker instance**, and its Changes page
 says it cannot read those lists. Its Journal may show them as removed. Other Docker instances and
-other changes work. To keep restarts, remove `media_servers` (on the page, take the names out of
-**Container that runs …** and save, before you go back). 0.9.0 does not check for streams.
+other changes work. To keep restarts, remove `media_servers` before you go back: on the page, take
+the names out of every **Container that runs …**, press **Clear** for each container under **Tied
+to a missing server**, and save. 0.9.0 does not check for streams.
 
 ## Upgrading to 0.9.0, and going back
 
