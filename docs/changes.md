@@ -11,7 +11,7 @@ Restarting a download client does interrupt its downloads while it restarts.
 | Lidarr | [Whether albums are monitored, an artist's quality profile and tags](#sonarr-radarr-and-lidarr); [a search for albums](#searching-for-episodes-movies-and-albums). |
 | qBittorrent | [The category and the tags of a torrent](#a-torrents-category-and-tags). |
 | Docker | [A restart of a container you list](#restarting-a-container). |
-| Seerr | [A decline of a pending request](#declining-a-request). |
+| Seerr | [An approval](#approving-a-request) or [a decline](#declining-a-request) of a pending request. |
 
 - **Sonarr may download episodes of a series you monitor.** Monitoring a series does not touch
   which seasons or episodes are monitored.
@@ -141,6 +141,37 @@ What it does not cover:
 - Give Jellyfin and Emby an API key of the server (an administrator's): another token may be shown
   no one else's sessions, and an idle answer is then wrong.
 - If the instance's URL points at another server, MCParr can't tell.
+
+## Approving a request
+
+`seerr_approve_request` approves **pending** requests in Seerr, Overseerr or Jellyseerr, movies and
+shows together, 25 at most. Switch on **Approve a request** for your Seerr, as
+[above](#switching-it-on). The token needs the level **Read, write and search**, set under
+**Settings, Access**.
+
+- **Seerr sends each to Radarr or Sonarr,** which can search your indexers and download it. The
+  person who asked can be told. **MCParr can't undo it.**
+- **A show Sonarr already has** can also get a search for its missing episodes in other seasons.
+- **One question covers the whole call.** It names each request, with the seasons and an episode
+  count for a show. The count is your Sonarr's where exactly one Sonarr is set up and has the show
+  (not for 4K), else what Seerr lists, else not known.
+- **The title comes from Seerr's own lookup,** which asks TMDB (or the provider you set in Seerr
+  for shows). If it fails, you are still asked, with the TMDB id and a link.
+- **No one.** Under **Who confirms**, **No one** lets one request that is certainly a movie be
+  approved without a question, up to 20 an hour and 100 a day. A show, or more than one request,
+  still asks you.
+- **Each request is read again right before it is sent,** one at a time. One that changed since you
+  were asked is left out and named. If one is refused, unclear or does not read back as approved,
+  the rest are not sent. Nothing is sent twice.
+- **A change found as soon as you answer,** before anything is sent, refuses the whole call.
+- **Approved does not mean it arrived.** Seerr hands it to Radarr or Sonarr after it answers, and
+  MCParr does not check that it got there. An import list can add the same title to another app.
+- A request Seerr has no server for (its type, 4K or not) is not approved.
+- **Jellyseerr and Overseerr approve a request in any state,** so there MCParr's own look right
+  before the send is the only guard.
+
+More than 25 requests take more than one yes. Seerr refuses with HTTP 403 if its CSRF protection is
+on, or if the key may not manage requests.
 
 ## Declining a request
 
@@ -329,7 +360,8 @@ server, read MCParr's data folder or use your signed-in browser can get around a
 - Searches have their own numbers: 20 an hour and 100 a day for each token.
 - After a change, or a question that did not end in a yes, that series waits 10 minutes, even to
   undo the change. A torrent and a container wait the same way, for any change to them, and so do a
-  Seerr request, a movie, an artist and a new tag. For a search, each item it named waits by itself.
+  Seerr request, a movie, an artist and a new tag. For a search or an approval, each item it named
+  waits by itself, and each approval counts as one change toward the numbers above.
 - One change takes up to 25 episodes or albums. `writes.limits.bulk_max` in `config.yaml` lowers
   that.
 - Within an hour, three failures, three noes or three cancelled or unanswered questions pause changes

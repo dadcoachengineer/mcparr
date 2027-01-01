@@ -438,7 +438,9 @@ def build_prompt(
         del values[before:]
         return found
 
-    if len(plan.named) == 1 and not plan.items:
+    if plan.label is not None:
+        title = both(*plan.label)
+    elif len(plan.named) == 1 and not plan.items:
         title = both(*plan.named[0])
     else:
         title = shown("title", target.title, cap=most)
@@ -487,7 +489,7 @@ def build_prompt(
         if effect in action.effects
         and not (effect is Effect.NOTIFY and action.meaning_names_audience)
     ]
-    if effects:
+    if effects and not action.meaning_names_effects:
         parts.append(_ALSO.format(effects="; ".join(effects)))
     if Effect.NOTIFY in action.effects and not action.meaning_names_audience:
         told = _AUDIENCE_WORDS[action.audience] if action.audience is not None else None

@@ -193,6 +193,11 @@ class Plan:
     own name, MCParr's words between the two, and its parent's name (empty for none). Each name is
     masked and then cut by itself, so that a long parent's name cuts nothing off the item's: in
     the question, and in the list of items of a preview and an answer."""
+    label: tuple[str, str, str] | None = None
+    """How a change of one thing is named for people, as :attr:`named` does it: the thing's own
+    name, MCParr's words, and another name of the app's (or nothing). Where it is set, it is
+    shown in place of the target's title. It is not a part of what a later plan must find
+    unchanged, so a name that could not be read the second time asks nobody twice."""
     before_send: tuple[str, ...] = ()
     """Sentences of MCParr's own that hold before the send and may not after it (how many other
     tags stay): the preview and the question say them, no later answer and no row of the journal
@@ -226,6 +231,12 @@ class Plan:
             for one in self.named
         ):
             raise TypeError("a plan's named things are triples of texts")
+        if self.label is not None and not (
+            type(self.label) is tuple
+            and len(self.label) == 3
+            and all(type(text) is str for text in self.label)
+        ):
+            raise TypeError("a plan's label is a triple of texts")
         if self.raw is not None and not isinstance(self.raw, Raw):
             raise TypeError("a plan's raw object is wrapped in Raw")
         if self.no_change and self.changes:
@@ -394,6 +405,14 @@ class PlanContext(Protocol):
         """Which containers of ``instance`` the owner lets an action restart."""
         ...
 
+    def other_instances(self, kind: str) -> list[str]:
+        """The enabled instances of another kind that the action's ``other_reads`` names."""
+        ...
+
+    def other_client(self, instance: str) -> ServiceClient:
+        """A guarded client of one of :meth:`other_instances`, with that kind's reads alone."""
+        ...
+
     def media_server(self, container: str) -> MediaServer:
         """The media server the owner tied ``container`` to, on the previewed instance: the
         owner's tie alone says which. Its client holds the action's ``media_reads`` of its kind
@@ -415,6 +434,23 @@ type ExpectedFn = Callable[[Plan], ExpectedRequest]
 type MeaningFn = Callable[[Plan], str]
 # What a field of a change is called: a name of MCParr's own.
 FIELD_NAME: Final = re.compile(r"[A-Za-z][A-Za-z0-9_.]{0,63}")
+
+
+@dataclass(frozen=True, kw_only=True)
+class SendsEach:
+    """For an action whose one change takes several requests, one for each thing, sent in order
+    after one yes. Each goes by a client of its own, pinned to its own request, with a row of the
+    journal of its own. The first that does not end as planned stops the rest; nothing is sent
+    twice."""
+
+    split: Callable[[Plan], tuple[Plan, ...]]
+    """The plan of each thing of a plan of several, in the order they are sent. ``expected`` and
+    ``apply`` are given one of these, never the plan of several."""
+    skips: frozenset[str]
+    """The refusal codes of ``apply`` that say this one thing is no longer as it was asked about:
+    it is left unsent and named, and the next one goes on."""
+    done: str
+    """What a thing is once its request ended as planned, MCParr's word: "approved"."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -483,6 +519,9 @@ class ActionSpec:
     """What the action makes of an allowed tag before it compares it, where that is not the tag as
     written."""
     meaning_names_audience: bool = False
+    meaning_names_effects: bool = False
+    """``meaning`` says what follows from the change, so the question lists no effects after it."""
+    sends_each: SendsEach | None = None
     items_capped: bool = False
     """The plan's ``items`` are the things the change changes (episodes, albums), so the owner's
     ``limits.bulk_max`` caps their number. False where they only describe one thing."""
@@ -492,6 +531,9 @@ class ActionSpec:
     media_reads: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     """The reads of the media server the owner tied a container to: GET rules by the server's
     kind. The plan reaches them by ``PlanContext.media_server`` alone."""
+    other_reads: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    """The reads of another kind of app that the plan makes: GET rules by the kind. The plan
+    reaches them by ``PlanContext.other_instances`` and ``other_client`` alone."""
     input_schema: Mapping[str, Any] = field(init=False, repr=False)
 
     @property
@@ -571,11 +613,18 @@ class ActionSpec:
             type(name) is str for name in self.plan_reads
         ):
             self._refuse("plan_reads is a tuple of rule names")
-        if not isinstance(self.media_reads, Mapping) or not all(
-            type(kind) is str and type(names) is tuple and all(type(n) is str for n in names)
-            for kind, names in self.media_reads.items()
+        for reads in (self.media_reads, self.other_reads):
+            if not isinstance(reads, Mapping) or not all(
+                type(kind) is str and type(names) is tuple and all(type(n) is str for n in names)
+                for kind, names in reads.items()
+            ):
+                self._refuse("media_reads and other_reads are tuples of rule names, by kind")
+        if type(self.meaning_names_effects) is not bool:
+            self._refuse("meaning_names_effects is true or false")
+        if self.sends_each is not None and (
+            self.confirmed_by is not Confirmer.PERSON or not self.items_capped
         ):
-            self._refuse("media_reads is tuples of rule names, by kind")
+            self._refuse("sends_each needs a person for a list, and items_capped")
         if type(self.write_rules) is not tuple:
             self._refuse("write_rules is a tuple")
 

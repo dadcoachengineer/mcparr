@@ -164,8 +164,14 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         ("GET", "/api/v1/request/count", (), ()),
         ("GET", "/api/v1/request", (), ("filter", "mediaType", "requestedBy", "skip", "take")),
         ("GET", "/api/v1/user", (), ("skip", "take")),
-        # For seerr_decline_request: one stored request, which asks TMDB nothing.
+        # For the two changes: one stored request, which asks TMDB nothing.
         ("GET", "/api/v1/request/{id:int}", (), ()),
+        # For seerr_approve_request alone: the stored servers, and one title by its id, which
+        # Seerr asks TMDB for (PRD rule R1's named exception).
+        ("GET", "/api/v1/settings/radarr", (), ()),
+        ("GET", "/api/v1/settings/sonarr", (), ()),
+        ("GET", "/api/v1/movie/{id:int}", (), ()),
+        ("GET", "/api/v1/tv/{id:int}", (), ()),
     }
 
 
@@ -176,8 +182,12 @@ def test_the_request_list_is_exactly_these_reads() -> None:
         "/api/v1/status?checkUpdateAvailable=false",
         "/api/v1/search?query=x",  # TMDB
         "/api/v1/discover/movies",
-        "/api/v1/movie/603",
-        "/api/v1/tv/1399",
+        "/api/v1/movie/603?language=en",
+        "/api/v1/movie/603/recommendations",
+        "/api/v1/tv/1399/season/1",
+        "/api/v1/tv/abc",
+        "/api/v1/settings/radarr/0",
+        "/api/v1/settings/sonarr?x=1",
         "/api/v1/person/1",
         "/api/v1/collection/1",
         "/api/v1/regions",

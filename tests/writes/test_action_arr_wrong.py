@@ -956,6 +956,7 @@ CAPPED = {
     "sonarr_search_episode": True,
     "radarr_search_movie": True,
     "lidarr_search_album": True,
+    "seerr_approve_request": True,
 }
 
 

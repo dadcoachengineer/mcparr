@@ -98,6 +98,8 @@ OWNER_SENTENCES: Final[Mapping[str, str]] = {
     "Settings, Changes (or config.yaml); other tools may act on a tag.",
     "seerr_decline_request": "Declines one pending request; the person who asked, and Seerr's "
     "notification channels, can be told, and MCParr can't undo it.",
+    "seerr_approve_request": "Approves pending requests; Radarr or Sonarr can then search your "
+    "indexers and download, the person who asked can be told, and MCParr can't undo it.",
     "sonarr_set_episodes_monitored": "Monitors or unmonitors episodes of a series; Sonarr's "
     "automatic checks can then download the monitored ones.",
     "sonarr_set_quality_profile": "Sets a series' quality profile; Sonarr can then download "
@@ -483,7 +485,10 @@ def _no_one(action: ActionSpec, settings: WriteSettings) -> dict[str, Any]:
     if caps.per_day is not None:
         line = f"{line}, {caps.per_day} a day"
     line = f"{line}."
-    if PersonReason.MANY in action.may_ask:
+    if PersonReason.SHOW in action.may_ask:
+        line = f"No question for one movie,{line.removeprefix('No question,')}"
+        line = f"{line} Asks me for shows, or more than one."
+    elif PersonReason.MANY in action.may_ask:
         line = f"{line} Asks me for more than one."
     return {"asks": False, "line": line}
 

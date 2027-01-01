@@ -505,9 +505,9 @@ def build_action_registry(
     rules = {name: kind.rule_names for name, kind in kinds.items()}
     actions = shipped.ACTIONS if writes_enabled else ()
     built = ActionRegistry.build(actions, rules, read_tools)
-    # What an action reads of a tied media server is a GET.
+    # What an action reads of a tied media server, or of another kind of app, is a GET.
     for action in actions:
-        for name, reads in action.media_reads.items():
+        for name, reads in (*action.media_reads.items(), *action.other_reads.items()):
             listed = kinds[name].request_list if name in kinds else None
             if listed is not None and any(listed.rule(one).method != "GET" for one in reads):
                 raise RegistryError(f"{action.name}: reads {name} by more than GET")
@@ -1629,9 +1629,13 @@ class McpService:
         instance: str,
         credentials: dict[str, str],
     ) -> ToolContext:
-        """What a plan reads with: ``action``'s ``plan_reads`` and ``media_reads`` and nothing
-        else, with the credentials already read for ``instance``. Making it touches no disk."""
-        allowed = {kind: frozenset(names) for kind, names in action.media_reads.items()}
+        """What a plan reads with: ``action``'s ``plan_reads``, ``media_reads`` and
+        ``other_reads`` and nothing else, with the credentials already read for ``instance``.
+        Making it touches no disk."""
+        allowed = {
+            kind: frozenset(names)
+            for kind, names in {**action.media_reads, **action.other_reads}.items()
+        }
         allowed[action.service] = frozenset(action.plan_reads)
         return _Context(
             runtime,

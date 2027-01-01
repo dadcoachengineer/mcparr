@@ -128,6 +128,13 @@ Each must be proven by a test.
   - Restarting a container: the app does what it does at startup, such as contacting trackers or
     indexers or scanning its library.
   - Declining a request: Seerr asks TMDB for the title, to write its message.
+  - Approving a request: Seerr asks TMDB, and sends it to Sonarr or Radarr, which may search your
+    indexers and download. Approving a show Sonarr has can make it search the series' missing
+    episodes of other seasons.
+  - The preview of an approval: for the title and the episode count of each request it names, and of
+    no other, MCParr sends Seerr's `GET /api/v1/movie/{id}` or `GET /api/v1/tv/{id}`, which ask
+    TMDB. Only a GET, pinned to those two paths, from that action alone: no read tool can send one
+    (`tests/writes/test_action_seerr_approve.py`).
   - Searching for episodes, movies or albums you name: the app searches your indexers and may
     download what it finds. One command, `EpisodeSearch`, `MoviesSearch` or `AlbumSearch`, whose
     name is pinned and whose ids are those of the items read; no library, season, series or artist
@@ -198,6 +205,9 @@ Each must be proven by a test.
   - Docker: restart a container the owner listed.
   - Seerr: decline a pending request. A person always confirms it, since it tells whoever asked. A
     synced watchlist may request the title again.
+  - Seerr: approve a pending movie or show request, 25 at most in one call, one fixed request for
+    each. A person confirms, unless you chose **No one** and the call is one movie. The token needs
+    the level Read, write and search.
 
   Each is off by default. The main switch, **Allow changes**, can have a time limit: 1, 4 or 24 hours chosen on the
   page, or a time written in `config.yaml`; without one it is on until you turn it off. When the time
@@ -206,7 +216,7 @@ Each must be proven by a test.
   confirms every time. Any other change: MCParr asks you, unless you let the assistant confirm. A new install
   asks you for everything. MCParr asks at most once for one call. A search for one episode, movie or
   album: MCParr asks you, unless you let it run without asking (**No one**), which needs an hourly
-  limit and a wait between repeats. Its answer then says what the question would have. Each change is sent at most once and recorded. Each sends one
+  limit and a wait between repeats. Its answer then says what the question would have. Approving one movie request is the same. Approving a show, which can make Sonarr search the series' other missing episodes, or more than one request, always asks a person, with the episode count of each show or that it is not known. Each change is sent at most once and recorded. Each sends one
   fixed request of its own; the request lists in R1 are for reading. MCParr makes no other change to an app.
   Sonarr, Radarr and Lidarr may download things, or drop or unmatch a queued download, because of a change,
   and other tools may act on a torrent's category or tags.

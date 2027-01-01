@@ -296,5 +296,6 @@ def test_no_other_action_says_anything_before_its_send() -> None:
     folder = Path(arr_editor.__file__).parent
     saying = {one.name for one in folder.glob("*.py") if "before_send=" in one.read_text()}
     # docker.py says one fixed sentence, about the media server a container is tied to, and
-    # arr_search.py fixed sentences of its own with the app's name.
-    assert saying == {"arr_editor.py", "arr_search.py", "docker.py"}
+    # arr_search.py fixed sentences of its own with the app's name. seerr_approve.py says
+    # counts, fixed sentences, the app's name and a link made from a TMDB id.
+    assert saying == {"arr_editor.py", "arr_search.py", "docker.py", "seerr_approve.py"}

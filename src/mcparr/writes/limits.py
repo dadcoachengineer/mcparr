@@ -93,6 +93,9 @@ class Reason(Enum):
     NO_FORM = "no_form"
     PROMPT_FATIGUE = "prompt_fatigue"
     VOIDED = "voided"
+    UNSENT = "voided; not sent"
+    """One of several requests of a change that was left unsent. It counts for nothing and
+    pauses nothing."""
     """A question that no answer could send any longer: the settings were reloaded, or the
     token's level changed. Nothing failed, so it counts neither as a failure of the tool nor
     toward a target's cooldown. The question itself still counts against the prompt limit."""
@@ -374,6 +377,8 @@ class Subject:
     """The target's stable identity, once a plan has it."""
     parts: tuple[str, ...] = ()
     """The identity of each thing the change takes, as :attr:`~mcparr.writes.spec.Plan.parts`."""
+    sends: int = 1
+    """The requests that have to fit the caps: all of them, before the first of several."""
 
     @property
     def references(self) -> frozenset[str]:
@@ -868,8 +873,8 @@ class Limits:
             if restored is not None:
                 return Refusal(Limit.RESTORED, restored)
             ages = [age for age in sent if age < window]
-            if len(ages) >= cap:
-                return Refusal(limit, _free_in(ages, cap, window))
+            if len(ages) + subject.sends > cap:
+                return Refusal(limit, _free_in(ages, cap - subject.sends + 1, window))
         return self._breaker(rows, settings, subject) or self._cooldown(rows, settings, subject)
 
     def _cooldown(

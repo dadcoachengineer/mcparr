@@ -278,6 +278,12 @@ def sentinel_plans(name: str) -> list[Plan]:
         for how, old, new in (("add", (), (SENTINEL,)), ("remove", (SENTINEL,), ())):
             facts = {"hash": HEX[:40], "change": how, "tags": old}
             made.append((target, Change("tags", old, new), facts))
+    elif name == "seerr_approve_request":
+        for value in (SENTINEL, True, False, None):
+            facts = {"type": value, "prevent_search": value}
+            made.append((target, Change("approved", False, True), facts))
+        each = ({"type": SENTINEL, "prevent_search": False},) * 2
+        made.append((target, Change("approved", False, True), {"each": each}))
     else:
         for value in (SENTINEL, True, False, None):
             for after in (SENTINEL, False):

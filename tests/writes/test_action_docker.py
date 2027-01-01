@@ -174,6 +174,12 @@ class Context:
     def media_server(self, container: str) -> MediaServer:
         return MediaServer()
 
+    def other_instances(self, kind: str) -> list[str]:
+        return []
+
+    def other_client(self, instance: str) -> ServiceClient:
+        raise AssertionError("this action reads no other app")
+
     def writer(self, instance: str) -> WriteSender:
         assert self.sender is not None
         return self.sender

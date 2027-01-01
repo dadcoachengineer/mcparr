@@ -21,6 +21,7 @@ const NOTES: Record<string, string> = {
   voided:
     "No longer valid: the settings or the token's level changed, or the time limit was reached.",
   "voided; playing": "Not sent: its media server was playing.",
+  "voided; not sent": "Not sent: an earlier one of the same question stopped it.",
   "gate; late answer": "It came after the question had closed.",
   // Why a target was paused, after the limit's name.
   "the last question about it ended in a no": "The last question about it ended in a no.",
@@ -170,8 +171,8 @@ export function noteWords(note: string): string {
     parts.splice(0, 2, LATE);
   } else if (parts[0] === "limit" && parts[1] !== undefined && parts[1] !== "held_value_removed") {
     parts.splice(0, 2, `Refused by a limit: ${parts[1]}.`);
-  } else if (parts[0] === "voided" && parts[1] === "playing") {
-    parts.splice(0, 2, "voided; playing");
+  } else if (parts[0] === "voided" && (parts[1] === "playing" || parts[1] === "not sent")) {
+    parts.splice(0, 2, `voided; ${parts[1]}`);
   }
   return parts
     .map((part) => partWords(part) ?? part)

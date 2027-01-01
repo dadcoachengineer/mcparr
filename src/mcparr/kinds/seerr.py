@@ -34,9 +34,15 @@ user Seerr marks as local, and the answer says that it comes from MCParr's setti
 account of any app has cannot be told apart without asking another app, which no tool does.
 
 - ``GET /api/v1/request/{id}`` reads one stored request, with no TMDB call. No read tool sends
-  it: it is what ``seerr_decline_request`` (:mod:`mcparr.writes.actions.seerr`) reads.
+  it: the actions of :mod:`mcparr.writes.actions.seerr` read it.
+- ``GET /api/v1/settings/radarr`` and ``/sonarr`` (the approval alone) give Seerr's stored
+  servers, their API keys among the fields.
+- ``GET /api/v1/movie/{id}`` and ``/tv/{id}`` make Seerr ask TMDB. The approval alone sends them,
+  for the title and the episode count of the one request it asks about (PRD rule R1 names this
+  exception). No read tool holds either rule.
 
-No search, discovery, movie, TV or media endpoint is used: those can look titles up at TMDB. A
+No other search, discovery, movie, TV or media endpoint is used, and no read tool uses any: those
+can look titles up at TMDB. To a read tool a
 request's title comes from stored data only: the title Sonarr or Radarr holds for its TVDB or TMDB
 id, read from each enabled instance's library (PRD section 5).
 """
@@ -178,8 +184,14 @@ REQUESTS: Final = RequestList(
             free_query=frozenset({"skip", "take", "filter", "mediaType", "requestedBy"}),
         ),
         RequestRule("users", "GET", "/api/v1/user", free_query=frozenset({"skip", "take"})),
-        # One stored request: what seerr_decline_request reads. It asks TMDB nothing.
+        # One stored request: what the actions read. It asks TMDB nothing.
         RequestRule("request", "GET", "/api/v1/request/{id:int}"),
+        # Read by seerr_approve_request alone. The first two return stored settings; the last two
+        # make Seerr ask TMDB, and are the exception PRD rule R1 names.
+        RequestRule("radarr_servers", "GET", "/api/v1/settings/radarr"),
+        RequestRule("sonarr_servers", "GET", "/api/v1/settings/sonarr"),
+        RequestRule("movie_details", "GET", "/api/v1/movie/{id:int}"),
+        RequestRule("show_details", "GET", "/api/v1/tv/{id:int}"),
     ),
 )
 

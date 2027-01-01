@@ -257,6 +257,8 @@ class Call:
     """The change goes out in this call without a question, as the owner set."""
     journaled: bool = False
     """The journal has the row for this call's use of its code."""
+    so_far: str | None = field(default=None, repr=False)
+    """What came of each request of a change that takes several, for a call that is cut off."""
     journal_busy: bool = False
     """The gate could not get the journal's lock, so no row about the refusal is waited for."""
     may_have_sent: Callable[[], bool] = lambda: False
@@ -384,7 +386,10 @@ class PlanContext:
         *,
         instances: Iterable[Instance] = (),
         media_kinds: Collection[str] = (),
+        other_kinds: Collection[str] = (),
     ) -> None:
+        # The enabled instances of the other kinds the action reads, by name.
+        self._other = {i.name: i.kind for i in instances if i.enabled and i.kind in other_kinds}
         # The configured instances of the kinds whose tied server the action may read.
         self._media = {i.name: i for i in instances if i.kind in media_kinds}
         self._named = named
@@ -408,6 +413,16 @@ class PlanContext:
 
     def client(self, instance: str) -> ServiceClient:
         self._only(instance)
+        client = self._inner.client(instance)
+        self.clients.append(client)
+        return client
+
+    def other_instances(self, kind: str) -> list[str]:
+        return [name for name, found in self._other.items() if found == kind]
+
+    def other_client(self, instance: str) -> ServiceClient:
+        if instance not in self._other:
+            raise ToolError("this action reads no such instance")
         client = self._inner.client(instance)
         self.clients.append(client)
         return client
@@ -600,7 +615,8 @@ class Previews:
         if confirmer is Confirmer.PERSON:
             self._askable(call, gate, dry_run=dry_run, plan=plan)
         identity = plan.target.identity
-        await self._guard_request(call, gate, plan, state)
+        for one in each_of(call.action, plan):
+            await self._guard_request(call, gate, one, state)
         await self.limit(
             call,
             gate,
@@ -612,6 +628,7 @@ class Previews:
                 action_class=call.action.cls,
                 identity=identity,
                 parts=plan.parts,
+                sends=len(each_of(call.action, plan)),
             ),
             plan=plan,
             state=state,
@@ -826,6 +843,7 @@ class Previews:
             attempt=attempt,
             identity=plan.target.identity,
             parts=plan.parts,
+            sends=len(each_of(call.action, plan)),
         )
 
     # --- limits and the journal ------------------------------------------------------------------
@@ -935,7 +953,7 @@ class Previews:
         if plan is not None and instance is not None:
             reference = target_reference(instance, plan.target.identity)
             # The journal masks it and withholds a value MCParr holds.
-            target = plan.target.title
+            target = journal_target(plan)
         entry = self.without_replaced(
             call,
             Entry(
@@ -1082,6 +1100,7 @@ class Previews:
             action.owner_settings,
             instances=gate.runtime.config.instances,
             media_kinds=action.media_reads,
+            other_kinds=action.other_reads,
         )
         try:
             plan = None
@@ -1255,17 +1274,21 @@ class Previews:
         refuses the change; or, where the plan names each one's two parts apart, each part masked
         and then cut by itself."""
 
-        def shown(part: str, value: str, most: int) -> str:
-            return app_text(service, part, value, max_length=most) or "(no title)"
-
         if len(plan.named) != len(plan.items):
-            return [shown("item", item, MAX_ANSWER_BYTES) for item in plan.items]
-        return [
-            shown("item", name, MAX_ITEM_CHARS)
-            + between
-            + (shown("parent", parent, MAX_PARENT_CHARS) if parent else "")
-            for name, between, parent in plan.named
-        ]
+            return [
+                app_text(service, "item", item, max_length=MAX_ANSWER_BYTES) or "(no title)"
+                for item in plan.items
+            ]
+        return [self._named(service, "item", one) for one in plan.named]
+
+    def _named(self, service: str, part: str, named: tuple[str, str, str]) -> str:
+        """A name with its parent's, each masked and then cut by itself."""
+        name, between, parent = named
+        said = app_text(service, part, name, max_length=MAX_ITEM_CHARS) or "(no title)"
+        if parent:
+            found = app_text(service, "parent", parent, max_length=MAX_PARENT_CHARS)
+            return said + between + (found or "(no title)")
+        return said + between
 
     def _words(self, action: ActionSpec, sentence: str) -> str:
         """A sentence of the action's (its meaning, one of ``before_send``), masked: without the
@@ -1300,6 +1323,8 @@ class Previews:
                 for change in plan.changes
             ]
             items = self._items(action.service, plan)
+            if plan.label is not None:
+                title = self._named(action.service, "title", plan.label)
             means = (
                 self._words(action, action.meaning(plan))
                 if meaning and action.meaning is not None and changes
@@ -1413,6 +1438,23 @@ class Described:
         """What a structured answer holds only where there is something to say."""
         found = {"items": self.items, "person_needed": self.person_needed}
         return {key: value for key, value in found.items() if value}
+
+
+def each_of(action: ActionSpec, plan: Plan) -> tuple[Plan, ...]:
+    """The plans that are sent for ``plan``, one request each: itself, or one for each thing of
+    an action that sends each by itself."""
+    if action.sends_each is None or len(plan.parts) <= 1:
+        return (plan,)
+    return action.sends_each.split(plan)
+
+
+def journal_target(plan: Plan) -> str:
+    """What a row of the journal calls the target: its title, after the app's name for it."""
+    if plan.label is None:
+        return plan.target.title
+    if plan.target.title.endswith(plan.label[0]):
+        return plan.target.title
+    return f"{plan.label[0]}: {plan.target.title}"
 
 
 def plan_words(plan: Plan) -> str:

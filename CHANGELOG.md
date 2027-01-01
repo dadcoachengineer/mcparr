@@ -7,6 +7,9 @@ heading to the next, as the notes of that version's GitHub Release.
 
 **Added:**
 
+- **Approve requests** in Seerr, Overseerr and Jellyseerr, up to 25 in one call with one question,
+  off until you switch it on. Where you choose **No one**, one movie runs without a question; a
+  show, or more than one, still asks you ([changes](docs/changes.md#approving-a-request)).
 - **Search for episodes, movies and albums** in Sonarr, Radarr and Lidarr, up to 25 you name, off
   until you switch it on. Never a season, series or library search. It asks you, or, where you
   choose **No one** for it, runs one item without a question, up to 20 an hour and 100 a day
