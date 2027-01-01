@@ -3,7 +3,22 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.9.0
+
+**Settings, Changes** is simpler: what is on now is at the top, and changes can turn themselves off
+after a while. Nothing changes in which changes MCParr can make, when it asks you, or what it sends
+to your apps.
+
+**Upgrading from 0.8.1:**
+
+- Change the image tag from `0.8` to `0.9` and recreate the container, or upgrade the PyPI install
+  and restart it. Upgrade every MCParr that shares a data folder together.
+- The changes you switched on stay on, with no time limit until you choose one. Every token keeps
+  its level.
+- The data folder stays as it is, so you can
+  [go back to 0.8.1](https://github.com/dadcoachengineer/mcparr/blob/v0.9.0/docs/install.md#upgrading-to-090-and-going-back).
+  If you set a time limit, first press **Turn everything off**, or remove the `enabled_until` line
+  from `config.yaml` where that button is greyed out.
 
 **Added:**
 
@@ -12,12 +27,12 @@ heading to the next, as the notes of that version's GitHub Release.
   confirms each, and its tags or containers. Protected tags and limits are under **Advanced**.
 - **Allow changes** can turn itself off after 1, 4 or 24 hours, or stay on until you turn it off.
   The page offers 1 hour first. MCParr 0.8.1 switches nothing on while a time limit is set
-  ([changes](docs/changes.md#a-time-limit)).
+  ([changes](https://github.com/dadcoachengineer/mcparr/blob/v0.9.0/docs/changes.md#a-time-limit)).
 - **Make a token** has a **Level** field. **Read only** stays the default.
 - Where changes are on but your assistant is offered no tool for them, `stack_health` now says why:
   the token's level, the `default` token, or stdio
   ([#680](https://github.com/dadcoachengineer/mcparr/issues/680)).
-- While changes are on, every page says so in one line that leads to **Settings, Changes**.
+- While changes are on, every other page says so in one line that leads to **Settings, Changes**.
 
 **Changed:**
 
