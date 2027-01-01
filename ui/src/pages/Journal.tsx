@@ -20,7 +20,7 @@ import { ErrorNote, PageToolbar } from "../components/Layout";
 import { TIER_NAMES, TIERS } from "../token";
 import { CONTAINER_WORDS, TAG_WORDS } from "./ChangeLists";
 import { classWords, limitWords } from "./Changes";
-import { changeWords, noteWords } from "./journalWords";
+import { changeWords, isLateAnswer, noteWords } from "./journalWords";
 
 // The journal: every change sent to an app, refused or asked about, and every change of what may
 // be changed, newest first. A change is one entry that opens to its steps. Its texts were masked
@@ -114,12 +114,16 @@ const FILE_LIMITS: Record<string, string> = {
   min_person_ms: "Quickest yes that counts, in milliseconds",
 };
 
-const WHO: Record<string, string> = { person: "A person", model: "The assistant" };
+const WHO: Record<string, string> = { person: "Me", model: "The assistant" };
 
 // An object's own entry, so that a name such as "constructor" finds nothing inherited.
 function own<T>(of: Record<string, T>, key: string): T | undefined {
   return Object.hasOwn(of, key) ? of[key] : undefined;
 }
+
+// What a setting's name is said with: the instances' friendly names, what the Changes page calls
+// each instance, and its changes.
+type Said = Pick<Read, "labels" | "names" | "actions">;
 
 // An instance's friendly name, else its own name.
 const labelOf = (labels: Record<string, string>, name: string): string =>
@@ -128,10 +132,8 @@ const labelOf = (labels: Record<string, string>, name: string): string =>
 // A setting's name in the words of the Changes page, and what it is where the journal says it
 // is not set: only what differs from the default is stored, so a switch that is "not set" is off
 // and a number that is "not set" is the default. A key this page has no words for stays.
-function settingWords(
-  key: string,
-  labels: Record<string, string>,
-): readonly [string, string | null] {
+function settingWords(key: string, said: Said): readonly [string, string | null] {
+  const { labels } = said;
   if (key === "writes.enabled") {
     return ["Allow changes", "off"];
   }
@@ -141,16 +143,19 @@ function settingWords(
   const action = ACTION_KEY.exec(key);
   if (action !== null) {
     const [, instance = "", name = ""] = action;
-    return [`${labelOf(labels, instance)}, ${name}`, "off"];
+    return [`${labelOf(said.names, instance)}, ${own(said.actions, name)?.title ?? name}`, "off"];
   }
   const cls = CLASS_KEY.exec(key);
   if (cls !== null) {
     const [, instance = "", kind = ""] = cls;
-    return [`${labelOf(labels, instance)}, ${classWords(kind)[0].toLowerCase()}`, "off"];
+    return [`${labelOf(said.names, instance)}, ${classWords(kind)[0].toLowerCase()}`, "off"];
   }
   const confirmer = CONFIRMER_KEY.exec(key);
   if (confirmer !== null) {
-    return [`Who confirms, ${confirmer[1]}`, WHO["person"] ?? null];
+    const name = confirmer[1] ?? "";
+    const action = own(said.actions, name);
+    const what = action === undefined ? name : `${action.title} (${action.app})`;
+    return [`Who confirms, ${what}`, WHO["person"] ?? null];
   }
   const tags = TAGS_KEY.exec(key);
   if (tags !== null) {
@@ -191,9 +196,36 @@ const levelName = (id: string): string => {
 // A change of a token's level: "level read -> local (token desk)".
 const LEVEL = /^(.*\blevel )(.+?) -> (\S+)( was not made)?( \(token [^)]+\))$/;
 
+// Where a setting went, with "not set" as the off it is for a switch.
+const wentTo = (part: string): string =>
+  (part.split(" -> ")[1] ?? "").replace("not set", "off");
+
+// The Changes page writes a kind's switch along with a change's own (changeSwitches.ts): such a
+// row says nothing more. One written alone, or by hand in config.yaml, is shown.
+function alongside(part: string, parts: string[], said: Said): boolean {
+  const cls = CLASS_KEY.exec(part.slice(0, part.indexOf(": ")));
+  if (cls === null) {
+    return false;
+  }
+  const [, instance, kind] = cls;
+  return parts.some((other) => {
+    const action = ACTION_KEY.exec(other.slice(0, other.indexOf(": ")));
+    return (
+      action !== null &&
+      action[1] === instance &&
+      own(said.actions, action[2] ?? "")?.class === kind &&
+      wentTo(other) === wentTo(part)
+    );
+  });
+}
+
 // A change of settings, one setting a line.
-function settingLines(plan: string, labels: Record<string, string>): string[] {
-  return plan.split("; ").flatMap((part) => {
+function settingLines(plan: string, saved: boolean, said: Said): string[] {
+  const parts = plan.split("; ");
+  return parts.flatMap((part) => {
+    if (saved && alongside(part, parts, said)) {
+      return [];
+    }
     const level = LEVEL.exec(part);
     if (level !== null) {
       const [, lead = "", from = "", to = "", undone = "", token = ""] = level;
@@ -215,7 +247,7 @@ function settingLines(plan: string, labels: Record<string, string>): string[] {
     if (key === "writes.enabled" && values[1] === "off at its time limit") {
       return ["Allow changes turned off at its time limit"];
     }
-    const [words, unset] = settingWords(key, labels);
+    const [words, unset] = settingWords(key, said);
     const who = CONFIRMER_KEY.test(key);
     const shown = values.map((value) =>
       value === "not set" ? (unset ?? value) : who ? (own(WHO, value) ?? value) : value,
@@ -224,11 +256,11 @@ function settingLines(plan: string, labels: Record<string, string>): string[] {
   });
 }
 
-const planLines = (step: JournalStep, labels: Record<string, string>): string[] =>
+const planLines = (step: JournalStep, said: Said): string[] =>
   step.plan === null
     ? []
     : step.event === "config"
-      ? settingLines(step.plan, labels)
+      ? settingLines(step.plan, step.detail?.startsWith("source: web") === true, said)
       : [changeWords(step.plan)];
 
 const eventName = (event: string): string => EVENT_NAMES[event] ?? event;
@@ -246,7 +278,8 @@ function ending(entry: JournalEntry): { text: string; tone: string } | null {
     const tone = last.outcome.startsWith("applied") ? "outcome outcome-ok" : "outcome outcome-bad";
     return { text, tone };
   }
-  const event = entry.steps[entry.steps.length - 1]?.event ?? "";
+  // A late answer is no end: the entry still ended as its question did.
+  const event = entry.steps.filter((s) => !isLateAnswer(s.detail)).pop()?.event ?? "";
   if (event === "sending") {
     return { text: "sent, no outcome yet", tone: "pill pill-warning" };
   }
@@ -471,7 +504,7 @@ export function JournalPage(): ReactNode {
               <Entry
                 key={entry.id}
                 entry={entry}
-                labels={page?.labels ?? {}}
+                said={page ?? { labels: {}, names: {}, actions: {} }}
                 busy={busy}
                 onReview={(attempt) =>
                   void act(async () => {
@@ -495,15 +528,15 @@ export function JournalPage(): ReactNode {
 
 function Entry(props: {
   entry: JournalEntry;
-  labels: Record<string, string>;
+  said: Said;
   busy: boolean;
   onReview: (attempt: string) => void;
 }): ReactNode {
-  const { entry, labels } = props;
+  const { entry, said } = props;
   const first = entry.steps[0] as JournalStep;
   const config = first.event === "config";
   const end = ending(entry);
-  const subject = [first.target ?? "", planLines(first, labels).join("; ")].filter((part) => part !== "");
+  const subject = [first.target ?? "", planLines(first, said).join("; ")].filter((part) => part !== "");
   return (
     <details className="drawer">
       <summary className="drawer-summary entry-summary">
@@ -544,8 +577,8 @@ function Entry(props: {
               key={index}
               step={step}
               before={index === 0 ? null : first}
-              label={own(labels, step.instance ?? "")}
-              labels={labels}
+              label={own(said.labels, step.instance ?? "")}
+              said={said}
             />
           ))}
         </ol>
@@ -572,9 +605,9 @@ function Step(props: {
   step: JournalStep;
   before: JournalStep | null;
   label: string | undefined;
-  labels: Record<string, string>;
+  said: Said;
 }): ReactNode {
-  const { before, label, labels } = props;
+  const { before, label, said } = props;
   const step = { ...props.step };
   for (const key of REPEATED) {
     if (before !== null && step[key] === before[key]) {
@@ -595,7 +628,7 @@ function Step(props: {
       step.event === "config" ? "Changed" : "Change",
       step.plan === null
         ? null
-        : planLines(step, labels).map((line, index) => <div key={index}>{line}</div>),
+        : planLines(step, said).map((line, index) => <div key={index}>{line}</div>),
     ],
     ["Token", step.token ?? step.token_id],
     ["Level", tier === undefined ? step.tier : TIER_NAMES[tier]],
@@ -621,7 +654,7 @@ function Step(props: {
   return (
     <li>
       <h3>
-        {eventName(step.event)}
+        {isLateAnswer(props.step.detail) ? "Late answer" : eventName(step.event)}
         {step.time !== null && (
           <span className="hint">
             {" "}

@@ -510,7 +510,8 @@ empty.
 
 The newest entry is first, with **Load older entries** below and filters by event and by **Needs a
 look**. An entry opens to its steps, with the values as they were stored, masked. A change of
-settings names switches, lists and limits as the Changes page does, and an action by its tool.
+settings names changes, lists and limits as the Changes page does. A change that MCParr no longer
+has is named by its tool. A refusal by a limit names the limit.
 MCParr's short notes are shown as sentences; one the page does not know is shown as stored.
 **Check the journal** reads the whole record and says whether it holds together. **I've looked at it** marks a
 change whose outcome is not known. It changes nothing in the app. After a backup was restored on

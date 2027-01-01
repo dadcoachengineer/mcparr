@@ -1009,7 +1009,9 @@ async def test_the_preview_limit_counts_by_the_tokens_id(
     assert len(rig.sonarr.log) == sent + 2  # the other token's reads, none of the third's
     assert other["isError"] is False
     assert [s.token_id for s in subjects] == [rig.token_id("local")] * 3 + [rig.token_id("second")]
-    assert [(r["event"], r["detail"]) for r in rig.rows()] == [("refused", "limit")]
+    assert [(r["event"], r["detail"]) for r in rig.rows()] == [
+        ("refused", "limit; previews per hour")
+    ]
 
 
 @pytest.mark.parametrize("failure", ["guard", "plan"])
@@ -1089,7 +1091,11 @@ async def test_a_cooled_target_gets_no_preview(
     assert "Lighthouse" not in said(result)
     nothing_given(rig)
     row = rig.rows()[-1]
-    assert (row["event"], row["detail"], row["target_ref"]) == ("refused", "limit", TARGET)
+    assert (row["event"], row["detail"], row["target_ref"]) == (
+        "refused",
+        "limit; a pause for this target",
+        TARGET,
+    )
     assert row["target"] == "The Made-Up Lighthouse (2019)"
     assert row["plan"] == "monitored: yes to no"
     assert len(str(row["fingerprint"])) == 64
@@ -1137,7 +1143,10 @@ async def test_a_title_that_holds_a_key_replaced_during_the_plan_is_not_journale
         result = await c.call()
     assert "a pause for this target" in said(result)
     row = rig.rows()[-1]
-    assert (row["target"], row["detail"]) == (WITHHELD, f"limit; {HELD_REMOVED}")
+    assert (row["target"], row["detail"]) == (
+        WITHHELD,
+        f"limit; a pause for this target; {HELD_REMOVED}",
+    )
     assert row["target_ref"] == TARGET
     assert shown not in json.dumps(rig.rows())
 
@@ -1163,9 +1172,31 @@ async def test_an_item_that_holds_a_key_replaced_during_the_plan_is_not_journale
         result = await c.call()
     assert "a pause for this target" in said(result)
     row = rig.rows()[-1]
-    assert (row["plan"], row["detail"]) == (WITHHELD, f"limit; {HELD_REMOVED}")
+    assert (row["plan"], row["detail"]) == (
+        WITHHELD,
+        f"limit; a pause for this target; {HELD_REMOVED}",
+    )
     stored = json.dumps(rig.rows())
     assert not any(value in stored for value in (old, *halves))
+
+
+async def test_a_limits_name_that_holds_a_replaced_key_is_left_out_and_still_counts_for_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig: Rig
+    old = "pause for this target"
+
+    async def plan(context: Any, arguments: Any) -> Plan:
+        found = await sonarr.plan(context, arguments)
+        rig.env["OTHER_KEY"] = "fake-other-key-2222"
+        rig.reload(document())
+        return found
+
+    rig = Rig(tmp_path, monkeypatch, action=replace(SET_MONITORED, plan=plan), other_key=old)
+    await cooled(rig)
+    async with rig.running() as c:
+        await c.call()
+    assert rig.rows()[-1]["detail"] == f"limit; {HELD_REMOVED}"
 
 
 async def test_an_instance_named_like_a_key_replaced_during_the_plan_is_not_journaled(
@@ -1184,7 +1215,10 @@ async def test_an_instance_named_like_a_key_replaced_during_the_plan_is_not_jour
     async with rig.running() as c:
         await c.call()
     row = rig.rows()[-1]
-    assert (row["instance"], row["detail"]) == (WITHHELD, f"limit; {HELD_REMOVED}")
+    assert (row["instance"], row["detail"]) == (
+        WITHHELD,
+        f"limit; a pause for this target; {HELD_REMOVED}",
+    )
 
 
 async def test_limits_that_cannot_be_read_tell_the_owner(

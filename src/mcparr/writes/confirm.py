@@ -618,7 +618,15 @@ class Confirms:
         refusal = await self._thread(self._limits.confirm, subject)
         if refusal is not None:
             self.tell_owner(refusal)
-            await self._end(call, gate, turn, refusal.message, detail=Reason.LIMIT, plan=turn.plan)
+            await self._end(
+                call,
+                gate,
+                turn,
+                refusal.message,
+                detail=Reason.LIMIT,
+                plan=turn.plan,
+                limit=refusal,
+            )
         self._health.clear(HEALTH_LIMITS)
         return kept
 
@@ -1021,6 +1029,7 @@ class Confirms:
                 plan=change.plan,
                 state=change.kept.fingerprint,
                 attempt=turn.preview_id if turn.needs_person else None,
+                limit=refusal,
             )
         return reply
 
@@ -1412,6 +1421,7 @@ class Confirms:
         plan: Plan | None = None,
         confirmed_by: str | None = None,
         said: str | None = None,
+        limit: Refusal | None = None,
     ) -> NoReturn:
         """Refuse the call that holds the turn: the code is used up, nothing was sent."""
         reply = Reply(outcome, reason, text)
@@ -1432,6 +1442,7 @@ class Confirms:
                 if detail is Reason.AFTER_TOKEN or turn.needs_person
                 else None,
                 confirmed_by=confirmed_by,
+                limit=limit,
             )
         raise Stop(reply)
 

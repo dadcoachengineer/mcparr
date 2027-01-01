@@ -1645,6 +1645,21 @@ def _journal_of(state: WebState) -> Journal:
     return state.journal
 
 
+def _names(state: WebState) -> dict[str, str]:
+    """What the Changes page calls each instance the configuration has now: its friendly name,
+    else the app's name where the instance is named as the app, else its own name."""
+    try:
+        instances = _workspace(state).config.instances
+    except inst.InstanceError:
+        return {}
+    labels = _labels(state)
+    return {
+        i.name: labels.get(i.name)
+        or (masking_page.title_of(i.kind) if i.name == i.kind else i.name)
+        for i in instances
+    }
+
+
 async def _journal(request: Request, state: WebState) -> Response:
     event = request.query_params.get("event")
     if event is not None and event not in journal_page.EVENTS:
@@ -1669,6 +1684,16 @@ async def _journal(request: Request, state: WebState) -> Response:
         return {
             **page,
             "labels": _labels(state),
+            "names": _names(state),
+            # Every action of this build, offered or not: an older setting names one too.
+            "actions": {
+                name: {
+                    "title": action.title,
+                    "app": masking_page.title_of(action.service),
+                    "class": action.cls.value,
+                }
+                for name, action in state.actions.items()
+            },
             "state": journal_page.state(journal),
             "prune_held": journal_page.prune_held(state.health),
         }

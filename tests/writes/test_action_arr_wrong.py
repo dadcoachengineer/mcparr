@@ -158,7 +158,7 @@ async def test_the_owners_cap_on_the_items_of_one_change(
     rig = ArrRig(tmp_path, monkeypatch, writes=switches(writes={"limits": {"bulk_max": 1}}))
     assert "items in one call (at most 1)" in await refused(rig, case)
     (row,) = rig.rows()
-    assert (row["event"], row["detail"]) == ("refused", "limit")
+    assert (row["event"], row["detail"]) == ("refused", "limit; items in one call (at most 1)")
 
 
 @pytest.mark.parametrize("case", ITEM_CASES, ids=ids(ITEM_CASES))

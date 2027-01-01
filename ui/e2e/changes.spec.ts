@@ -782,13 +782,14 @@ test("a change of settings is in the Changes page's words", async ({ page }) => 
     ...JOURNAL,
     entries: [saved, edited],
     labels: { sonarr: "Shows", box: "Server" },
+    names: { sonarr: "Shows", box: "Server" },
   });
   await logIn(page, "/journal");
   const entries = page.locator(".drawer");
   await entries.first().locator("summary").click();
   await expect(entries.first().locator(".drawer-body dd > div")).toHaveText([
     "Shows, local changes: off -> on",
-    "Who confirms, sonarr_set_monitored: A person -> The assistant",
+    "Who confirms, Monitor or unmonitor a series (Sonarr): Me -> The assistant",
     "Tags it may use: added kids",
     "Protected tags: every tag -> listed names",
     "May be restarted on Server: added web",
@@ -827,6 +828,139 @@ test("a tie to a media server, and a restart that one held up, are said in words
   ]);
   await entries.nth(1).locator("summary").click();
   await expect(entries.nth(1)).toContainText("Not sent: its media server was playing.");
+});
+
+test("a change's switch is in its title, and a kind's row saved with it is left out", async ({
+  page,
+}) => {
+  const config = ENTRIES[2]!;
+  const saved = (id: number, detail: string, ...lines: string[]) => ({
+    ...config,
+    id,
+    steps: [{ ...config.steps[0]!, plan: lines.join("; "), detail }],
+  });
+  const radarr = "writes.instances.radarr";
+  await fakeJournal(page, {
+    ...JOURNAL,
+    names: { radarr: "Radarr" },
+    entries: [
+      saved(
+        6,
+        "source: web",
+        `${radarr}.actions.radarr_change_tags: on -> not set`,
+        `${radarr}.local: on -> not set`,
+      ),
+      // A kind's switch alone, and one beside an own switch that went the other way.
+      saved(5, "source: web", `${radarr}.local: not set -> on`),
+      saved(
+        4,
+        "source: web",
+        `${radarr}.actions.radarr_change_tags: on -> not set`,
+        `${radarr}.local: not set -> on`,
+      ),
+      // By hand, both are shown; so is a change this build no longer has.
+      saved(
+        3,
+        "source: file",
+        `${radarr}.actions.radarr_change_tags: not set -> on`,
+        `${radarr}.local: not set -> on`,
+      ),
+      saved(
+        2,
+        "source: web",
+        `${radarr}.actions.radarr_gone: on -> not set`,
+        `${radarr}.local: on -> not set`,
+        "writes.confirmers.radarr_gone: model -> not set",
+      ),
+    ],
+  });
+  await logIn(page, "/journal");
+  const entries = page.locator(".drawer .entry-subject");
+  await expect(entries).toHaveText([
+    "Radarr, Change a movie's tags: on -> off",
+    "Radarr, local changes: off -> on",
+    "Radarr, Change a movie's tags: on -> off; Radarr, local changes: off -> on",
+    "Radarr, Change a movie's tags: off -> on; Radarr, local changes: off -> on",
+    "Radarr, radarr_gone: on -> off; Radarr, local changes: on -> off; "
+      + "Who confirms, radarr_gone: The assistant -> Me",
+  ]);
+});
+
+test("a kind's row of another instance is not left out", async ({ page }) => {
+  const config = ENTRIES[2]!;
+  const saved = {
+    ...config,
+    steps: [
+      {
+        ...config.steps[0]!,
+        plan:
+          "writes.instances.radarr.actions.radarr_change_tags: on -> not set; "
+          + "writes.instances.other.local: on -> not set",
+        detail: "source: web",
+      },
+    ],
+  };
+  await fakeJournal(page, { ...JOURNAL, names: { radarr: "Radarr" }, entries: [saved] });
+  await logIn(page, "/journal");
+  await expect(page.locator(".drawer .entry-subject")).toHaveText([
+    "Radarr, Change a movie's tags: on -> off; other, local changes: on -> off",
+  ]);
+});
+
+test("a limit with no name does not read the removed-value mark as one", async ({ page }) => {
+  const refused = ENTRIES[3]!;
+  const entry = {
+    ...refused,
+    steps: [{ ...refused.steps[0]!, detail: "limit; held_value_removed" }],
+  };
+  await fakeJournal(page, { ...JOURNAL, entries: [entry] });
+  await logIn(page, "/journal");
+  const drawer = page.locator(".drawer");
+  await drawer.locator("summary").click();
+  const body = drawer.locator(".drawer-body");
+  await expect(body).toContainText("A stored password or key was removed from this entry.");
+  await expect(body).not.toContainText("held_value_removed");
+});
+
+test("a refusal says which limit, and a late answer is no new end", async ({ page }) => {
+  const refused = ENTRIES[3]!;
+  const first = refused.steps[0]!;
+  const limit = {
+    ...refused,
+    steps: [
+      {
+        ...first,
+        detail:
+          "limit; a pause for this target; a change to it was tried 3 minutes ago; "
+          + "held_value_removed",
+      },
+    ],
+  };
+  const late = {
+    ...refused,
+    id: 3,
+    steps: [
+      { ...first, event: "asked", detail: null },
+      { ...first, event: "timed_out", detail: null },
+      { ...first, detail: "gate; late answer" },
+    ],
+  };
+  await fakeJournal(page, { ...JOURNAL, entries: [limit, late] });
+  await logIn(page, "/journal");
+  const entries = page.locator(".drawer");
+  await entries.first().locator("summary").click();
+  await expect(entries.first().locator(".drawer-body")).toContainText(
+    "Refused by a limit: a pause for this target. A change to it was tried 3 minutes ago. "
+      + "A stored password or key was removed from this entry.",
+  );
+  await expect(entries.nth(1).locator("summary")).toContainText("no answer");
+  await entries.nth(1).locator("summary").click();
+  await expect(entries.nth(1).locator(".steps h3")).toHaveText([
+    /^Person asked/,
+    /^No answer/,
+    /^Late answer/,
+  ]);
+  await expect(entries.nth(1)).toContainText("It came after the question had closed.");
 });
 
 test("the end of a time limit is said in words", async ({ page }) => {
@@ -895,7 +1029,7 @@ test("a name or a key the page doesn't expect never blanks the Journal", async (
     "writes.limits.constructor: not set -> on",
     "writes.limits.constructor.per_hour: not set -> on",
     "writes.limits.local.per_week: not set -> on",
-    "Who confirms, constructor: A person -> on",
+    "Who confirms, constructor: Me -> on",
     "constructor: not set -> on",
     "__proto__: not set -> on",
     "writes.enabled",

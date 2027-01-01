@@ -1351,7 +1351,8 @@ async def test_a_limit_reached_since_the_preview_uses_the_code_up(
     assert "This is the answer kept from the first call with this code." in said(again)
     assert rig.sonarr.writes == [PUT]
     refused = [r for r in rig.rows() if r["event"] == "refused"]
-    assert [(r["detail"], r["plan"]) for r in refused] == [("limit", "monitored: yes to no")]
+    cooled = "limit; a pause for this target; a change to it was tried less than a minute ago"
+    assert [(r["detail"], r["plan"]) for r in refused] == [(cooled, "monitored: yes to no")]
 
 
 async def test_the_limits_are_asked_again_in_the_transaction_that_records(

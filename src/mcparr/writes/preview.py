@@ -756,7 +756,15 @@ class Previews:
                 "; some limit settings cannot be read" if refusal.settings_unread else "",
             )
             self._health.set(HEALTH_LIMITS, Severity.ERROR, LIMITS_MESSAGE)
-        await self.record(call, Reason.LIMIT, gate.token_id, gate.tier, plan=plan, state=state)
+        await self.record(
+            call,
+            Reason.LIMIT,
+            gate.token_id,
+            gate.tier,
+            plan=plan,
+            state=state,
+            limit=refusal,
+        )
         raise refused(refusal.message)
 
     def _room(self, token_id: str) -> bool:
@@ -789,7 +797,11 @@ class Previews:
         )
         if not (client or tool or instance or target or plan or detail):
             return entry
+        # The reason stays first, whatever is withheld: the limits count by it.
+        reason = entry.detail.split("; ", 1)[0] if entry.detail is not None else None
         said = WITHHELD if detail else entry.detail
+        if detail and reason in (Reason.LIMIT.value, Reason.GATE.value):
+            said = reason
         return replace(
             entry,
             client=WITHHELD if client else entry.client,
@@ -813,10 +825,13 @@ class Previews:
         said: str | None = None,
         attempt: str | None = None,
         confirmed_by: str | None = None,
+        limit: Refusal | None = None,
     ) -> None:
-        """A ``refused`` row of the journal. One that counts for nothing is written only within
-        the token's share. Where a row cannot be written the call is refused all the same, and
-        none is waited for where the gate has just found the journal's lock taken."""
+        """A ``refused`` row of the journal. ``limit`` is the limit that refused it.
+
+        One that counts for nothing is written only within the token's share. Where a row cannot
+        be written the call is refused all the same, and none is waited for where the gate has just
+        found the journal's lock taken."""
         if call.journal_busy:
             return
         if reason in (Reason.GATE, Reason.LIMIT) and not self._room(token_id):
@@ -843,7 +858,7 @@ class Previews:
                 plan=plan_words(plan) if reason is Reason.LIMIT and plan is not None else said,
                 items=plan.items if reason is Reason.LIMIT and plan is not None else (),
                 fingerprint=state,
-                detail=reason.value,
+                detail=reason.value if limit is None else f"{reason.value}; {limit.recorded}",
                 confirmed_by=confirmed_by,
                 declared=declared_now(plan),
             ),
