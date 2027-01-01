@@ -212,9 +212,9 @@ NEXT_PREVIEW: Final = (
     "this preview: asking for the change was not yet that yes."
 )
 NEXT_DRY_RUN: Final = (
-    "This was a dry run: nothing was sent. If the user asked for the change itself, send the call "
-    "without dry_run, show that preview and send its code only after a yes. Do not ask for a yes "
-    "to this dry run."
+    "This was a dry run: nothing was sent and there is no code. If the user asked for the change "
+    "itself, send the call without dry_run, show that preview and send its code only after a yes. "
+    "Do not ask for a yes to this dry run."
 )
 NEXT_DRY_RUN_UNASKED: Final = "This was a dry run, so there is no code. Show it to the user."
 NEXT_DRY_RUN_PERSON: Final = (
