@@ -197,7 +197,8 @@ Each must be proven by a test.
   runs out that switch alone turns off, by the server's clock, and nothing previewed or asked before then is
   sent. Confirmation follows the size of the action. A change of more than one item, and any deletion: a person
   confirms every time. Any other change: MCParr asks you, unless you let the assistant confirm; some need a
-  person whatever you set. A new install asks you for everything. MCParr asks at most once for one call.
+  person whatever you set. A new install asks you for everything. MCParr asks at most once for one call. An
+  action marked for it may run without a question where you choose **No one**; none is marked yet.
   Each change is sent at most once and recorded. Each sends one fixed request of its own; the request lists in R1 are for reading. MCParr makes no other change to an app.
   Sonarr, Radarr and Lidarr may download things, or drop or unmatch a queued download, because of a change,
   and other tools may act on a torrent's category or tags.

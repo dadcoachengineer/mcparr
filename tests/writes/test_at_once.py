@@ -16,17 +16,20 @@ import anyio
 import httpx
 import pytest
 
+from mcparr.kinds import KINDS
 from mcparr.service import (
     ACTION_INSTRUCTIONS,
     CONFIRMED_BY_A_CODE,
     CONFIRMED_BY_A_PERSON,
     MAY_ASK_INSTRUCTIONS,
     RUNS_AT_ONCE,
+    _failed_action,
 )
 from mcparr.tokens import set_token_tier
 from mcparr.web.writes import _no_one
 from mcparr.writes import confirm, shipped
 from mcparr.writes.classes import (
+    MAX_ITEMS,
     PERSON_EFFECTS,
     ActionClass,
     Audience,
@@ -42,15 +45,17 @@ from mcparr.writes.elicit import (
     OWNER_MAY_LET_RUN,
 )
 from mcparr.writes.limits import held_back
-from mcparr.writes.preview import Call, Previews
+from mcparr.writes.preview import NEXT_NO_CHANGE_PERSON, TOO_MANY_ITEMS, Call, Previews
 from mcparr.writes.settings import resolve
 from mcparr.writes.spec import ActionSpec, ActionSpecError, ExpectedRequest, Plan, person_reasons
 from mcparr.writes.token import fingerprint
 from writes.action_fixtures import Found, action, at_once
+from writes.confirm_rig import SEND
 from writes.person_rig import CLIENT, Hanging, Person, make_rig, person_document, serving
 from writes.person_rig import said as asked_said
 from writes.preview_rig import ARGUMENTS, INSTANCE, NAME, Rig
-from writes.test_action_sonarr import SERIES_PATH
+from writes.test_action_sonarr import SERIES_PATH, answer, cut
+from writes.web_rig import ARR, Site
 
 pytestmark = pytest.mark.anyio
 
@@ -787,3 +792,299 @@ def test_a_search_of_one_item_says_nothing_of_more() -> None:
 
 def test_plain_actions_keep_the_old_second_choice() -> None:
     assert action().at_once is False
+
+
+# --- a hold stops a send with no question, and nothing else ---------------------------------------
+
+NOBODY_COULD_BE_ASKED = "nobody could be asked about it"
+
+
+def several() -> Found:
+    """A change of two things, so that a person has to confirm it."""
+    return Found(parts=("SELF", "b"))
+
+
+@pytest.mark.parametrize("second", ["cannot be asked", "the same client", "another client"])
+async def test_a_second_call_does_not_lose_the_yes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, second: str
+) -> None:
+    person = Hanging()
+    async with served(tmp_path, monkeypatch, several(), person=person) as (s, client, _):
+        results: list[Any] = []
+        async with anyio.create_task_group() as group:
+
+            async def first() -> None:
+                results.append(await s.ask(client))
+
+            group.start_soon(first)
+            await person.arrived.wait()
+            if second == "the same client":
+                await s.ask(client)
+            else:
+                async with s.client(None if second == "cannot be asked" else Person()) as other:
+                    await s.ask(other)
+            person.answer()
+        assert sent(s) == 1, asked_said(results[0])
+
+
+async def test_a_call_refused_for_a_waiting_question_holds_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = several()
+    person = Hanging()
+    async with served(tmp_path, monkeypatch, found, person=person) as (s, client, _):
+        async with anyio.create_task_group() as group:
+
+            async def first() -> None:
+                await s.ask(client)
+
+            group.start_soon(first)
+            await person.arrived.wait()
+            found.identity, found.parts = "series:another", ("c", "d")
+            assert "still waiting" in asked_said(await s.ask(client))
+            found.identity, found.parts = None, ("SELF", "b")
+            person.answer()
+        found.identity, found.parts = "series:another", ("c",)
+        result = await s.ask(client, BACK)
+        assert not result.is_error, asked_said(result)
+        assert sent(s) == 2
+
+
+async def test_a_hold_stops_no_question_and_no_dry_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = several()
+    person = Person()
+    async with served(tmp_path, monkeypatch, found, can_ask=False) as (s, client, _):
+        await s.ask(client)
+        found.parts = ()
+        dry = await s.ask(client, DRY)
+        assert not dry.is_error, asked_said(dry)
+        found.parts = ("SELF", "b")
+        async with s.client(person) as other:
+            result = await s.ask(other)
+        assert not result.is_error, asked_said(result)
+        assert (len(person.asked), sent(s)) == (1, 1)
+
+
+async def test_a_call_refused_again_does_not_make_a_hold_last_longer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = several()
+    async with served(tmp_path, monkeypatch, found, can_ask=False) as (s, client, _):
+        limits = s.harness.limits
+        start = limits._monotonic
+        await s.ask(client)
+        for minute in (9, 18, 27):
+            monkeypatch.setattr(limits, "_monotonic", lambda m=minute: start() + m * 60)
+            await s.ask(client)
+        found.parts = ()
+        monkeypatch.setattr(limits, "_monotonic", lambda: start() + 30 * 60)
+        result = await s.ask(client)
+        assert not result.is_error, asked_said(result)
+
+
+async def test_another_token_is_told_of_no_question(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = Found(frozenset({PersonReason.NEW_NAME}))
+    person = Hanging()
+    async with served(tmp_path, monkeypatch, found, person=person) as (s, client, _):
+        set_token_tier(s.rig.data_dir, "second", Tier.INDEXER)
+        async with anyio.create_task_group() as group:
+
+            async def first() -> None:
+                await s.ask(client)
+
+            group.start_soon(first)
+            await person.arrived.wait()
+            found.reasons = frozenset()
+            async with s.client(Person(), who="second") as other:
+                told = asked_said(await s.ask(other))
+            assert told.endswith("Refused by a limit: a pause for this target. Nothing was sent.")
+            assert "question" not in told
+            assert sent(s) == 0
+            person.answer()
+
+
+async def test_nothing_goes_unasked_while_a_yes_is_being_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checked = confirm.Confirms.checked
+    sending, go = anyio.Event(), anyio.Event()
+
+    async def held_up(confirms: Any, *args: Any, **kwargs: Any) -> Any:
+        if kwargs.get("person"):
+            sending.set()
+            await go.wait()
+        return await checked(confirms, *args, **kwargs)
+
+    monkeypatch.setattr(confirm.Confirms, "checked", held_up)
+    found = several()
+    async with served(tmp_path, monkeypatch, found) as (s, client, _):
+        async with anyio.create_task_group() as group:
+
+            async def first() -> None:
+                await s.ask(client)
+
+            group.start_soon(first)
+            await sending.wait()
+            found.identity, found.parts = "b", ()
+            assert asked_said(await s.ask(client)).endswith(confirm.QUESTION_OPEN)
+            assert sent(s) == 0
+            found.identity, found.parts = None, ("SELF", "b")
+            go.set()
+        assert sent(s) == 1
+
+
+@pytest.mark.parametrize("answer_given", ["Run", "Do not run"])
+async def test_a_question_that_has_its_end_is_open_no_longer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer_given: str
+) -> None:
+    person = Person(content={"decision": answer_given})
+    async with served(tmp_path, monkeypatch, several(), person=person) as (s, client, _):
+        await s.ask(client)
+        assert len(person.asked) == 1
+        assert s.harness.limits._questions == {}
+
+
+async def test_refusals_beside_an_open_question_do_not_pause_the_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = Found(frozenset({PersonReason.NEW_NAME}))
+    person = Hanging()
+    async with served(tmp_path, monkeypatch, found, person=person) as (s, client, _):
+        async with anyio.create_task_group() as group:
+
+            async def first() -> None:
+                await s.ask(client)
+
+            group.start_soon(first)
+            await person.arrived.wait()
+            found.reasons = frozenset()
+            for _ in range(4):
+                assert asked_said(await s.ask(client)).endswith(confirm.QUESTION_OPEN)
+            found.reasons = frozenset({PersonReason.NEW_NAME})
+            person.answer()
+        assert sent(s) == 1
+
+
+async def test_a_thing_of_an_earlier_question_is_known_among_the_things_of_a_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = Found(frozenset({PersonReason.NEW_NAME}), identity="b")
+    person = Person(content={"decision": "Do not run"})
+    async with served(tmp_path, monkeypatch, found, person=person) as (s, client, _):
+        await s.ask(client)
+        found.reasons, found.identity, found.parts = frozenset(), "series:x", ("b",)
+        text = asked_said(await s.ask(client))
+        assert "the last question about it ended in a no" in text
+        assert sent(s) == 0
+
+
+async def test_each_thing_of_what_ran_unasked_waits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = Found(identity="series:both", parts=("b",))
+    async with served(tmp_path, monkeypatch, found) as (s, client, _):
+        assert not (await s.ask(client)).is_error
+        found.identity, found.parts = "b", ()
+        assert "a change to it was tried" in asked_said(await s.ask(client, BACK))
+        assert sent(s) == 1
+
+
+@pytest.mark.parametrize("where", ["at the look", "at the send"])
+async def test_a_person_needed_late_where_nobody_can_be_asked_holds_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    found = Found()
+    async with served(tmp_path, monkeypatch, found, can_ask=False) as (s, client, _):
+        with monkeypatch.context() as patched:
+            if where == "at the look":
+                issue = Previews.issue
+
+                def then_switched_off(previews: Previews, *args: Any, **kwargs: Any) -> Any:
+                    made = issue(previews, *args, **kwargs)
+                    off = writes(limits={"cooldown_minutes": "off"})
+                    s.rig.reload(person_document(off))
+                    return made
+
+                patched.setattr(Previews, "issue", then_switched_off)
+                assert confirm.NOW_ASK in asked_said(await s.ask(client))
+                s.rig.reload(person_document(writes()))
+            else:
+
+                async def then(_: httpx.Request) -> httpx.Response:
+                    found.reasons = frozenset({PersonReason.NEW_NAME})
+                    return httpx.Response(200, json=s.rig.sonarr.series)
+
+                s.rig.sonarr.faults[("GET", SERIES_PATH, 2)] = then
+                assert (await s.ask(client)).is_error
+                found.reasons = frozenset()
+        assert NOBODY_COULD_BE_ASKED in asked_said(await s.ask(client))
+        assert sent(s) == 0
+
+
+# --- what is said of what ran unasked -------------------------------------------------------------
+
+A_NOTE = "A made-up note."
+
+
+@pytest.mark.parametrize("fault", [answer(400), cut(httpx.ConnectError)], ids=["refused", "unsent"])
+async def test_no_note_where_nothing_follows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: Any
+) -> None:
+    async with served(tmp_path, monkeypatch, Found(notes=(A_NOTE,))) as (s, client, _):
+        s.rig.sonarr.faults[SEND] = fault
+        result = await s.ask(client)
+        assert result.is_error
+        assert A_NOTE not in asked_said(result)
+
+
+async def test_nothing_to_change_offers_no_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with served(tmp_path, monkeypatch) as (s, client, _):
+        result = await s.ask(client, BACK)
+        assert result.structured_content is not None
+        assert result.structured_content["next_step"] == NEXT_NO_CHANGE_PERSON
+
+
+async def test_more_things_than_can_be_shown_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = Found(parts=tuple(f"thing:{n}" for n in range(MAX_ITEMS + 1)))
+    async with served(tmp_path, monkeypatch, found) as (
+        s,
+        client,
+        person,
+    ):
+        assert asked_said(await s.ask(client)).endswith(TOO_MANY_ITEMS)
+        assert (person.asked, sent(s)) == ([], 0)
+
+
+@pytest.mark.parametrize("may_have_sent", [False, True], ids=["before", "after"])
+def test_an_unexpected_failure_of_an_unasked_call_speaks_of_no_code(may_have_sent: bool) -> None:
+    call = SimpleNamespace(
+        may_have_sent=lambda: may_have_sent,
+        person=False,
+        in_turn=True,
+        answers=False,
+        at_once=True,
+        action=at_once(),
+    )
+    text = _failed_action(NAME, cast("Call", call))
+    assert ("may have been made" in text) is may_have_sent
+    assert ("Nothing was sent." in text) is not may_have_sent
+    assert "code" not in text
+
+
+async def test_the_pages_are_told_which_change_runs_at_once(tmp_path: Path) -> None:
+    sonarr = {**ARR, "name": "main", "kind": "sonarr"}
+    site = Site(tmp_path, kinds=KINDS, instances=[sonarr])
+    site.state.actions = {NAME: at_once()}
+    async with site.client() as c:
+        journal = (await c.get("/api/v1/journal")).json()
+        page = (await c.get("/api/v1/settings/writes")).json()
+    assert journal["actions"][NAME]["at_once"] is True
+    assert page["instances"][0]["actions"][0]["at_once"] is True
