@@ -52,7 +52,9 @@ class PlanRefused(Exception):
     be shown to the caller: no text of the app goes into either. ``declared`` is as
     :attr:`Plan.declared`, for what was read before the refusal. ``names`` are a few names as the
     app gives them (the profiles that there are): the answer lists them after ``message``,
-    masked and fenced as the app's text. The journal does not get them."""
+    masked and fenced as the app's text. The journal does not get them. ``passing`` says that
+    what stands in the way goes by itself and nothing failed (someone is watching): after a yes
+    it counts neither as a failure of the tool nor toward a pause."""
 
     def __init__(
         self,
@@ -61,10 +63,12 @@ class PlanRefused(Exception):
         *,
         declared: tuple[Literal, ...] = (),
         names: tuple[str, ...] = (),
+        passing: bool = False,
     ) -> None:
         super().__init__(message)
         self.code: Final = code
         self.message: Final = message
+        self.passing: Final = passing
         self.declared: Final = _literals(declared)
         if type(names) is not tuple or not all(type(name) is str for name in names):
             raise TypeError("names are a tuple of texts")
@@ -236,6 +240,20 @@ class OwnerSetting(Enum):
     RESTARTS = "restarts"
 
 
+# How the refusal of a restart while its media server plays begins: no note of a pause follows it.
+PLAYING_BEGINS: Final = "Its media server is playing "
+
+
+@dataclass(frozen=True)
+class MediaServer:
+    """The media server the owner tied a container to. ``kind`` is None where MCParr has no
+    media server of the tie's name, ``client`` is None where it cannot be read for that or
+    because the instance is disabled."""
+
+    kind: str | None = None
+    client: ServiceClient | None = None
+
+
 class Outcome(Enum):
     APPLIED = "applied"
     APPLIED_UNVERIFIED = "applied_unverified"
@@ -321,6 +339,12 @@ class PlanContext(Protocol):
         """Which containers of ``instance`` the owner lets an action restart."""
         ...
 
+    def media_server(self, container: str) -> MediaServer:
+        """The media server the owner tied ``container`` to, on the previewed instance: the
+        owner's tie alone says which. Its client holds the action's ``media_reads`` of its kind
+        and no other rule. For a container that is tied, which ``restarts`` says."""
+        ...
+
 
 class ApplyContext(PlanContext, Protocol):
     """What ``apply`` can reach: what ``plan`` can, to read back, and a sender of the action's
@@ -404,6 +428,9 @@ class ActionSpec:
     items_capped: bool = False
     """The plan's ``items`` are the things the change changes (episodes, albums), so the owner's
     ``limits.bulk_max`` caps their number. False where they only describe one thing."""
+    media_reads: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    """The reads of the media server the owner tied a container to: GET rules by the server's
+    kind. The plan reaches them by ``PlanContext.media_server`` alone."""
     input_schema: Mapping[str, Any] = field(init=False, repr=False)
 
     @property
@@ -480,6 +507,11 @@ class ActionSpec:
             type(name) is str for name in self.plan_reads
         ):
             self._refuse("plan_reads is a tuple of rule names")
+        if not isinstance(self.media_reads, Mapping) or not all(
+            type(kind) is str and type(names) is tuple and all(type(n) is str for n in names)
+            for kind, names in self.media_reads.items()
+        ):
+            self._refuse("media_reads is tuples of rule names, by kind")
         if type(self.write_rules) is not tuple:
             self._refuse("write_rules is a tuple")
 

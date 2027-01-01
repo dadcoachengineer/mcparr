@@ -133,6 +133,16 @@ not checked, and no daemon or proxy was run.
   container with its anonymous volumes
   ([`errors.go`](https://github.com/moby/moby/blob/docker-v29.10.2/daemon/errors.go),
   [`start.go`](https://github.com/moby/moby/blob/docker-v29.10.2/daemon/start.go)).
+- **The tied media server:** for a container the owner tied to one
+  ([Changes](changes.md#while-something-is-playing)), its sessions are read at the preview and again
+  before the send, by the request `*_sessions` uses: Plex `GET /status/sessions`, Jellyfin and Emby
+  `GET [/emby]/Sessions`, and no other request. Only a number leaves this read. Plex: the entries of
+  `MediaContainer.Metadata`, which `size` must equal; that it does, and that a paused stream stays
+  listed, was not confirmed. Jellyfin: the sessions with `NowPlayingItem`, which the server sets on
+  start and clears on stop
+  ([`SessionManager.cs`](https://github.com/jellyfin/jellyfin/blob/v12.4/Emby.Server.Implementations/Session/SessionManager.cs));
+  it drops a playing session that sent no check-in for 5 minutes. Emby is read the same way; it is
+  closed source, and this was not confirmed.
 - **MCParr's own container:** its id is read from `/proc/self/mountinfo` and
   `/proc/self/cgroup`, where Docker mounts `/etc/hosts` and its like from the container's own
   folder ([`container_unix.go`](https://github.com/moby/moby/blob/docker-v29.10.2/daemon/container/container_unix.go)).

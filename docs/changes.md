@@ -86,6 +86,8 @@ MCParr refuses, and sends nothing, for:
 - a container whose network other containers use, or that uses the network of one that is not
   running, or that links to one that is not running
 - a container that is not running, or is paused or restarting
+- a container [tied to a media server](#while-something-is-playing) that is playing, or that
+  MCParr can't read
 
 It sends the restart once and waits for the container's stop timeout (30 seconds where it sets none)
 and 30 seconds more, at most 180. It then reads the container: a restart is one that shows a newer
@@ -106,6 +108,39 @@ next start. Nothing is sent again.
 
 If two Docker instances reach the same daemon, list a container under one of them only: otherwise
 a second restart can be sent while the first one runs.
+
+### While something is playing
+
+MCParr can hold back a restart while people watch. Tie the container that runs a media server to
+its Plex, Jellyfin or Emby instance: in your Docker instance on **Settings, Changes**, under
+**Media servers**, type the container's name in **Container that runs …** and save. MCParr never
+guesses a tie from a name or an image: **a container you have not tied is restarted without this
+check.**
+
+For a tied container MCParr reads the server's sessions before the preview, and again after your
+yes or the code, right before it sends. It refuses while anything plays, paused streams, music and
+live TV included, by any user. The answer gives the number of streams and no title, user or device.
+It also refuses where it can't tell:
+
+- the server is down, slow (10 seconds), refuses the key or answers something else
+- the instance is disabled, was removed, or its address is not confirmed
+- the tie names nothing MCParr has
+
+No argument overrides this. To restart anyway, take the tie out, or restart in Docker. The check
+does not depend on the `plex_sessions`, `jellyfin_sessions` or `emby_sessions` tool being switched
+on. A restart refused after your yes because something started to play counts toward no
+[pause](#limits); one refused because MCParr can't tell does.
+
+What it does not cover:
+
+- Only the tied container is checked. Restarting its network, database, proxy or storage can still
+  cut streams.
+- A stream can start after MCParr's last look.
+- A running recording does not hold up a restart.
+- A client that does not report playback to the server is not seen.
+- Give Jellyfin and Emby an API key of the server (an administrator's): another token may be shown
+  no one else's sessions, and an idle answer is then wrong.
+- If the instance's URL points at another server, MCParr can't tell.
 
 ## Declining a request
 
@@ -361,9 +396,12 @@ writes:
       restartable: [player]
       safe_to_bounce: [player]
       essential: [database]
+      media_servers:
+        player: my-plex
 ```
 
-`my-docker` is the name of your Docker instance in MCParr.
+`my-docker` is the name of your Docker instance in MCParr, and `my-plex` of a Plex, Jellyfin or
+Emby instance.
 
 | Setting | On the page | What it does |
 | --- | --- | --- |
@@ -372,6 +410,14 @@ writes:
 | `restartable` | **May be restarted** | Only these containers are restarted. Empty: none. |
 | `safe_to_bounce` | **Safe to restart without asking you** | See below. |
 | `essential` | **Never restart** | These are never restarted, even if in `restartable`. |
+| `media_servers` | **Container that runs …** | [No restart while it plays](#while-something-is-playing). |
+
+Each container has one media server; several containers can share one. A tie makes nothing
+restartable. The page and `stack_health`'s count of problems tell of a tie for a container that is
+not under `restartable`, and of one that names no media server. Only a container with no entry at
+all is untied: one with an empty entry is not restarted. Renaming a media server on the page keeps
+its ties. Removing it leaves them tied to nothing, so those containers are not restarted until you
+clear the ties. No tool reads or changes them.
 
 If you let the assistant confirm restarts, under **Who confirms**, it can restart the containers in
 `safe_to_bounce` without asking you. All others still need your yes. A name in `safe_to_bounce`

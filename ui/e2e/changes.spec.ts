@@ -807,6 +807,28 @@ test("a change of settings is in the Changes page's words", async ({ page }) => 
   await expect(entries.nth(1)).toContainText("Saved in this interface.");
 });
 
+test("a tie to a media server, and a restart that one held up, are said in words", async ({
+  page,
+}) => {
+  const config = ENTRIES[2]!;
+  const plan = [
+    "writes.docker.box.media_servers.player: not set -> shows",
+    "writes.docker.box.media_servers.films: shows -> not set",
+  ].join("; ");
+  const saved = { ...config, steps: [{ ...config.steps[0]!, plan }] };
+  const held = { ...ENTRIES[3]!, steps: [{ ...ENTRIES[3]!.steps[0]!, detail: "voided; playing" }] };
+  await fakeJournal(page, { ...JOURNAL, entries: [saved, held], labels: { box: "Server" } });
+  await logIn(page, "/journal");
+  const entries = page.locator(".drawer");
+  await entries.first().locator("summary").click();
+  await expect(entries.first().locator(".drawer-body dd > div")).toHaveText([
+    "Media server of player on Server: none -> shows",
+    "Media server of films on Server: shows -> none",
+  ]);
+  await entries.nth(1).locator("summary").click();
+  await expect(entries.nth(1)).toContainText("Not sent: its media server was playing.");
+});
+
 test("the end of a time limit is said in words", async ({ page }) => {
   const config = ENTRIES[2]!;
   const ended = {

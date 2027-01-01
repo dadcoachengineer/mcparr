@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import type { Page, Route } from "@playwright/test";
 
-import { LISTS, LONG, manyNames, ODD, openAll } from "./changes-fixture";
+import { LISTS, LONG, manyNames, ODD, openAll, TIED } from "./changes-fixture";
 import { PASSWORD } from "./fake-api";
 import { expect, test } from "./test";
 
@@ -729,3 +729,61 @@ for (const width of [320, 1280]) {
     }
   }
 }
+
+const ties = (page: Page) => page.getByRole("group", { name: "Media servers" });
+const tie = (page: Page, server: string) =>
+  box(page, `Container that runs ${server} on docker`);
+
+test("with no media server set up nothing is said of one", async ({ page }) => {
+  await fake(page);
+  await expect(box(page, "May be restarted on docker")).toBeVisible();
+  await expect(page.getByText("Media servers")).toHaveCount(0);
+});
+
+test("each media server has a row, and a move is sent as one change", async ({ page }) => {
+  const saves = await fake(page, () => TIED);
+  await expect(ties(page)).toContainText(
+    "Only a container listed here is checked: it is not restarted while its server plays.",
+  );
+  await expect(tie(page, "Living room")).toHaveValue("player");
+  await expect(tie(page, "jellyfin")).toHaveValue("films");
+  await expect(ties(page)).toContainText("Disabled: not restarted.");
+  await expect(ties(page)).toContainText("Tied to a missing server");
+
+  // A container that loses its tie, and may be restarted, is warned of.
+  await tie(page, "Living room").fill("");
+  await expect(ties(page)).toContainText(
+    "Once saved, restarted without looking for streams: player.",
+  );
+  await tie(page, "jellyfin").fill("films\nplayer\nghost");
+  await expect(ties(page)).not.toContainText("without looking for streams");
+  await expect(ties(page)).toContainText("No effect (not under May be restarted): ghost.");
+
+  await page.getByRole("button", { name: "Clear indexer" }).click();
+  await expect(ties(page)).toContainText(
+    "Once saved, restarted without looking for streams: indexer.",
+  );
+  await save(page).click();
+  await expect
+    .poll(() => saves)
+    .toEqual([
+      {
+        containers: {
+          docker: {
+            media_servers: { plex: [], jellyfin: ["films", "player", "ghost"], "": [] },
+          },
+        },
+      },
+    ]);
+});
+
+test("the ties fit a narrow screen", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await fake(page, () => TIED);
+  await expect(tie(page, "Living room")).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    ),
+  ).toBe(0);
+});

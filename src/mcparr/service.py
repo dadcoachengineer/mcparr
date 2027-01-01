@@ -96,6 +96,7 @@ from mcparr.tools.registry import (
     NameAnInstance,
     NotConfirmed,
     Registry,
+    RegistryError,
     ToolContext,
     ToolError,
     ToolMemory,
@@ -515,7 +516,15 @@ def build_action_registry(
 ) -> ActionRegistry:
     """The actions MCParr ships, checked; none where writes are not enabled."""
     rules = {name: kind.rule_names for name, kind in kinds.items()}
-    return ActionRegistry.build(shipped.ACTIONS if writes_enabled else (), rules, read_tools)
+    actions = shipped.ACTIONS if writes_enabled else ()
+    built = ActionRegistry.build(actions, rules, read_tools)
+    # What an action reads of a tied media server is a GET.
+    for action in actions:
+        for name, reads in action.media_reads.items():
+            listed = kinds[name].request_list if name in kinds else None
+            if listed is not None and any(listed.rule(one).method != "GET" for one in reads):
+                raise RegistryError(f"{action.name}: reads {name} by more than GET")
+    return built
 
 
 def _no_enabled(instance: str, exists: bool) -> UnknownInstance:
@@ -1618,14 +1627,16 @@ class McpService:
         instance: str,
         credentials: dict[str, str],
     ) -> ToolContext:
-        """What a plan reads with: ``action``'s ``plan_reads`` and nothing else, with the
-        credentials already read for ``instance``. Making it touches no disk."""
+        """What a plan reads with: ``action``'s ``plan_reads`` and ``media_reads`` and nothing
+        else, with the credentials already read for ``instance``. Making it touches no disk."""
+        allowed = {kind: frozenset(names) for kind, names in action.media_reads.items()}
+        allowed[action.service] = frozenset(action.plan_reads)
         return _Context(
             runtime,
             self._db,
             self._kinds,
             self._transport,
-            {action.service: frozenset(action.plan_reads)},
+            allowed,
             self.login_locks,
             confirmed={instance: credentials},
         )

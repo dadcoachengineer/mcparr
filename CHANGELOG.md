@@ -5,6 +5,15 @@ heading to the next, as the notes of that version's GitHub Release.
 
 ## Unreleased
 
+**Added:**
+
+- **No restart while something plays.** Tie a container to your Plex, Jellyfin or Emby instance
+  under **Settings, Changes**, and MCParr refuses to restart it while that server plays, or while it
+  can't tell. A container you have not tied restarts as before
+  ([changes](docs/changes.md#while-something-is-playing),
+  [#674](https://github.com/dadcoachengineer/mcparr/issues/674)). To go back to 0.9.0 and keep
+  restarts, remove `media_servers` from `config.yaml` first.
+
 **Fixed:**
 
 - `stack_health`'s first line no longer counts a disabled instance in the total: it reads

@@ -96,6 +96,9 @@ class Reason(Enum):
     """A question that no answer could send any longer: the settings were reloaded, or the
     token's level changed. Nothing failed, so it counts neither as a failure of the tool nor
     toward a target's cooldown. The question itself still counts against the prompt limit."""
+    PLAYING = "voided; playing"
+    """Refused after a yes or a code because the container's media server was playing. Counted
+    as ``VOIDED``, by the part before ``;``: nothing failed."""
 
 
 _QUIET: Final = frozenset({Reason.LIMIT.value, Reason.GATE.value})

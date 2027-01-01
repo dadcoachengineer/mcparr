@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast
 import yaml
 
 from mcparr import yamlstrict
-from mcparr.config import MAX_CONFIG_BYTES, Config, ConfigError, parse_config, proxy_hosts
+from mcparr.config import MAX_CONFIG_BYTES, Config, ConfigError, Instance, parse_config, proxy_hosts
 from mcparr.safety.redact import HeldSecrets
 from mcparr.web.instances import (
     InstanceError,
@@ -57,6 +57,8 @@ from mcparr.writes.limits import (
 from mcparr.writes.settings import (
     DURATIONS,
     MAX_PREVIEW_MINUTES,
+    MEDIA_KEY,
+    MEDIA_KINDS,
     MIN_PREVIEW_MINUTES,
     PREVIEW_MINUTES,
     RESTART_LISTS,
@@ -533,6 +535,10 @@ def _containers_view(ws: Workspace, actions: Mapping[str, ActionSpec]) -> list[d
         if whole and (section is None or isinstance(section, Mapping)):
             found = lists_of(_mapping(section).get(instance.name), RESTART_LISTS)
         lists = {key: [] if found is None else found[key] for key in RESTART_LISTS}
+        ties: Mapping[Any, Any] = {}
+        if found is not None:
+            ties = _mapping(_mapping(_mapping(section).get(instance.name)).get(MEDIA_KEY))
+        servers = _media_servers(ws.config)
         listed.append(
             {
                 "name": instance.name,
@@ -558,9 +564,27 @@ def _containers_view(ws: Workspace, actions: Mapping[str, ActionSpec]) -> list[d
                     and action.owner_may_delegate
                 ],
                 **lists,
+                # One row for each media server, with the containers tied to it.
+                "media": [
+                    {
+                        "name": server.name,
+                        "label": labels.get(server.name, server.name),
+                        "enabled": server.enabled,
+                        "containers": sorted(c for c, tied in ties.items() if tied == server.name),
+                    }
+                    for server in servers
+                ],
+                # Containers tied to what is no media server here: they are not restarted.
+                "media_broken": sorted(
+                    c for c, tied in ties.items() if tied not in {s.name for s in servers}
+                ),
             }
         )
     return listed
+
+
+def _media_servers(config: Config) -> list[Instance]:
+    return [instance for instance in config.instances if instance.kind in MEDIA_KINDS]
 
 
 def _mark_refused(
@@ -782,14 +806,17 @@ def _set_containers(
     if not wanted:
         return
     docker = _child(section, "docker")
+    servers = {server.name for server in _media_servers(ws.config)}
     for name, change in wanted.items():
-        asked = _asked(change, set(RESTART_LISTS), name)
+        asked = _asked(change, {*RESTART_LISTS, MEDIA_KEY}, name)
         if not asked:
             continue
         before = lists_of(docker.get(name), RESTART_LISTS)
         if before is None:
             raise _refuse(_CANNOT_REPLACE)
         entry = _child(docker, name)
+        if MEDIA_KEY in asked:
+            _set_media(entry, name, asked.pop(MEDIA_KEY), servers)
         for key, names in asked.items():
             field = f"containers.{name}.{key}"
             listed = _list_change(names, field, containers=True)
@@ -799,8 +826,43 @@ def _set_containers(
                 why = f"this instance's own proxy is never restarted: {proxy[0]}"
                 raise InstanceError(400, f"writes.docker.{name}.{key}: {why}", field=field)
             _set_list(entry, key, listed)
-        _keep(docker, name, entry)
-    _keep(section, "docker", docker)
+        # Also when the last tie of an entry with nothing else is cleared.
+        if entry:
+            docker[name] = entry
+        else:
+            docker.pop(name, None)
+    if docker:
+        section["docker"] = docker
+    else:
+        section.pop("docker", None)
+
+
+def _set_media(entry: dict[Any, Any], docker: str, value: object, servers: set[str]) -> None:
+    """Write ``media_servers`` of one Docker instance. The page sends the containers of each
+    media server's row that was edited, and under ``""`` the broken ties that stay: one that is
+    left out is cleared. The file holds the map by container."""
+    rows = _asked(value, {*servers, ""}, f"{docker}.{MEDIA_KEY}")
+    ties = dict(entry.get(MEDIA_KEY) or {})
+    names = {
+        server: _list_change(listed, f"containers.{docker}.{MEDIA_KEY}.{server}", containers=True)
+        for server, listed in rows.items()
+    }
+    stay = names.pop("", None)
+    for container, tied in list(ties.items()):
+        broken = tied not in servers
+        if tied in names or (broken and stay is not None and container not in stay):
+            del ties[container]
+    for server, listed in names.items():
+        for container in listed:
+            if ties.get(container) in servers:
+                field = f"containers.{docker}.{MEDIA_KEY}.{server}"
+                why = f"{container} is under another server too: a container has one"
+                raise InstanceError(400, f"writes.docker.{docker}.{MEDIA_KEY}: {why}", field=field)
+            ties[container] = server
+    if ties:
+        entry[MEDIA_KEY] = ties
+    else:
+        entry.pop(MEDIA_KEY, None)
 
 
 def _set_main(section: dict[Any, Any], top: Mapping[str, Any]) -> None:

@@ -23,7 +23,15 @@ from mcparr.writes.actions.docker import RESTART_CONTAINER, RestartInput
 from mcparr.writes.classes import ActionClass, Confirmer, PersonReason
 from mcparr.writes.own_container import OwnContainer
 from mcparr.writes.settings import Restarts, Tags, resolve
-from mcparr.writes.spec import Change, ExpectedRequest, Outcome, Plan, PlanRefused, WriteSender
+from mcparr.writes.spec import (
+    Change,
+    ExpectedRequest,
+    MediaServer,
+    Outcome,
+    Plan,
+    PlanRefused,
+    WriteSender,
+)
 from mcparr.writes.wclient import WriteClient
 from mcparr.writes.wrules import WriteList, build_write_request
 
@@ -162,6 +170,9 @@ class Context:
 
     def restarts(self, instance: str) -> Restarts:
         return self._restarts
+
+    def media_server(self, container: str) -> MediaServer:
+        return MediaServer()
 
     def writer(self, instance: str) -> WriteSender:
         assert self.sender is not None

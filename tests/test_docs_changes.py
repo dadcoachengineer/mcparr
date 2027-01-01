@@ -253,7 +253,10 @@ def test_the_example_of_the_lists_is_read_by_the_code() -> None:
     found = settings.resolve(example["writes"])
     assert found.tags == settings.Tags(frozenset({"reviewed", "keep"}), frozenset({"do-not-touch"}))
     assert found.docker["my-docker"] == settings.Restarts(
-        frozenset({"player"}), frozenset({"player"}), frozenset({"database"})
+        frozenset({"player"}),
+        frozenset({"player"}),
+        frozenset({"database"}),
+        media={"player": "my-plex"},
     )
     assert found.problems == ()
 
@@ -261,6 +264,9 @@ def test_the_example_of_the_lists_is_read_by_the_code() -> None:
 def test_the_lists_are_named_as_the_changes_page_names_them() -> None:
     interface = _ui("pages/ChangeLists.tsx")
     named = [row.split("**")[1] for row in LISTS.splitlines() if row.startswith("| `")]
-    assert len(named) == 5
+    assert len(named) == 6
+    # The page ends the last one with the name of each media server.
+    assert named.pop() == "Container that runs …"
+    assert "`Container that runs ${" in interface
     for label in named:
         assert f'label: "{label}"' in interface, label

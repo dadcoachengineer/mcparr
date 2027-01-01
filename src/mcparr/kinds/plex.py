@@ -71,6 +71,7 @@ from mcparr.kinds.common import (
     number,
     plain_word,
     text,
+    unexpected,
     whole,
     word,
 )
@@ -821,6 +822,22 @@ def _session(meta: Mapping[str, Any]) -> Session:
         bandwidth_kbps=_id(session.get("bandwidth")),
         live=live,
     )
+
+
+async def playing_count(client: ServiceClient) -> int:
+    """How many sessions Plex lists, in any state. It raises where the answer does not say
+    that for certain: ``size`` has to be the number of entries, and only an idle server may
+    leave ``Metadata`` out."""
+    container = _container(await get_json(client, "sessions"), client.instance)
+    size, entries = container.get("size"), container.get("Metadata", [])
+    if (
+        type(size) is not int
+        or not isinstance(entries, list)
+        or len(entries) != size
+        or not all(isinstance(entry, dict) for entry in entries)
+    ):
+        raise unexpected(KIND, client.instance)
+    return size
 
 
 async def sessions(context: ToolContext, arguments: InstanceInput) -> Sessions:

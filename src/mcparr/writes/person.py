@@ -91,6 +91,7 @@ from mcparr.writes.preview import (
     may_delegate,
     unmade,
 )
+from mcparr.writes.spec import PLAYING_BEGINS
 from mcparr.writes.token import (
     Binding,
     Expired,
@@ -139,7 +140,7 @@ def _noted(reply: Reply, *, after_yes: bool = False) -> Reply:
         PAUSE_NOTE in first
         or not (again or after_yes or kept)
         or first.endswith((VOIDED, LEVEL_CHANGED, TIME_LIMIT))
-        or first.startswith("Refused by a limit")
+        or first.startswith(("Refused by a limit", PLAYING_BEGINS))
     ):
         return reply
     return replace(reply, text=f"{heading}{first} {PAUSE_NOTE}{rest}")

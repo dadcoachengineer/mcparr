@@ -20,6 +20,20 @@ export const namesOf = (text: string): string[] => [
   ),
 ];
 
+// The fields of one instance's ties, each with the containers saved in it: a row for each media
+// server, and under the server "" the broken ties.
+export function mediaFields(one: ChangeContainers): [string, string, string[]][] {
+  const rows: [string, string[]][] = one.media.map((row) => [row.name, row.containers]);
+  if (one.media_broken.length > 0) {
+    rows.push(["", one.media_broken]);
+  }
+  return rows.map(([server, names]) => [
+    `containers.${one.name}.media_servers.${server}`,
+    server,
+    names,
+  ]);
+}
+
 // The lists that can be edited, each as saved, by the name the server gives its field.
 export function savedLists(settings: ChangeSettings): Record<string, string[]> {
   const found: Record<string, string[]> = {};
@@ -32,6 +46,9 @@ export function savedLists(settings: ChangeSettings): Record<string, string[]> {
       for (const list of CONTAINER_LISTS) {
         found[`containers.${one.name}.${list}`] = one[list];
       }
+      for (const [field, , names] of mediaFields(one)) {
+        found[field] = names;
+      }
     }
   }
   return found;
@@ -39,12 +56,17 @@ export function savedLists(settings: ChangeSettings): Record<string, string[]> {
 
 // A list by the words above it: "tags.protected" is "Protected tags".
 export function listName(field: string, containers: ChangeContainers[]): string {
-  const [section, second = "", third] = field.split(".");
+  const [section, second = "", third, fourth = ""] = field.split(".");
   if (section === "tags") {
     return TAG_WORDS[second as TagList].label;
   }
   // The instance by the name its row shows.
-  const label = containers.find((one) => one.name === second)?.label ?? second;
+  const one = containers.find((known) => known.name === second);
+  const label = one?.label ?? second;
+  if (third === "media_servers") {
+    const server = one?.media.find((row) => row.name === fourth)?.label ?? fourth;
+    return `${fourth === "" ? BROKEN_TIES : mediaWords(server).label} on ${label}`;
+  }
   return `${CONTAINER_WORDS[third as ContainerList].label} on ${label}`;
 }
 
@@ -96,6 +118,13 @@ export const CONTAINER_WORDS: Record<ContainerList, Words> = {
     hint: "MCParr also refuses some others, such as itself, a proxy it recognizes and databases it knows by name.",
   },
 };
+
+const BROKEN_TIES = "Tied to a missing server";
+
+const mediaWords = (server: string): Words => ({
+  label: `Container that runs ${server}`,
+  hint: "One per line. Empty: not checked.",
+});
 
 // The server names the place in config.yaml first, which the field's own place already says.
 function besideField(message: string): string {
@@ -398,15 +427,142 @@ export function ContainerLists(props: {
     notInBy(props.settings.fold ?? {}),
     props.on(one.actions, one.name),
   );
-  return CONTAINER_LISTS.map((list) => (
-    <NameList
-      key={list}
-      field={`containers.${one.name}.${list}`}
-      words={CONTAINER_WORDS[list]}
-      saved={one[list]}
-      of={one.label}
-      edit={edit}
-      {...told[list]}
-    />
-  ));
+  const lists = {
+    restartable: now("restartable"),
+    essential: now("essential"),
+  };
+  return (
+    <>
+      {CONTAINER_LISTS.map((list) => (
+        <NameList
+          key={list}
+          field={`containers.${one.name}.${list}`}
+          words={CONTAINER_WORDS[list]}
+          saved={one[list]}
+          of={one.label}
+          edit={edit}
+          {...told[list]}
+        />
+      ))}
+      <MediaTies
+        one={one}
+        edit={edit}
+        listed={lists.restartable}
+        restarted={restarted(
+          { ...lists, safe_to_bounce: [] },
+          one.proxy,
+          notInBy(props.settings.fold ?? {}),
+        )}
+        on={props.on(one.actions, one.name)}
+      />
+    </>
+  );
+}
+
+// Which media server each container runs. A tied container is not restarted while it plays.
+function MediaTies(props: {
+  one: ChangeContainers;
+  edit: ListEdit;
+  // Under May be restarted as typed, and those of them that MCParr may restart.
+  listed: string[];
+  restarted: string[];
+  on: boolean;
+}): ReactNode {
+  const { one, edit } = props;
+  const heading = useId();
+  const fields = mediaFields(one);
+  if (fields.length === 0) {
+    return null;
+  }
+  const tied = fields.flatMap(([field, , saved]) => typed(edit, field, saved));
+  // What the save lets MCParr restart without a look at a media server.
+  const unchecked = (saved: string[]): string | undefined =>
+    naming(
+      `${lead(props.on)}, restarted without looking for streams`,
+      without(saved, tied).filter((name) => props.restarted.includes(name)),
+    );
+  return (
+    <div role="group" aria-labelledby={heading} className="media-ties">
+      <div className="media-head">
+        <span id={heading} className="opt-title">
+          Media servers
+        </span>
+        <span className="opt-sentence">
+          Only a container listed here is checked: it is not restarted while its server plays.
+        </span>
+      </div>
+      {fields.map(([field, server, saved]) => {
+        if (server === "") {
+          return (
+            <BrokenTies
+              key={field}
+              field={field}
+              saved={saved}
+              of={one.label}
+              edit={edit}
+              warning={unchecked(saved)}
+            />
+          );
+        }
+        const row = one.media.find((known) => known.name === server);
+        const now = typed(edit, field, saved);
+        return (
+          <NameList
+            key={field}
+            field={field}
+            words={mediaWords(row?.label ?? server)}
+            saved={saved}
+            of={one.label}
+            edit={edit}
+            warning={unchecked(saved)}
+            notes={notes(
+              naming("No effect (not under May be restarted)", without(now, props.listed)),
+              row?.enabled === false && now.length > 0 ? "Disabled: not restarted." : undefined,
+            )}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+// Ties to a server that is not there. Each can be cleared, which is saved with the rest.
+function BrokenTies(props: {
+  field: string;
+  saved: string[];
+  of: string;
+  edit: ListEdit;
+  warning: string | undefined;
+}): ReactNode {
+  const { field, saved, edit } = props;
+  const names = typed(edit, field, saved);
+  return (
+    <div className="name-list">
+      <div className="name-list-head">
+        <span className="opt-title">
+          {BROKEN_TIES}
+          <span className="visually-hidden"> on {props.of}</span>
+        </span>
+        {edit.edited.includes(field) && <span className="pill pill-warning">unsaved</span>}
+      </div>
+      <span className="opt-sentence">Not restarted.</span>
+      {names.map((name) => (
+        <div key={name}>
+          {name}{" "}
+          <button
+            type="button"
+            className="link-button"
+            disabled={edit.disabled}
+            aria-label={`Clear ${name}`}
+            onClick={() => edit.change(field, without(names, [name]).join("\n"))}
+          >
+            Clear
+          </button>
+        </div>
+      ))}
+      <div aria-live="polite">
+        {props.warning !== undefined && <p className="warn">{props.warning}</p>}
+      </div>
+    </div>
+  );
 }

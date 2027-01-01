@@ -23,6 +23,7 @@ import {
   type ListEdit,
   listChanged,
   listName,
+  mediaFields,
   namesOf,
   savedLists,
   type SwitchedOn,
@@ -267,6 +268,20 @@ function patchOf(settings: ChangeSettings, draft: Draft): ChangePatch {
           [one.name]: {
             ...patch.containers?.[one.name],
             [list]: namesOf(draft.lists[key] ?? ""),
+          },
+        };
+      }
+    }
+    for (const [key, server] of mediaFields(one)) {
+      if (edited.has(key)) {
+        patch.containers = {
+          ...patch.containers,
+          [one.name]: {
+            ...patch.containers?.[one.name],
+            media_servers: {
+              ...patch.containers?.[one.name]?.media_servers,
+              [server]: namesOf(draft.lists[key] ?? ""),
+            },
           },
         };
       }
@@ -1293,9 +1308,12 @@ function AppRow(props: {
     ...(tags ? ["tags.allowed"] : []),
     ...(containers === undefined
       ? []
-      : ["restartable", "safe_to_bounce", "essential"].map(
-          (list) => `containers.${instance.name}.${list}`,
-        )),
+      : [
+          ...["restartable", "safe_to_bounce", "essential"].map(
+            (list) => `containers.${instance.name}.${list}`,
+          ),
+          ...mediaFields(containers).map(([field]) => field),
+        ]),
   ]);
   const unsaved = edited.filter((key) => mine.has(key)).length;
   return (

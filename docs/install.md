@@ -203,6 +203,14 @@ on an empty volume, and serves only an allowed Host. CI runs it on every pull re
 `hardened` as a second argument, it runs the image read-only, with `no-new-privileges` and a named
 volume at `/config`.
 
+## Going back from 0.10.0
+
+0.9.0 does not know [`media_servers`](changes.md#while-something-is-playing). While the key is in
+`config.yaml`, it starts, but **restarts nothing on that Docker instance**, and its Changes page
+says it cannot read those lists. Its Journal may show them as removed. Other Docker instances and
+other changes work. To keep restarts, remove `media_servers` (on the page, take the names out of
+**Container that runs …** and save, before you go back). 0.9.0 does not check for streams.
+
 ## Upgrading to 0.9.0, and going back
 
 **Upgrading** from 0.8.1 is a change of the tag from `0.8` to `0.9`, or an upgrade of the PyPI

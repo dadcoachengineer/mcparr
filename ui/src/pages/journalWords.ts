@@ -20,6 +20,7 @@ const NOTES: Record<string, string> = {
   prompt_fatigue: "Too many questions went unanswered, so nobody was asked.",
   voided:
     "No longer valid: the settings or the token's level changed, or the time limit was reached.",
+  "voided; playing": "Not sent: its media server was playing.",
   // How a question or a change ended.
   "the server stopped": "MCParr stopped.",
   "the call was cut off": "The assistant's call was cut off.",
@@ -145,8 +146,12 @@ export function noteWords(note: string): string {
     return restored;
   }
   // Parts are joined with "; ", and one may hold that itself: what is not known stays as written.
-  return note
-    .split("; ")
+  const parts = note.split("; ");
+  // Counted as voided, and said as one.
+  if (parts[0] === "voided" && parts[1] === "playing") {
+    parts.splice(0, 2, "voided; playing");
+  }
+  return parts
     .map((part) => partWords(part) ?? part)
     .reduce((all, part) => `${all}${all.endsWith(".") ? " " : "; "}${part}`);
 }

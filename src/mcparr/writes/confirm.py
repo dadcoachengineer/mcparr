@@ -714,6 +714,8 @@ class Confirms:
             reply = _proved(stop.reply)
             detail = Reason.AFTER_TOKEN
             planned = row_words(stop.why, arguments) if isinstance(stop, Unmade) else None
+            if isinstance(stop, Unmade) and stop.passing:
+                detail = Reason.PLAYING
             # A yes to a question that a reload or another level has overtaken: nothing failed,
             # and it is answered as any other voided question.
             if turn.needs_person:
