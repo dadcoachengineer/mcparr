@@ -15,8 +15,9 @@ read 2026-12-24; see docs/services.md for each request):
   ``GET /api/v1/album``: database reads.
 
 ``/api/v1/artist/{id:int}`` takes a whole number only, so ``/api/v1/artist/lookup`` (a metadata
-provider search) can never match it. No ``command``, ``release``, ``search``, ``indexer``,
-``downloadclient``, ``config``, ``log``, ``blocklist`` or ``wanted/cutoff`` route is on the list.
+provider search) can never match it. Of ``command`` only the read of one by its id is on the
+list. No ``release``, ``search``, ``indexer``, ``downloadclient``, ``config``, ``log``,
+``blocklist`` or ``wanted/cutoff`` route is on it.
 
 Lidarr's answers carry fields MCParr never returns: the artist's ``path`` and ``rootFolderPath``,
 a queue row's ``outputPath`` and ``downloadId``, and a history row's ``data`` (download and info
@@ -120,6 +121,8 @@ REQUESTS: Final = RequestList(
     kind=KIND,
     rules=(
         RequestRule("status", "GET", "/api/v1/system/status"),
+        # Read by the search actions alone, to see how the command they sent ended.
+        RequestRule("command", "GET", "/api/v1/command/{id:int}"),
         RequestRule("health", "GET", "/api/v1/health"),
         RequestRule(
             "queue",

@@ -33,7 +33,13 @@ EVENT_CODES = {"grabbed": "1", "downloadFolderImported": "3", "downloadFailed": 
 
 
 def _status(name: str, version: str) -> dict[str, Any]:
-    return {"appName": name, "version": version, "branch": "main", "startTime": iso(ago(days=9))}
+    return {
+        "appName": name,
+        "instanceName": name,
+        "version": version,
+        "branch": "main",
+        "startTime": iso(ago(days=9)),
+    }
 
 
 def _health(world: World, instance: str) -> list[dict[str, Any]]:
@@ -187,6 +193,7 @@ def _series(world: World) -> list[dict[str, Any]]:
                 "year": title.year,
                 "status": "continuing",
                 "monitored": True,
+                "tags": [],
                 "tvdbId": title.tvdb,
                 "tmdbId": title.tmdb,
                 "imdbId": title.imdb,
@@ -320,7 +327,7 @@ def sonarr(world: World, request: httpx.Request) -> httpx.Response:
                 e
                 for e in _episodes(world)
                 if str(e["seriesId"]) == params.get("seriesId")
-                and str(e["seasonNumber"]) == params.get("seasonNumber")
+                and params.get("seasonNumber", str(e["seasonNumber"])) == str(e["seasonNumber"])
             ]
         )
 
@@ -402,6 +409,7 @@ def _movies(world: World, instance: str) -> list[dict[str, Any]]:
                 "monitored": copy.monitored,
                 "hasFile": copy.imported is not None,
                 "isAvailable": True,
+                "tags": [],
                 "tmdbId": title.tmdb,
                 "imdbId": title.imdb,
                 "sizeOnDisk": int(copy.size_gb * GB) if copy.imported else 0,
@@ -578,6 +586,7 @@ def _artist(world: World) -> dict[str, Any]:
         "status": "continuing",
         "monitored": True,
         "foreignArtistId": ARTIST["mbid"],
+        "tags": [],
         "added": iso(ago(days=90)),
         "path": f"/media/music/{ARTIST['name']}",
         "statistics": {

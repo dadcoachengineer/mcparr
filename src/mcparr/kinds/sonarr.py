@@ -28,7 +28,8 @@ with a file, ``episodeCount`` those with a file or that are monitored and have a
 read of one series sends zeros.
 
 ``/api/v3/series/{id:int}`` takes a whole number only, so ``/api/v3/series/lookup`` (a TVDB search)
-can never match it. No ``command``, ``release``, ``indexer`` or ``lookup`` route is on the list.
+can never match it. No ``release``, ``indexer`` or ``lookup`` route is on the list, and of
+``command`` only the read of one by its id.
 """
 
 from __future__ import annotations
@@ -137,6 +138,8 @@ REQUESTS: Final = RequestList(
     kind=KIND,
     rules=(
         RequestRule("status", "GET", "/api/v3/system/status"),
+        # Read by the search actions alone, to see how the command they sent ended.
+        RequestRule("command", "GET", "/api/v3/command/{id:int}"),
         RequestRule("health", "GET", "/api/v3/health"),
         RequestRule(
             "queue",

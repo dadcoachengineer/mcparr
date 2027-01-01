@@ -193,7 +193,7 @@ tools that make changes are not in that count. Each is offered only once you
 
 More fixes, each a named change that is off until you switch it on, like rescanning one item or
 requeueing one file. Each previews first, is confirmed and is recorded. No general write access, no
-arbitrary API calls, and no indexer searches. Planned, with
+arbitrary API calls, and no season, series or library searches. Planned, with
 no date yet ([`docs/PRD.md`](https://github.com/dadcoachengineer/mcparr/blob/main/docs/PRD.md) section 11).
 
 ## Documentation

@@ -128,6 +128,7 @@ MISSING = {"totalRecords": 120, "records": [{**EPISODE, "lastSearchTime": None}]
 async def test_the_request_list_is_exactly_these_reads() -> None:
     assert {(r.method, r.path) for r in REQUESTS.rules} == {
         ("GET", "/api/v3/system/status"),
+        ("GET", "/api/v3/command/{id:int}"),
         ("GET", "/api/v3/health"),
         ("GET", "/api/v3/queue"),
         ("GET", "/api/v3/queue/status"),

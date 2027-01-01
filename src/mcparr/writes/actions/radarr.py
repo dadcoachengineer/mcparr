@@ -23,19 +23,38 @@ Confirmed in Radarr's source (https://github.com/Radarr/Radarr, tag ``v7.1.2.111
 - ``Radarr.Api.V3/Queue/QueueController.cs``: ``GET /api/v3/queue`` with ``movieIds``.
 - ``Radarr.Api.V3/Tags/TagController.cs``: ``POST /api/v3/tag`` takes ``{"label"}`` of ``a-z``,
   ``0-9`` and ``-``, and gives the tag that has the label or makes one.
+
+The search of movies (``radarr_search_movie``), from the same source:
+
+- ``Radarr.Api.V3/Commands/CommandController.cs``: ``POST /api/v3/command`` with ``name`` and the
+  command's own keys answers 201 with the command (``id``, ``name``, ``body``, ``status``,
+  ``message``), started as a manual one. ``GET /api/v3/command/{id}`` gives it again.
+- ``NzbDrone.Core/IndexerSearch/MoviesSearchCommand.cs`` and ``MoviesSearchService.cs``:
+  ``MoviesSearch`` with ``movieIds``. Its message at the end is "Completed search for M movies.
+  N reports downloaded.", a total (``v5.2.6.8376``: "Movie search completed. N reports
+  downloaded."). A search that failed for one movie is logged and the others go on. An empty list
+  searches nothing and an unknown id fails the command.
+- ``NzbDrone.Core/DecisionEngine/Specifications/``: a search that was asked for ignores
+  ``monitored`` (``MonitoredMovieSpecification.cs``), availability
+  (``AvailabilitySpecification.cs``) and the delay profile (``DelaySpecification.cs``).
+- ``NzbDrone.Core/Messaging/Commands/CommandQueueManager.cs``, ``Push``: a command with the same
+  name and ids that is queued or started is answered as it is, and none is added.
+- ``NzbDrone.Core/MediaFiles/UpgradeMediaFileService.cs`` and ``RecycleBinProvider.cs``: a better
+  release takes the file's place, and the old file is deleted where no recycle bin is set.
 """
 
 from __future__ import annotations
 
-from typing import Any, Final, Literal
+import re
+from typing import Annotated, Any, Final, Literal
 
 from pydantic import Field
 
 from mcparr.outbound.rules import BodyKind
 from mcparr.tools.registry import ToolInput
-from mcparr.writes.actions import arr, arr_editor
+from mcparr.writes.actions import arr, arr_editor, arr_search
 from mcparr.writes.actions.arr import ArrApp, Seen
-from mcparr.writes.classes import ActionClass, Confirmer
+from mcparr.writes.classes import ActionClass, Confirmer, Effect, PersonReason
 from mcparr.writes.spec import (
     ActionSpec,
     ApplyContext,
@@ -173,6 +192,123 @@ SET_MOVIE_MONITORED: Final = ActionSpec(
     confirmer=Confirmer.PERSON,
     owner_may_delegate=True,
     idempotent=True,
+)
+
+
+# --- the search -----------------------------------------------------------------------------------
+
+SEARCH: Final = arr_search.command_rule(KIND, "v3", "MoviesSearch", "movieIds")
+SEARCHED: Final = arr_search.Kind(
+    app=APP,
+    singular="movie",
+    plural="movies",
+    joined="",
+    rule=SEARCH,
+    command="MoviesSearch",
+    key="movieIds",
+    finished=(
+        re.compile(
+            r"Completed search for (?P<items>[0-9]{1,6}) movies\. "
+            r"(?P<count>[0-9]{1,6}) reports downloaded\."
+        ),
+        re.compile(r"Movie search completed\. (?P<count>[0-9]{1,6}) reports downloaded\."),
+    ),
+)
+
+
+class MovieWanted(ToolInput):
+    movie_id: arr_editor.Id = Field(description=_MOVIE_ID)
+    tmdb_id: arr_editor.Id = Field(description=_TMDB_ID)
+
+
+class SearchMoviesInput(ToolInput):
+    instance: arr_editor.Instance = None
+    movies: Annotated[list[MovieWanted], Field(min_length=1, max_length=25)] = Field(
+        description="The movies to search for, each with its two ids"
+    )
+    dry_run: arr_editor.DryRun = False
+    confirm_token: arr_editor.ConfirmToken = None
+
+
+async def plan_search(context: PlanContext, arguments: SearchMoviesInput) -> Plan:
+    instance = arr.instance_of(context, APP, arguments.instance)
+    started, app_name = await arr.read_status(context, APP, instance)
+    wanted = []
+    for one in arguments.movies:
+        item = await arr.plan_item(context, APP, instance, one.movie_id, one.tmdb_id)
+        record = item.record
+        available = record.get("isAvailable")
+        wanted.append(
+            arr_search.Wanted(
+                id=item.id,
+                identity=f"movie:{item.id}:tmdb:{item.public}",
+                name=item.title,
+                folder=arr.folder(record.get("path")),
+                monitored=item.monitored,
+                # One that does not say is taken to have a file.
+                has_file=record.get("hasFile") is not False,
+                cutoff=arr_search.cutoff_of(record.get("movieFile")),
+                out=available if type(available) is bool else None,
+            )
+        )
+    queued: set[int] = set()
+    queue_read = True
+    for movie in wanted:
+        found, whole = await arr_search.queued(
+            context, APP, instance, "movieIds", movie.id, "movieId", frozenset({movie.id})
+        )
+        queued |= found
+        queue_read = queue_read and whole
+    return arr_search.search_plan(
+        SEARCHED,
+        wanted,
+        in_queue=frozenset(queued),
+        queue_read=queue_read,
+        started=started,
+        app_name=app_name,
+    )
+
+
+def expected_search(plan: Plan) -> ExpectedRequest:
+    return arr_search.expected(SEARCHED, plan)
+
+
+async def apply_search(context: ApplyContext, plan: Plan) -> ApplyResult:
+    return await arr_search.send_search(context, SEARCHED, plan)
+
+
+def meaning_search(plan: Plan) -> str:
+    return arr_search.meaning(SEARCHED)
+
+
+SEARCH_MOVIE: Final = ActionSpec(
+    name="radarr_search_movie",
+    title="Search for movies",
+    description=(
+        "Makes Radarr search your indexers for the movies you name, 25 at most; it can download "
+        "what it picks, also in place of a file you have, and also for a movie that is not "
+        "monitored or not out. For several, put them all in one call. There is no library search."
+    ),
+    service=KIND,
+    cls=ActionClass.INDEXER,
+    effects=frozenset({Effect.SEARCH}),
+    input_model=SearchMoviesInput,
+    plan=plan_search,
+    apply=apply_search,
+    expected=expected_search,
+    meaning=meaning_search,
+    phrase=arr_search.phrase,
+    outcome_words=arr_search.outcome_words(),
+    own_words=True,
+    plan_reads=("status", "movie", "queue", "command"),
+    write_rules=(SEARCH,),
+    targets_torrent=False,
+    confirmer=Confirmer.PERSON,
+    owner_may_delegate=True,
+    at_once=True,
+    plan_reasons=frozenset({PersonReason.MANY}),
+    items_capped=True,
+    items_word="movies",
 )
 
 

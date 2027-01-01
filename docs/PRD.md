@@ -106,8 +106,8 @@ accepts, and lists both in `docs/services.md`. Where an app has no read-only cre
 
 Each must be proven by a test.
 
-- R1. **Stored state only.** No request that makes an app search, grab, refresh, rescan, test, sync or
-  reannounce, or contact an indexer, tracker or metadata provider. Each service has a list of the requests
+- R1. **Stored state only.** No read, and no preview, makes an app search, grab, refresh, rescan,
+  test, sync or reannounce, or contact an indexer, tracker or metadata provider. Each service has a list of the requests
   the server may send, and a test fails on any other. A request is pinned by its HTTP method and an exact
   path template (no prefix matching: Plex, for one, has side-effecting GETs such as a section refresh) and,
   for an API that carries the operation in a parameter or the body, by that value too: Tautulli's `cmd`
@@ -128,6 +128,10 @@ Each must be proven by a test.
   - Restarting a container: the app does what it does at startup, such as contacting trackers or
     indexers or scanning its library.
   - Declining a request: Seerr asks TMDB for the title, to write its message.
+  - Searching for episodes, movies or albums you name: the app searches your indexers and may
+    download what it finds. One command, `EpisodeSearch`, `MoviesSearch` or `AlbumSearch`, whose
+    name is pinned and whose ids are those of the items read; no library, season, series or artist
+    command, and no empty list (`tests/writes/test_search.py`).
 
   Some reads are POSTs (logins, Tdarr's API), so the method is part of the pin. The HTTP client follows no
   redirects and has a timeout on every request.
@@ -187,6 +191,9 @@ Each must be proven by a test.
   - Sonarr: turn monitoring of a series on or off.
   - Sonarr, Radarr and Lidarr: monitor or unmonitor episodes, movies and albums, set a quality
     profile, add or remove allowed tags, and create an allowed tag (a person always confirms that).
+  - Sonarr, Radarr and Lidarr: search for episodes, movies or albums you name, 25 at most. Never a
+    season, series, artist or library, and never a special. The token needs the level Read, write
+    and search, set under Settings, Access; no token is raised on upgrade.
   - qBittorrent: set the category or the tags of one torrent.
   - Docker: restart a container the owner listed.
   - Seerr: decline a pending request. A person always confirms it, since it tells whoever asked. A
@@ -197,7 +204,9 @@ Each must be proven by a test.
   runs out that switch alone turns off, by the server's clock, and nothing previewed or asked before then is
   sent. Confirmation follows the size of the action. A change of more than one item, and any deletion: a person
   confirms every time. Any other change: MCParr asks you, unless you let the assistant confirm. A new install
-  asks you for everything. MCParr asks at most once for one call. Each change is sent at most once and recorded. Each sends one
+  asks you for everything. MCParr asks at most once for one call. A search for one episode, movie or
+  album: MCParr asks you, unless you let it run without asking (**No one**), which needs an hourly
+  limit and a wait between repeats. Its answer then says what the question would have. Each change is sent at most once and recorded. Each sends one
   fixed request of its own; the request lists in R1 are for reading. MCParr makes no other change to an app.
   Sonarr, Radarr and Lidarr may download things, or drop or unmatch a queued download, because of a change,
   and other tools may act on a torrent's category or tags.

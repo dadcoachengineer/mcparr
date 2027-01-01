@@ -1150,7 +1150,9 @@ class Confirms:
         if outcome is Outcome.APPLIED:
             return _Ended("applied", None, sender.status)
         if outcome in (Outcome.DRIFT, Outcome.FAILED):
-            return _Ended("drift", "the read back differs", sender.status)
+            words = change.call.action.outcome_words
+            detail = "the read back differs" if words is None else words.drift_detail
+            return _Ended("drift", detail, sender.status)
         if outcome is Outcome.UNKNOWN:
             return _Ended("unknown", "the read back could not tell", sender.status)
         return _Ended("applied_unverified", "the read back failed", sender.status)
@@ -1251,7 +1253,7 @@ class Confirms:
                     for one in found
                 ]
                 extra.append("That does not show whether this change did it.")
-        elif ended.detail == "the app refused the change":
+        elif ended.detail == "the app refused the change" and action.outcome_words is None:
             first = f"{app} refused the change{status}. It was sent once and will not be again."
             reason = sender.code
         elif sender.refusal is not None and ended.detail == f"not sent: {sender.refusal}":
@@ -1265,6 +1267,18 @@ class Confirms:
                 reason = reasons.SWITCHED_OFF
             if self._service.stopping:
                 reason = reasons.STOPPED
+        if (words := action.outcome_words) is not None:
+            # In the action's own words, which claim no more than the app's answer shows.
+            said_as = {
+                "applied": words.applied,
+                "applied_unverified": words.unverified,
+                "drift": words.drift,
+                "unknown": words.unknown,
+            }.get(ended.outcome)
+            if ended.detail == "the app refused the change":
+                said_as, reason = words.refused, sender.code
+            if said_as is not None:
+                first, extra = said_as.format(app=app, status=status), []
         # The action's own sentence for this status, where the change was not simply made.
         refused_as = sender.status is not None and ended.detail in (
             "the app refused the change",
@@ -1279,7 +1293,8 @@ class Confirms:
             first = f"{first} {ANSWERED_RUN}"
         lines = [first, said.heading, said.target, *said.lines]
         # What the change means holds only where it was read back.
-        if said.meaning is not None and ended.outcome == "applied":
+        # Nor with an action whose words say how it ended: its meaning says what is to come.
+        if said.meaning is not None and ended.outcome == "applied" and action.outcome_words is None:
             lines.append(said.meaning)
         lines += extra
         # What the read back found, in MCParr's words, for a change that may have left.
@@ -1583,7 +1598,7 @@ def _differs(one: dict[str, Any]) -> str:
 def _of(name: str, old: object, new: object, *, made: bool) -> str:
     """One change in a success's message."""
     if bare(name, old, new):
-        return asked(made)
+        return asked(name, made)
     if alone(name, old, new):
         words = done_words(name, old) if made else field_words(name, old)
         return f"{words}: {_shown(new)}"

@@ -38,6 +38,7 @@ FIELDS: Final = {
     "quality_profile": Field("quality profile"),
     "restarted": Field("restarted", yes="it shows a restart", no="it shows no restart"),
     "running": Field("running", yes="the container is running", no="the container is not running"),
+    "search_requested": Field("search requested"),
     "status": Field("status"),
     "tag": Field("tag"),
     "tag_exists": Field("tag there", yes="the tag is there", no="the tag is not there"),
@@ -83,15 +84,24 @@ def alone(name: str, old: object, new: object) -> bool:
     return stated(old, new) or (name == "tag" and old is None)
 
 
+# A change that says nothing beyond what is asked, as it is said where it was made and where it
+# was only asked for. A search is never said to be done: the app's answer proves the request.
+_BARE: Final = {
+    "restarted": ("restarted", "restart"),
+    "search_requested": ("search requested", "search requested"),
+}
+
+
 def bare(name: str, old: object, new: object) -> bool:
     """Whether a change says nothing beyond what is asked: a restart, from not restarted to
-    restarted. No sentence of it goes where the action is already named."""
-    return name == "restarted" and old is False and new is True
+    restarted, or a search. No sentence of it goes where the action is already named."""
+    return name in _BARE and old is False and new is True
 
 
-def asked(made: bool) -> str:
+def asked(name: str, made: bool) -> str:
     """A bare change in an answer's message: done where it was read back, asked for otherwise."""
-    return "restarted" if made else "restart"
+    done, wanted = _BARE[name]
+    return done if made else wanted
 
 
 def read(name: str, old: object, new: object, value: str, instead: str | None = None) -> str:

@@ -66,6 +66,10 @@ def _strings(annotation: object, metadata: Sequence[object]) -> Iterator[ArgKind
         )
         if any(isinstance(v.value if isinstance(v, Enum) else v, str) for v in values):
             yield _string(metadata, listed=True)
+    elif isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        # An object of a list: the strings of its own fields.
+        for info in annotation.model_fields.values():
+            yield from _strings(info.annotation, info.metadata)
     elif isinstance(annotation, type) and issubclass(annotation, str):
         yield _string(metadata, listed=False)
     elif not (isinstance(annotation, type) and issubclass(annotation, (int, float, type(None)))):

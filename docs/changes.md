@@ -6,9 +6,9 @@ Restarting a download client does interrupt its downloads while it restarts.
 
 | App | What can change |
 | --- | --- |
-| Sonarr | Whether a series is monitored (`sonarr_set_monitored`); [episodes, profiles and tags](#sonarr-radarr-and-lidarr). |
-| Radarr | [Whether a movie is monitored, its quality profile and tags](#sonarr-radarr-and-lidarr). |
-| Lidarr | [Whether albums are monitored, an artist's quality profile and tags](#sonarr-radarr-and-lidarr). |
+| Sonarr | Whether a series is monitored (`sonarr_set_monitored`); [episodes, profiles and tags](#sonarr-radarr-and-lidarr); [a search for episodes](#searching-for-episodes-movies-and-albums). |
+| Radarr | [Whether a movie is monitored, its quality profile and tags](#sonarr-radarr-and-lidarr); [a search for movies](#searching-for-episodes-movies-and-albums). |
+| Lidarr | [Whether albums are monitored, an artist's quality profile and tags](#sonarr-radarr-and-lidarr); [a search for albums](#searching-for-episodes-movies-and-albums). |
 | qBittorrent | [The category and the tags of a torrent](#a-torrents-category-and-tags). |
 | Docker | [A restart of a container you list](#restarting-a-container). |
 | Seerr | [A decline of a pending request](#declining-a-request). |
@@ -228,6 +228,35 @@ nothing may stop to ask you.
 | `Sonarr refused the change` | The app said no, and the answer names it. Look there. |
 | `Refused by a limit:` | Usually wait, then try again. The answer names the [limit](#limits). If it names the journal or free space, look at **Home**. |
 
+## Searching for episodes, movies and albums
+
+`sonarr_search_episode`, `radarr_search_movie` and `lidarr_search_album` make the app search your
+indexers for up to 25 items you name. Episodes of several series, or albums of several artists, can
+go in one call. There is no season, series, artist or library search, and no search for specials
+(season 0), since one search for a special can fetch a whole season of them. The token needs the
+level **Read, write and search**, set under **Settings, Access**. An upgrade raises no token.
+
+- **The app can download what it picks, on its own**, and its notifications may go out.
+- **A file you have can be replaced** by a better version. Where the app has no recycle bin, the old
+  file is deleted.
+- **The app searches also for an item that is not monitored**, ignores the delay profile, and in
+  Radarr searches for a movie that is not out. A fake or early release can then be picked.
+- **A release can hold other episodes too**, and replace their files.
+- An item that is already in the queue is refused. Where MCParr can't read the whole queue, it says
+  so and goes on.
+- The answer says that the app took the search, and what the app's own message proves: how many
+  releases it sent to its download client, where it says so for all you asked. **0 does not show
+  why**: an indexer may have failed, or none may be enabled, or every release may have been
+  rejected. Sent is not downloaded. Where the answer to the request is lost, MCParr does not send
+  it again.
+
+**No one.** On the Changes page, under **Who confirms**, you can change **Me** to **No one** for a
+search. A call for one item then runs without a question, up to the [limit](#limits) of 20 an hour
+and 100 a day. Its answer says what a question would have, such as that you already had a file.
+More than one item still asks you, and so does every search where the hourly limit or the wait
+between repeats is off or can't be read. The limit counts calls: an assistant that sends four calls
+of one item is not asked.
+
 ## When something goes wrong
 
 If an answer says one of these, **look in the app** before you ask again. The answer names the app;
@@ -297,9 +326,10 @@ server, read MCParr's data folder or use your signed-in browser can get around a
 
 - Each token can make 60 changes an hour and 300 a day, and can ask you 6 questions an hour. A
   change of several items counts as one.
+- Searches have their own numbers: 20 an hour and 100 a day for each token.
 - After a change, or a question that did not end in a yes, that series waits 10 minutes, even to
   undo the change. A torrent and a container wait the same way, for any change to them, and so do a
-  Seerr request, a movie, an artist and a new tag.
+  Seerr request, a movie, an artist and a new tag. For a search, each item it named waits by itself.
 - One change takes up to 25 episodes or albums. `writes.limits.bulk_max` in `config.yaml` lowers
   that.
 - Within an hour, three failures, three noes or three cancelled or unanswered questions pause changes
@@ -470,8 +500,8 @@ user name `alex`, the tag `alex-picks` is left out and `alexpicks` is listed.
 
 Each has its own switch, as [above](#switching-it-on): whether up to 25 episodes, a movie or up to
 25 albums of one artist are monitored; the quality profile of a series, movie or artist; its tags;
-and a new tag, which a person always confirms. MCParr starts no search, but the app can download
-things because of a change:
+and a new tag, which a person always confirms. These changes start no search, but the app can
+download things because of one:
 
 - **Monitoring** lets release checks grab the item (an episode or album only if its series or artist
   is monitored too).

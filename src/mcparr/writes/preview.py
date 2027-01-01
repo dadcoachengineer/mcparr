@@ -102,6 +102,8 @@ from mcparr.writes.settings import (
 )
 from mcparr.writes.spec import (
     FIELD_NAME,
+    MAX_ITEM_CHARS,
+    MAX_PARENT_CHARS,
     ActionSpec,
     ExpectedRequest,
     MediaServer,
@@ -457,11 +459,16 @@ class PlanContext:
 def _twice(items: list[Any]) -> bool:
     """Whether two items of a list are one: texts that differ in letter case, in the form of a
     character or in the space around them alone count as one, as an app may read them."""
-    found = {
-        unicodedata.normalize("NFKC", item).strip().casefold() if isinstance(item, str) else item
-        for item in items
-    }
-    return len(found) != len(items)
+    return len({_one_form(item) for item in items}) != len(items)
+
+
+def _one_form(item: Any) -> Any:
+    """A list's item as it is compared: an object by what each of its fields holds."""
+    if isinstance(item, str):
+        return unicodedata.normalize("NFKC", item).strip().casefold()
+    if isinstance(item, dict):
+        return tuple((name, _one_form(value)) for name, value in sorted(item.items()))
+    return item
 
 
 def may_delegate(action: ActionSpec, plan: Plan | None) -> bool:
@@ -1243,6 +1250,23 @@ class Previews:
         if len(canonical(kept)) + room > MAX_ANSWER_BYTES:
             raise unmade(TOO_MANY_ITEMS)
 
+    def _items(self, service: str, plan: Plan) -> list[str]:
+        """The items as a preview and an answer show them: whole, and one that would not fit
+        refuses the change; or, where the plan names each one's two parts apart, each part masked
+        and then cut by itself."""
+
+        def shown(part: str, value: str, most: int) -> str:
+            return app_text(service, part, value, max_length=most) or "(no title)"
+
+        if len(plan.named) != len(plan.items):
+            return [shown("item", item, MAX_ANSWER_BYTES) for item in plan.items]
+        return [
+            shown("item", name, MAX_ITEM_CHARS)
+            + between
+            + (shown("parent", parent, MAX_PARENT_CHARS) if parent else "")
+            for name, between, parent in plan.named
+        ]
+
     def _words(self, action: ActionSpec, sentence: str) -> str:
         """A sentence of the action's (its meaning, one of ``before_send``), masked: without the
         values the call declared where the action says that the sentence is MCParr's own."""
@@ -1275,11 +1299,7 @@ class Previews:
                 }
                 for change in plan.changes
             ]
-            # Whole: an item is never cut. One that would not fit refuses the change.
-            items = [
-                app_text(action.service, "item", item, max_length=MAX_ANSWER_BYTES) or "(no title)"
-                for item in plan.items
-            ]
+            items = self._items(action.service, plan)
             means = (
                 self._words(action, action.meaning(plan))
                 if meaning and action.meaning is not None and changes
@@ -1403,7 +1423,7 @@ def plan_words(plan: Plan) -> str:
 
 def _planned(name: str, old: object, new: object) -> str:
     if bare(name, old, new):
-        return asked(made=False)
+        return asked(name, made=False)
     if alone(name, old, new):
         return f"{field_words(name, old)}: {_plain(new)}"
     return f"{field_words(name, old)}: {_plain(old)} to {_plain(new)}"
@@ -1418,6 +1438,8 @@ def _plain(value: object) -> str:
         return "yes" if value else "no"
     if isinstance(value, tuple):
         return ", ".join(_plain(item) for item in value) or "(nothing)"
+    if isinstance(value, dict):
+        return " ".join(f"{name} {_plain(item)}" for name, item in value.items())
     return str(value)
 
 

@@ -177,7 +177,10 @@ def test_the_upgrade_from_0_7_1_keeps_the_changes_as_set_and_the_new_ones_off(
         for value, tools in offered.items():
             assert names(server, value) == tools
         view = server.web("GET", "/settings/writes")
-        assert as_set(view) == before_view
+        now = as_set(view)
+        # The searches' class of changes is new here, and off.
+        assert now["classes"].pop("indexer") is False
+        assert now == before_view
         assert before_view["confirmer"] == "model"
         assert view["journal_locked"] is False
         assert view["problems"] == []

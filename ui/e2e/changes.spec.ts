@@ -95,7 +95,12 @@ test("a token can be made with its level, and read only is the default", async (
   const level = dialog.getByLabel("Level");
   await expect(level).toBeEnabled();
   await expect(level).toHaveValue("read");
-  await expect(level.locator("option")).toHaveText(["Read only", "Read and write"]);
+  // The levels above these two are the searches' own, and tested with them.
+  const searchLevels = /External|Indexer|search/;
+  await expect(level.locator("option").filter({ hasNotText: searchLevels })).toHaveText([
+    "Read only",
+    "Read and write",
+  ]);
   await expect(level).toHaveAccessibleDescription(
     "Can't change anything.",
   );

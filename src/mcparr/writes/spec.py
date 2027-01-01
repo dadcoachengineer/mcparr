@@ -188,6 +188,11 @@ class Plan:
     """Sentences of MCParr's own for the answer of a change that was sent without a question,
     where nobody saw a preview. No text of the app goes in."""
     declared: tuple[Literal, ...] = field(default=(), repr=False, compare=False)
+    named: tuple[tuple[str, str, str], ...] = ()
+    """How a question names each thing the change takes, where a name has two parts: the item's
+    own name, MCParr's words between the two, and its parent's name (empty for none). Each name is
+    masked and then cut by itself, so that a long parent's name cuts nothing off the item's: in
+    the question, and in the list of items of a preview and an answer."""
     before_send: tuple[str, ...] = ()
     """Sentences of MCParr's own that hold before the send and may not after it (how many other
     tags stay): the preview and the question say them, no later answer and no row of the journal
@@ -216,6 +221,11 @@ class Plan:
             type(one) is str for one in self.unasked_notes
         ):
             raise TypeError("unasked_notes is a tuple of texts")
+        if type(self.named) is not tuple or not all(
+            type(one) is tuple and len(one) == 3 and all(type(text) is str for text in one)
+            for one in self.named
+        ):
+            raise TypeError("a plan's named things are triples of texts")
         if self.raw is not None and not isinstance(self.raw, Raw):
             raise TypeError("a plan's raw object is wrapped in Raw")
         if self.no_change and self.changes:
@@ -315,6 +325,27 @@ class ApplyResult:
 
     def __post_init__(self) -> None:
         _literals(self.declared)
+
+
+@dataclass(frozen=True, kw_only=True)
+class OutcomeWords:
+    """How the answer of an action begins, by how the send ended, where "the change was made" and
+    "read back" would claim more than the app shows. Each is a sentence of MCParr's own;
+    ``{app}`` is the app's name and ``{status}`` the HTTP status, if there is one.
+    ``drift_detail`` is what the journal's row says where the app says it did not do it."""
+
+    applied: str
+    unverified: str
+    drift: str
+    unknown: str
+    refused: str
+    drift_detail: str
+
+
+# The most of an item's name and of its parent's, where a plan names them apart: 25 of both fit the
+# question and the answer kept for a repeat, with every sentence a search can add.
+MAX_ITEM_CHARS: Final = 50
+MAX_PARENT_CHARS: Final = 30
 
 
 class WriteRuleLike(Protocol):
@@ -455,6 +486,9 @@ class ActionSpec:
     items_capped: bool = False
     """The plan's ``items`` are the things the change changes (episodes, albums), so the owner's
     ``limits.bulk_max`` caps their number. False where they only describe one thing."""
+    outcome_words: OutcomeWords | None = None
+    """Where set, the answer says how the send ended in these words, and neither what was read
+    back nor what the change means."""
     media_reads: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     """The reads of the media server the owner tied a container to: GET rules by the server's
     kind. The plan reaches them by ``PlanContext.media_server`` alone."""

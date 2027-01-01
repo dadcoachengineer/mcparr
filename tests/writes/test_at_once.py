@@ -118,7 +118,11 @@ def row(s: Any) -> dict[str, Any]:
 
 def test_no_shipped_action_runs_without_a_question() -> None:
     """Adding one is a change to the PRD, made on purpose: this list changes with it."""
-    assert [one.name for one in shipped.ACTIONS if one.at_once] == []
+    assert [one.name for one in shipped.ACTIONS if one.at_once] == [
+        "sonarr_search_episode",
+        "radarr_search_movie",
+        "lidarr_search_album",
+    ]
 
 
 def test_the_made_up_action_is_taken() -> None:

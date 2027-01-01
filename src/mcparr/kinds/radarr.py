@@ -103,6 +103,8 @@ REQUESTS: Final = RequestList(
     kind=KIND,
     rules=(
         RequestRule("status", "GET", "/api/v3/system/status"),
+        # Read by the search actions alone, to see how the command they sent ended.
+        RequestRule("command", "GET", "/api/v3/command/{id:int}"),
         RequestRule("health", "GET", "/api/v3/health"),
         RequestRule(
             "queue",

@@ -177,6 +177,7 @@ def history_row(n: int, artist_id: int = 7, event: str = "grabbed") -> dict[str,
 async def test_the_request_list_is_exactly_these_reads() -> None:
     assert {(r.method, r.path) for r in REQUESTS.rules} == {
         ("GET", "/api/v1/system/status"),
+        ("GET", "/api/v1/command/{id:int}"),
         ("GET", "/api/v1/health"),
         ("GET", "/api/v1/queue"),
         ("GET", "/api/v1/queue/status"),

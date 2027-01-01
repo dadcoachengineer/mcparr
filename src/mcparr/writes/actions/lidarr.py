@@ -21,10 +21,27 @@ Confirmed in Lidarr's source (https://github.com/Lidarr/Lidarr, tag ``v3.1.6.507
   tagging there; an artist's refresh does, later.
 - ``Lidarr.Api.V1/Tags/TagController.cs``: ``POST /api/v1/tag`` takes ``{"label"}``, and gives the
   tag that has the label or makes one.
+
+The search of albums (``lidarr_search_album``), from the same source:
+
+- ``Lidarr.Api.V1/Commands/CommandController.cs``: ``POST /api/v1/command`` with ``name`` and the
+  command's own keys answers 201 with the command (``id``, ``name``, ``body``, ``status``,
+  ``message``), started as a manual one. ``GET /api/v1/command/{id}`` gives it again.
+- ``NzbDrone.Core/IndexerSearch/AlbumSearchCommand.cs`` and ``AlbumSearchService.cs``:
+  ``AlbumSearch`` with ``albumIds`` searches for each id in turn, and for each sets the message
+  "Album search completed. N reports downloaded.", so of several only the last one's number is
+  left. An empty list does nothing and an unknown id fails the command.
+- ``NzbDrone.Core/DecisionEngine/Specifications/``: a search that was asked for ignores
+  ``monitored``, and ``Search/SingleAlbumSearchMatchSpecification.cs`` rejects other albums and
+  discographies.
+- ``NzbDrone.Core/Messaging/Commands/CommandQueueManager.cs``, ``Push``: a command with the same
+  name and ids that is queued or started is answered as it is, and none is added.
+- ``Lidarr.Api.V1/Queue/QueueController.cs``: ``GET /api/v1/queue`` with ``artistIds``.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Annotated, Any, Final, Literal
 
@@ -32,9 +49,9 @@ from pydantic import Field
 
 from mcparr.outbound.rules import BodyKind
 from mcparr.tools.registry import ToolInput
-from mcparr.writes.actions import arr, arr_editor
+from mcparr.writes.actions import arr, arr_editor, arr_search
 from mcparr.writes.actions.arr import ArrApp, Seen
-from mcparr.writes.classes import ActionClass, Confirmer
+from mcparr.writes.classes import ActionClass, Confirmer, Effect, PersonReason
 from mcparr.writes.spec import (
     ActionSpec,
     ApplyContext,
@@ -232,6 +249,135 @@ SET_ALBUMS_MONITORED: Final = ActionSpec(
     confirmer=Confirmer.PERSON,
     owner_may_delegate=True,
     idempotent=True,
+)
+
+
+# --- the search -----------------------------------------------------------------------------------
+
+SEARCH: Final = arr_search.command_rule(KIND, "v1", "AlbumSearch", "albumIds")
+SEARCHED: Final = arr_search.Kind(
+    app=APP,
+    singular="album",
+    plural="albums",
+    joined=", by ",
+    rule=SEARCH,
+    command="AlbumSearch",
+    key="albumIds",
+    finished=(re.compile(r"Album search completed\. (?P<count>[0-9]{1,6}) reports downloaded\."),),
+)
+
+
+class AlbumWanted(ToolInput):
+    artist_id: arr_editor.Id = Field(description=_ARTIST_ID)
+    foreign_artist_id: ForeignId = Field(description=_FOREIGN_ID)
+    album_id: arr_editor.Id = Field(description="Lidarr's id of the album, as lidarr_item lists it")
+
+
+class SearchAlbumsInput(ToolInput):
+    instance: arr_editor.Instance = None
+    albums: Annotated[list[AlbumWanted], Field(min_length=1, max_length=25)] = Field(
+        description="The albums to search for, each with its own artist's two ids"
+    )
+    dry_run: arr_editor.DryRun = False
+    confirm_token: arr_editor.ConfirmToken = None
+
+
+async def plan_search(context: PlanContext, arguments: SearchAlbumsInput) -> Plan:
+    instance = arr.instance_of(context, APP, arguments.instance)
+    started, app_name = await arr.read_status(context, APP, instance)
+    artists: dict[tuple[int, str], arr.Item] = {}
+    records: dict[int, dict[int, dict[str, Any]]] = {}
+    for one in arguments.albums:
+        pair = (one.artist_id, one.foreign_artist_id.casefold())
+        if pair not in artists:
+            artists[pair] = await arr.plan_item(context, APP, instance, *pair)
+    for artist_id in {one.artist_id for one in arguments.albums}:
+        asked = frozenset(a.album_id for a in arguments.albums if a.artist_id == artist_id)
+        records[artist_id] = await _albums(context, instance, artist_id, tuple(asked))
+        if set(records[artist_id]) != asked:
+            raise PlanRefused(
+                "not_by_artist",
+                "At least one album_id is not an album of the artist named with it. Look the "
+                "albums up with lidarr_item.",
+            )
+    wanted = []
+    for one in arguments.albums:
+        item = artists[(one.artist_id, one.foreign_artist_id.casefold())]
+        record = records[one.artist_id][one.album_id]
+        _, name, monitored = _album(record)
+        statistics = record.get("statistics")
+        files = statistics.get("trackFileCount") if isinstance(statistics, dict) else None
+        wanted.append(
+            arr_search.Wanted(
+                id=one.album_id,
+                identity=f"album:{one.album_id}:mbid:{item.public}",
+                name=name,
+                parent=item.title,
+                folder=arr.folder(item.record.get("path")),
+                monitored=monitored and item.monitored,
+                # One that does not say is taken to have a file.
+                has_file=not (type(files) is int and files == 0),
+                out=arr_search.released(record.get("releaseDate")),
+            )
+        )
+    queued: set[int] = set()
+    queue_read = True
+    for artist_id, children in records.items():
+        found, whole = await arr_search.queued(
+            context, APP, instance, "artistIds", artist_id, "albumId", frozenset(children)
+        )
+        queued |= found
+        queue_read = queue_read and whole
+    return arr_search.search_plan(
+        SEARCHED,
+        wanted,
+        in_queue=frozenset(queued),
+        queue_read=queue_read,
+        started=started,
+        app_name=app_name,
+    )
+
+
+def expected_search(plan: Plan) -> ExpectedRequest:
+    return arr_search.expected(SEARCHED, plan)
+
+
+async def apply_search(context: ApplyContext, plan: Plan) -> ApplyResult:
+    return await arr_search.send_search(context, SEARCHED, plan)
+
+
+def meaning_search(plan: Plan) -> str:
+    return arr_search.meaning(SEARCHED)
+
+
+SEARCH_ALBUM: Final = ActionSpec(
+    name="lidarr_search_album",
+    title="Search for albums",
+    description=(
+        "Makes Lidarr search your indexers for the albums you name, 25 at most; it can download "
+        "what it picks, also in place of files you have. For several, of one artist or more, put "
+        "them all in one call. There is no artist or library search."
+    ),
+    service=KIND,
+    cls=ActionClass.INDEXER,
+    effects=frozenset({Effect.SEARCH}),
+    input_model=SearchAlbumsInput,
+    plan=plan_search,
+    apply=apply_search,
+    expected=expected_search,
+    meaning=meaning_search,
+    phrase=arr_search.phrase,
+    outcome_words=arr_search.outcome_words(),
+    own_words=True,
+    plan_reads=("status", "artist", "albums", "queue", "command"),
+    write_rules=(SEARCH,),
+    targets_torrent=False,
+    confirmer=Confirmer.PERSON,
+    owner_may_delegate=True,
+    at_once=True,
+    plan_reasons=frozenset({PersonReason.MANY}),
+    items_capped=True,
+    items_word="albums",
 )
 
 

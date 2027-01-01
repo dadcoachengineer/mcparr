@@ -7,10 +7,13 @@ heading to the next, as the notes of that version's GitHub Release.
 
 **Added:**
 
+- **Search for episodes, movies and albums** in Sonarr, Radarr and Lidarr, up to 25 you name, off
+  until you switch it on. Never a season, series or library search. It asks you, or, where you
+  choose **No one** for it, runs one item without a question, up to 20 an hour and 100 a day
+  ([changes](docs/changes.md#searching-for-episodes-movies-and-albums)).
 - **One confirmation for one request.** MCParr's words to the assistant now say never to ask you to
   confirm one change twice, and who asks
-  ([changes](docs/changes.md#how-often-you-are-asked)). No change runs without a question that did
-  not before.
+  ([changes](docs/changes.md#how-often-you-are-asked)).
 - **No restart while something plays.** Tie a container to your Plex, Jellyfin or Emby instance
   under **Settings, Changes**, and MCParr refuses to restart it while that server plays, or while it
   can't tell. A container you have not tied restarts as before

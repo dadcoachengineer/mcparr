@@ -75,7 +75,14 @@ from mcparr.safety.fence import (
 )
 from mcparr.safety.masker import MARKERS
 from mcparr.writes.classes import ActionClass, Audience, Effect, reason_sentences
-from mcparr.writes.spec import FIELD_NAME, ActionSpec, Plan, person_reasons
+from mcparr.writes.spec import (
+    FIELD_NAME,
+    MAX_ITEM_CHARS,
+    MAX_PARENT_CHARS,
+    ActionSpec,
+    Plan,
+    person_reasons,
+)
 from mcparr.writes.token import (
     MAX_PREVIEW_SECONDS,
     MAX_PROMPT_CHARS,
@@ -419,7 +426,22 @@ def build_prompt(
     app = action.app
     target = plan.target
     most = MAX_SHOWN_CHARS
-    title = shown("title", target.title, cap=most)
+
+    def both(name: str, between: str, parent: str) -> str:
+        """An item's name and its parent's, each cut by itself: the item's comes first. What
+        has to differ is the two together, which is checked below: an album named as its artist
+        is not mistaken for the artist."""
+        before = len(values)
+        room = MAX_ITEM_CHARS if parent else most
+        tail = shown("parent", parent, cap=MAX_PARENT_CHARS) if parent else ""
+        found = f"{shown('item', name, cap=room)}{between}{tail}"
+        del values[before:]
+        return found
+
+    if len(plan.named) == 1 and not plan.items:
+        title = both(*plan.named[0])
+    else:
+        title = shown("title", target.title, cap=most)
     identity = shown("id", target.identity, cap=most)
     parts = [
         _ASKS.format(
@@ -431,7 +453,14 @@ def build_prompt(
     ]
     if plan.items:
         # Each one whole: a title is never cut here.
-        items = ", ".join(shown("item", item) for item in plan.items)
+        # A plan that names the two parts apart has each cut, after it is masked.
+        if len(plan.named) == len(plan.items):
+            each = [both(*one) for one in plan.named]
+            if len({_alike(one) for one in each}) != len(each):
+                raise PromptTooLong
+            items = ", ".join(each)
+        else:
+            items = ", ".join(shown("item", item) for item in plan.items)
         parts.append(_ITEMS.format(word=action.items_word, count=len(plan.items), items=items))
     for change in plan.changes:
         old, new = shown("old", change.old), shown("new", change.new)

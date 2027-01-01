@@ -68,6 +68,7 @@ const NOTES: Record<string, string> = {
     "The app answered with an error, and reading it again shows something else.",
   "the app did not answer, and the read back differs":
     "The app did not answer, and reading it again shows something else.",
+  "the app says the search did not finish": "The app says the search did not finish.",
   "the read back differs": "Reading it again shows something else than planned.",
   "the read back could not tell": "Reading it again could not tell what happened.",
   "the read back failed": "The check after it failed.",
