@@ -2,6 +2,10 @@
 ``confirm_token``. What a call with the code does is in :mod:`mcparr.writes.confirm`, which
 uses the steps here.
 
+An action marked ``at_once`` that the owner lets run without a question gets no code and no
+question either: its plan goes on to :meth:`~mcparr.writes.confirm.Confirms.at_once` in this same
+call.
+
 The call goes through these steps, and the first that says no ends it: the arguments are typed,
 the instance is taken and the gate is asked, the preview limit counts the call, the guard looks at
 the arguments, a change a person has to confirm ends here where the client cannot be asked, the
@@ -55,8 +59,23 @@ from mcparr.safety.masker import Literal as Sensitive
 from mcparr.safety.masker import call_declared, declare_for_call
 from mcparr.safety.redact import HeldSecrets, current_held, holding
 from mcparr.tools.registry import ToolContext, ToolError, ToolInput
-from mcparr.writes.classes import MAX_ITEMS, Confirmer, Tier, allows, reason_sentences
-from mcparr.writes.elicit import NEEDS_PERSON, can_ask, session_of, with_way_out
+from mcparr.writes.classes import (
+    MAX_ITEMS,
+    Confirmer,
+    PersonReason,
+    Tier,
+    allows,
+    reason_sentences,
+)
+from mcparr.writes.elicit import (
+    NEEDS_PERSON,
+    ONE_AT_A_TIME,
+    OWNER_MAY_DELEGATE,
+    OWNER_MAY_LET_RUN,
+    can_ask,
+    session_of,
+    with_way_out,
+)
 from mcparr.writes.guard import (
     CHECK_FAILED,
     GuardRefused,
@@ -66,7 +85,14 @@ from mcparr.writes.guard import (
 )
 from mcparr.writes.journal import HELD_REMOVED, WITHHELD, Code, Entry, Journal
 from mcparr.writes.lease import Lease
-from mcparr.writes.limits import Limits, Reason, Refusal, Subject, target_reference
+from mcparr.writes.limits import (
+    Limits,
+    Reason,
+    Refusal,
+    Subject,
+    held_back,
+    target_reference,
+)
 from mcparr.writes.settings import (
     ENDED_AT_LIMIT,
     Restarts,
@@ -192,9 +218,12 @@ NEXT_DRY_RUN: Final = (
 )
 NEXT_DRY_RUN_UNASKED: Final = "This was a dry run, so there is no code. Show it to the user."
 NEXT_DRY_RUN_PERSON: Final = (
-    "This was a dry run, so there is no code. Show it to the user. To make the change, send the "
-    "call without dry_run: MCParr then asks the user itself, and there is nothing for you to send "
-    "after it."
+    "This was a dry run: nothing was sent. To make the change, send the call without dry_run: "
+    "MCParr asks the user. Do not ask them yourself."
+)
+NEXT_DRY_RUN_AT_ONCE: Final = (
+    "This was a dry run: nothing was sent. If the user asked for the change itself, send the call "
+    "without dry_run. Do not ask them to confirm it."
 )
 NEXT_NO_CHANGE: Final = "It is already as asked: there is no code and nothing to send."
 NEXT_NO_CHANGE_PERSON: Final = "It is already as asked: there is nothing to send."
@@ -220,6 +249,10 @@ class Call:
     """A call with a code holds the preview's turn, so no earlier call with it sent anything."""
     approved: bool = False
     """Whether a person's yes was taken in this call."""
+    asked_out: bool = False
+    """Whether a question about this call's change was recorded, to go out."""
+    at_once: bool = False
+    """The change goes out in this call without a question, as the owner set."""
     journaled: bool = False
     """The journal has the row for this call's use of its code."""
     journal_busy: bool = False
@@ -295,6 +328,11 @@ class ToAsk:
     gate: Gate
     arguments: ToolInput = field(repr=False)
     plan: Plan = field(repr=False)
+
+
+@dataclass(frozen=True)
+class ToSend(ToAsk):
+    """A previewed change that the owner lets run without a question."""
 
 
 class Stop(Exception):
@@ -432,6 +470,19 @@ def may_delegate(action: ActionSpec, plan: Plan | None) -> bool:
     return action.owner_may_delegate and not (plan is not None and person_reasons(action, plan))
 
 
+def way_out(action: ActionSpec, plan: Plan | None, writes: WriteSettings) -> str | None:
+    """What a refusal adds where nobody can be asked: how else the change can be made, and for
+    a change of several things that sending them one at a time is no way."""
+    if plan is not None and PersonReason.MANY in person_reasons(action, plan):
+        return ONE_AT_A_TIME
+    if not may_delegate(action, plan):
+        return None
+    if not action.at_once:
+        return OWNER_MAY_DELEGATE
+    # Already so where the owner chose it and only the limits hold it back.
+    return None if writes.confirmer(action) is Confirmer.MODEL else OWNER_MAY_LET_RUN
+
+
 def authorization_of(request: HTTPConnection) -> str | None:
     found = request.headers.getlist("authorization")
     return found[0] if len(found) == 1 else None
@@ -476,8 +527,8 @@ class Previews:
     # --- the call --------------------------------------------------------------------------------
 
     async def answer(self, call: Call) -> Reply | ToAsk:
-        """The preview of ``call``, which has no code, or what to ask a person about. It raises
-        only where the call is cancelled."""
+        """The preview of ``call``, which has no code, what to ask a person about, or what to
+        send at once (:class:`ToSend`). It raises only where the call is cancelled."""
         try:
             return await self._answer(call)
         except Stop as stop:
@@ -532,9 +583,11 @@ class Previews:
         except PreviewError:
             raise unmade(UNPREVIEWABLE) from None
         confirmer = self.confirmer_of(call.action, gate.runtime, plan=plan)
+        at_once = call.action.at_once and confirmer is Confirmer.MODEL
         if plan.no_change:
             self.still(call, gate)
-            person = confirmer is Confirmer.PERSON
+            # Where nothing is left to send, neither has a code to speak of.
+            person = at_once or confirmer is Confirmer.PERSON
             return self._shown(call, gate, plan, status="no_change", person=person)
         self._repeats_whole(call, gate.instance, plan)
         if confirmer is Confirmer.PERSON:
@@ -551,6 +604,7 @@ class Previews:
                 instance=gate.instance,
                 action_class=call.action.cls,
                 identity=identity,
+                parts=plan.parts,
             ),
             plan=plan,
             state=state,
@@ -562,10 +616,20 @@ class Previews:
             person = confirmer is Confirmer.PERSON
             why = self.why_not_asked(call, gate) if person else None
             if why is not None:
-                why = with_way_out(why, may_delegate(call.action, plan))
-            return self._shown(call, gate, plan, status="dry_run", person=person, unasked=why)
+                why = with_way_out(why, way_out(call.action, plan, gate.runtime.writes))
+            return self._shown(
+                call,
+                gate,
+                plan,
+                status="dry_run",
+                person=person,
+                unasked=why,
+                at_once=at_once,
+            )
         if confirmer is Confirmer.PERSON:
             return ToAsk(gate, arguments, plan)
+        if at_once:
+            return ToSend(gate, arguments, plan)
         return self._issue(call, gate, arguments, plan, confirmer)
 
     def _askable(self, call: Call, gate: Gate, *, dry_run: bool, plan: Plan | None = None) -> None:
@@ -578,7 +642,9 @@ class Previews:
                 () if plan is None else reason_sentences(person_reasons(call.action, plan))
             )
             said = " ".join([*reasons_of_plan, said])
-            raise unmade(with_way_out(said, may_delegate(call.action, plan)))
+            if plan is not None and self.could_run_unasked(call.action, gate.runtime):
+                self._limits.unasked(self.subject_of(call, gate, plan))
+            raise unmade(with_way_out(said, way_out(call.action, plan, gate.runtime.writes)))
 
     def why_not_asked(self, call: Call, gate: Gate) -> str | None:
         """Why nobody can be asked through this call's client; None where somebody can."""
@@ -730,8 +796,30 @@ class Previews:
         return kept is not None and kept.ends != ends_seen()
 
     def confirmer_of(self, action: ActionSpec, runtime: Runtime, *, plan: Plan | None) -> Confirmer:
-        """Who confirms: ``plan`` is the change's, or None where there is none yet."""
-        return runtime.writes.confirmer(action, plan)
+        """Who confirms: ``plan`` is the change's, or None where there is none yet. For an
+        action marked ``at_once``, ``MODEL`` means that nobody is asked, and only where the
+        limits that hold it are in force."""
+        found = runtime.writes.confirmer(action, plan)
+        unasked = action.at_once and found is Confirmer.MODEL
+        if unasked and held_back(runtime.writes.limits, action.cls) is not None:
+            return Confirmer.PERSON
+        return found
+
+    def could_run_unasked(self, action: ActionSpec, runtime: Runtime) -> bool:
+        """Whether the owner chose that this action runs without a question, whether or not the
+        limits let it now."""
+        return action.at_once and runtime.writes.confirmer(action) is Confirmer.MODEL
+
+    def subject_of(self, call: Call, gate: Gate, plan: Plan, *, attempt: str = "") -> Subject:
+        return Subject(
+            token_id=gate.token_id,
+            tool=call.action.name,
+            instance=gate.instance,
+            action_class=call.action.cls,
+            attempt=attempt,
+            identity=plan.target.identity,
+            parts=plan.parts,
+        )
 
     # --- limits and the journal ------------------------------------------------------------------
 
@@ -998,9 +1086,9 @@ class Previews:
             declare_for_call(plan.declared)
             await self.build_maskers(call)
             plan = self._held_to_rules(action, plan)
-            if plan.items and action.items_capped:
+            count = max(len(plan.parts), len(plan.items) if action.items_capped else 0)
+            if count:
                 # The owner's cap on the items of one change, recorded as the other limits are.
-                count = len(plan.items)
                 subject = Subject(
                     token_id=gate.token_id,
                     tool=action.name,
@@ -1057,7 +1145,7 @@ class Previews:
         if plan.privacy is not None and not action.targets_torrent:
             _log.error("%s: its plan speaks of a tracker, and it acts on no torrent", action.name)
             raise Stop(Reply("error", reasons.INTERNAL, INTERNAL))
-        if len(plan.items) > MAX_ITEMS:
+        if len(plan.items) > MAX_ITEMS or len(plan.parts) > MAX_ITEMS:
             raise unmade(TOO_MANY_ITEMS)
         return replace(plan, person_reasons=person_reasons(action, plan))
 
@@ -1236,6 +1324,7 @@ class Previews:
         seconds: int = 0,
         person: bool = False,
         unasked: str | None = None,
+        at_once: bool = False,
     ) -> Reply:
         """The answer: MCParr's words, the app's text masked and fenced, and the code last, added
         after all masking, which might take it for a secret."""
@@ -1269,6 +1358,8 @@ class Previews:
             then = NEXT_PREVIEW
             if status == "dry_run":
                 then = NEXT_DRY_RUN_PERSON if person else NEXT_DRY_RUN
+                if at_once:
+                    then = NEXT_DRY_RUN_AT_ONCE
                 if unasked is not None:
                     then = f"{NEXT_DRY_RUN_UNASKED} {unasked}"
             lines.append(then)

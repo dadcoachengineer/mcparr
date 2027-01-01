@@ -39,7 +39,13 @@ from mcparr.web.instances import (
 )
 from mcparr.web.masking import title_of as app_title
 from mcparr.writes.changes import ChangeLog
-from mcparr.writes.classes import ActionClass, Confirmer, may_ask_clauses, may_ask_words
+from mcparr.writes.classes import (
+    ActionClass,
+    Confirmer,
+    PersonReason,
+    may_ask_clauses,
+    may_ask_words,
+)
 from mcparr.writes.guard import refused_names
 from mcparr.writes.journal import (
     MAX_RETENTION_DAYS,
@@ -53,6 +59,7 @@ from mcparr.writes.limits import (
     MAX_PER_DAY,
     MAX_PER_HOUR,
     LimitSettings,
+    held_back,
 )
 from mcparr.writes.settings import (
     DURATIONS,
@@ -116,6 +123,14 @@ OWNER_SENTENCES: Final[Mapping[str, str]] = {
     "Settings, Changes (or config.yaml); tags steer downloads, so this can start or drop one.",
     "lidarr_create_tag": "Creates one tag in Lidarr, on nothing, only one allowed in "
     "Settings, Changes (or config.yaml).",
+}
+
+
+# Why MCParr asks although the owner chose "No one" (limits.held_back).
+_HELD_BACK: Final = {
+    "hourly": "No hourly limit, so it asks me.",
+    "wait": "No wait between repeats, so it asks me.",
+    "unread": "A limit can't be read, so it asks me.",
 }
 
 
@@ -451,9 +466,25 @@ def _limit_view(
     }
 
 
+def _no_one(action: ActionSpec, settings: WriteSettings) -> dict[str, Any]:
+    """What the page says under "No one", with the numbers in force, and whether the limits make
+    MCParr ask all the same."""
+    held = held_back(settings.limits, action.cls)
+    if held is not None:
+        return {"asks": True, "line": _HELD_BACK[held]}
+    caps = LimitSettings.read(settings.limits).caps[action.cls]
+    line = f"No question, up to {caps.per_hour} an hour"
+    if caps.per_day is not None:
+        line = f"{line}, {caps.per_day} a day"
+    line = f"{line}."
+    if PersonReason.MANY in action.may_ask:
+        line = f"{line} Asks me for more than one."
+    return {"asks": False, "line": line}
+
+
 def _confirmers_view(
     ws: Workspace, actions: Mapping[str, ActionSpec], settings: WriteSettings
-) -> list[dict[str, str | None]]:
+) -> list[dict[str, object]]:
     """Who confirms each action that the owner may delegate, one entry for all instances."""
     kinds = {instance.kind for instance in ws.config.instances}
     return [
@@ -463,6 +494,8 @@ def _confirmers_view(
             "app": app_title(action.service),
             "confirmer": settings.confirmer(action).value,
             "asks_anyway": may_ask_clauses(action.may_ask),
+            # The second choice of such an action is that nobody is asked.
+            "at_once": _no_one(action, settings) if action.at_once else None,
         }
         for action in actions.values()
         if action.owner_may_delegate and action.service in kinds
@@ -666,6 +699,7 @@ def page_view(
                         "class": action.cls.value,
                         "asks_a_person": settings.confirmer(action) is Confirmer.PERSON,
                         "asks_anyway": may_ask_clauses(action.may_ask),
+                        "at_once": action.at_once,
                         "on": switched.get(action.name) is True,
                         "in_force": instance.name in offered.get(action.name, ()),
                     }

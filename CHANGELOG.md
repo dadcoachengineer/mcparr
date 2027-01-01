@@ -7,12 +7,21 @@ heading to the next, as the notes of that version's GitHub Release.
 
 **Added:**
 
+- **One confirmation for one request.** MCParr's words to the assistant now say never to ask you to
+  confirm one change twice, and who asks
+  ([changes](docs/changes.md#how-often-you-are-asked)). No change runs without a question that did
+  not before.
 - **No restart while something plays.** Tie a container to your Plex, Jellyfin or Emby instance
   under **Settings, Changes**, and MCParr refuses to restart it while that server plays, or while it
   can't tell. A container you have not tied restarts as before
   ([changes](docs/changes.md#while-something-is-playing),
   [#674](https://github.com/dadcoachengineer/mcparr/issues/674)). To go back to 0.9.0 and keep
   restarts, remove `media_servers` from `config.yaml` first.
+
+**Changed:**
+
+- A call that changes the monitoring of 2 or more episodes or albums now always asks a person, also
+  where you let the assistant confirm.
 
 **Fixed:**
 
@@ -21,8 +30,8 @@ heading to the next, as the notes of that version's GitHub Release.
   listed as one with a problem
   ([#696](https://github.com/dadcoachengineer/mcparr/issues/696)).
 - An answer that comes after its question closed now says so where MCParr can still tell (not
-  after a restart), with how long the pause lasts, and the **Journal** records it. The **Journal**
-  names a change's switch as the **Changes** page does, and says which limit refused a call
+  after a restart), with how long the pause lasts where that may be told, and the **Journal**
+  records it. The **Journal** names a change's switch as the **Changes** page does, and says which limit refused a call
   ([#699](https://github.com/dadcoachengineer/mcparr/issues/699)).
 
 ## 0.9.0

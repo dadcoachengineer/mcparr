@@ -6,7 +6,7 @@ memory, for one test. Nothing in the package does that, and no setting can.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Annotated, Any
 
 import pytest
@@ -15,7 +15,8 @@ from pydantic import Field
 
 from mcparr.tools.registry import ToolInput
 from mcparr.writes import shipped
-from mcparr.writes.classes import ActionClass
+from mcparr.writes.actions.sonarr import SET_MONITORED
+from mcparr.writes.classes import ActionClass, Confirmer, Effect, PersonReason
 from mcparr.writes.spec import ActionSpec, ApplyContext, ApplyResult, Plan, PlanContext
 from mcparr.writes.wrules import RoundTripRule
 
@@ -72,3 +73,45 @@ def action(**changed: Any) -> ActionSpec:
 
 def register(monkeypatch: pytest.MonkeyPatch, *specs: ActionSpec) -> None:
     monkeypatch.setattr(shipped, "ACTIONS", specs)
+
+
+@dataclass
+class Found:
+    """What the plan of the made-up at-once action says beside Sonarr's answer. A test changes it
+    between two calls."""
+
+    reasons: frozenset[PersonReason] = frozenset()
+    parts: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
+    identity: str | None = None
+
+
+def at_once(found: Found | None = None, **changed: Any) -> ActionSpec:
+    """A made-up action that its owner can let run without a question: the shipped series switch,
+    as if it searched. No shipped action is one."""
+    read = Found() if found is None else found
+
+    async def plan(context: PlanContext, arguments: Any) -> Plan:
+        made = await SET_MONITORED.plan(context, arguments)
+        if read.identity is not None:
+            made = replace(made, target=replace(made.target, identity=read.identity))
+        parts = read.parts
+        if parts and "SELF" in parts:
+            parts = tuple(made.target.identity if one == "SELF" else one for one in parts)
+        return replace(
+            made,
+            person_reasons=read.reasons,
+            parts=parts,
+            unasked_notes=read.notes,
+        )
+
+    values: dict[str, Any] = {
+        "plan": plan,
+        "plan_reasons": frozenset(PersonReason),
+        "cls": ActionClass.INDEXER,
+        "effects": frozenset({Effect.SEARCH}),
+        "confirmer": Confirmer.PERSON,
+        "owner_may_delegate": True,
+        "at_once": True,
+    }
+    return replace(SET_MONITORED, **{**values, **changed})

@@ -1127,6 +1127,8 @@ export interface ChangeAction {
   asks_a_person: boolean;
   // "when X, or when Y": when a person is asked although the assistant confirms; else null.
   asks_anyway: string | null;
+  // Its second choice under Who confirms is that nobody is asked.
+  at_once: boolean;
   // The action's own switch as config.yaml has it, and whether the running server offers it.
   on: boolean;
   in_force: boolean;
@@ -1152,6 +1154,9 @@ export interface ChangeChoice {
   confirmer: ChangeConfirmer;
   // As ChangeAction.asks_anyway.
   asks_anyway: string | null;
+  // Where "model" means that nobody is asked: what the row says under that choice, and whether
+  // the limits make MCParr ask all the same. Null where it means that the assistant confirms.
+  at_once: { asks: boolean; line: string } | null;
 }
 
 export interface ChangeLimit {
@@ -1326,7 +1331,7 @@ export interface JournalPage {
   labels: Record<string, string>;
   // What the Changes page calls each instance, and each change this build has.
   names: Record<string, string>;
-  actions: Record<string, { title: string; app: string; class: string }>;
+  actions: Record<string, { title: string; app: string; class: string; at_once: boolean }>;
   state: { kind: JournalProblem; revision?: string } | null;
   prune_held: string | null;
 }

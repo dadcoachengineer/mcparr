@@ -186,6 +186,18 @@ Code tab of the Claude desktop app. Anything else, or no answer, changes nothing
 **A yes shows that your program answered, not that a person did.** Some programs can be set up to
 answer for you.
 
+### How often you are asked
+
+- A change of more than one item, such as monitoring two episodes: a person confirms, whatever you
+  set. One call asks once, so ask your assistant to put several items in one call. More than 25
+  items, or items of different tools, take more than one yes.
+- Any other change: MCParr asks you, unless you choose otherwise below.
+
+MCParr counts only its own questions. Your program may ask before it runs a tool; MCParr cannot turn
+that off. Where MCParr asks you, you can tell your program to stop asking about that one tool. In
+Claude Code, add `mcp__<your server name>__<tool>` to the allowed tools. Do not do that for a tool
+whose change the assistant confirms.
+
 ### Letting the assistant confirm
 
 On the Changes page, open the app. Beside a change that is on, under **Who confirms**, you can
@@ -193,8 +205,8 @@ change **Me** to **The assistant**. The choice covers every instance of the app.
 MCParr then does not ask you. It tells the assistant to show you the change first and wait for your
 yes, but it cannot check that. **The assistant can make the change without showing it to you.**
 
-Keep your program asking before it runs a tool. If you always allow this tool, nothing may stop to
-ask you.
+For such a change, keep your program asking before it runs a tool. If you always allow this tool,
+nothing may stop to ask you.
 
 ## What each answer means
 
@@ -207,7 +219,7 @@ ask you.
 | `The form came back without a choice.` | Neither **Run** nor **Do not run** was chosen. Nothing was sent. |
 | `The confirmation was cancelled.` | The question was closed. Nothing was sent. |
 | `Nobody answered in time.` | Nothing was sent. Ask again if you still want it. |
-| `The question closed without an answer.` | Your answer came too late. Nothing was sent. Ask again, after the pause if the answer names one. |
+| `The question closed without an answer.` | Your answer came too late. Nothing was sent for it. Ask again, after the pause if the answer names one. |
 | `The confirmation was answered too fast to be a person's.` | Nothing was sent. Ask again, and read the question first. |
 | `A question with this token is still waiting` | Answer it where it is open, or wait for it to run out. |
 | `This answer doesn't fit a question that is still open` | Answer the open question. If none is open, ask again. |
@@ -283,7 +295,8 @@ server, read MCParr's data folder or use your signed-in browser can get around a
 
 ## Limits
 
-- Each token can make 60 changes an hour and 300 a day, and can ask you 6 questions an hour.
+- Each token can make 60 changes an hour and 300 a day, and can ask you 6 questions an hour. A
+  change of several items counts as one.
 - After a change, or a question that did not end in a yes, that series waits 10 minutes, even to
   undo the change. A torrent and a container wait the same way, for any change to them, and so do a
   Seerr request, a movie, an artist and a new tag.

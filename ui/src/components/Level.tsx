@@ -73,7 +73,7 @@ export function LevelField({
 export function RaiseWarning(): ReactNode {
   return (
     <p className="warn" role="status">
-      Keep your assistant asking before it runs a tool. Don&apos;t set it to always allow.
+      For changes the assistant confirms, keep your program asking before it runs a tool.
     </p>
   );
 }

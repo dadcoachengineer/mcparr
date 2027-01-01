@@ -29,14 +29,14 @@ import mcparr.writes.token as token_module
 from mcparr import download_code, person_code, service, snapshots
 from mcparr.outbound.client import ServiceClient, ServiceError
 from mcparr.outbound.rules import RequestNotAllowed
-from mcparr.service import ACTION_INSTRUCTIONS, INSTRUCTIONS, PERSON_INSTRUCTIONS
+from mcparr.service import ACTION_INSTRUCTIONS, INSTRUCTIONS
 from mcparr.tokens import make_token, set_token_tier
 from mcparr.tools.registry import ToolError
 from mcparr.writes import preview
 from mcparr.writes.actions import sonarr
 from mcparr.writes.actions.sonarr import SET_MONITORED, SetMonitoredInput
 from mcparr.writes.classes import ActionClass, Confirmer, Effect, Tier
-from mcparr.writes.elicit import NEEDS_PERSON, with_way_out
+from mcparr.writes.elicit import NEEDS_PERSON, OWNER_MAY_DELEGATE, with_way_out
 from mcparr.writes.guard import GuardRefused
 from mcparr.writes.journal import (
     HELD_REMOVED,
@@ -1291,7 +1291,7 @@ async def test_a_change_a_person_confirms_is_refused_before_anything_is_read(
         handshake = await c.call(who=who)
         # A 2026-07-28 client that declares no form.
         modern = await c.modern(who=who)
-    told = with_way_out(NEEDS_PERSON, action.owner_may_delegate)
+    told = with_way_out(NEEDS_PERSON, OWNER_MAY_DELEGATE if action.owner_may_delegate else None)
     assert said(handshake) == f"{NAME}: {told}"
     assert said(modern) == f"{NAME}: {told}"
     assert rig.sonarr.log == []
@@ -1876,7 +1876,7 @@ async def test_a_caller_offered_an_action_is_not_told_every_tool_is_read_only(
     assert reading == INSTRUCTIONS
     assert offered == ACTION_INSTRUCTIONS
     assert "Every tool is read-only" not in offered
-    assert "previews first" in offered[:512]
+    assert "confirm one change twice" in offered[:512]
 
 
 @pytest.mark.parametrize("method", ["initialize", "server/discover"])
@@ -1948,8 +1948,7 @@ async def test_the_tool_list_says_how_its_change_is_confirmed(
         assert action["description"].endswith(service.CONFIRMED_BY_A_PERSON)
         # The same list goes to a client that cannot be asked: it is promised no question.
         assert (
-            "Where this program can show the question, MCParr asks the user itself and answers "
-            "with what came of it; otherwise the call says what to do instead."
+            "MCParr asks the user itself where it can, and otherwise says what to do."
         ) in action["description"]
         assert "the code the preview gave" not in action["description"]
         assert token == "Not used here: a person confirms this change, so there is no code."
@@ -1966,16 +1965,15 @@ async def test_the_instructions_promise_no_code_where_a_person_confirms(
     async with rig.running() as c:
         told = await instructions(c, "local", method)
         assert await instructions(c, "read", method) == INSTRUCTIONS
-    assert told == PERSON_INSTRUCTIONS
-    assert PERSON_INSTRUCTIONS != ACTION_INSTRUCTIONS
-    # What a client is sure to read says both.
+    # One text for every caller that is offered a change, whoever confirms it.
+    assert told == ACTION_INSTRUCTIONS
+    # What a client is sure to read.
     for said_first in (
-        "Asking for a change is not yet a yes",
-        "gives no code",
-        "unless its description says a person confirms, previews first",
+        "Never ask the user to confirm one change twice.",
+        "Each tool's description says how it is confirmed.",
+        "Asking for a change is not yet that yes.",
     ):
         assert said_first in told[:512]
-    assert "a person confirms" not in ACTION_INSTRUCTIONS
 
 
 @pytest.mark.parametrize("person", [False, True])

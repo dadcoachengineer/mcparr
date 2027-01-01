@@ -181,6 +181,12 @@ class Plan:
     person_reasons: frozenset[PersonReason] = frozenset()
     privacy: Privacy | None = None
     items: tuple[str, ...] = ()
+    parts: tuple[str, ...] = ()
+    """One identity for each thing the change takes, where it can take several: more than one
+    needs a person, and each waits by itself after the change, or a question about it."""
+    unasked_notes: tuple[str, ...] = ()
+    """Sentences of MCParr's own for the answer of a change that was sent without a question,
+    where nobody saw a preview. No text of the app goes in."""
     declared: tuple[Literal, ...] = field(default=(), repr=False, compare=False)
     before_send: tuple[str, ...] = ()
     """Sentences of MCParr's own that hold before the send and may not after it (how many other
@@ -202,6 +208,14 @@ class Plan:
             raise TypeError("a plan's privacy is a Privacy or None")
         if type(self.items) is not tuple or not all(type(item) is str for item in self.items):
             raise TypeError("a plan's items are a tuple of titles")
+        if type(self.parts) is not tuple or not all(
+            type(part) is str and part for part in self.parts
+        ):
+            raise TypeError("a plan's parts are a tuple of identities")
+        if type(self.unasked_notes) is not tuple or not all(
+            type(one) is str for one in self.unasked_notes
+        ):
+            raise TypeError("unasked_notes is a tuple of texts")
         if self.raw is not None and not isinstance(self.raw, Raw):
             raise TypeError("a plan's raw object is wrapped in Raw")
         if self.no_change and self.changes:
@@ -225,12 +239,22 @@ class ExpectedRequest:
 
 def person_reasons(action: ActionSpec, plan: Plan) -> frozenset[PersonReason]:
     """Every reason a person has to confirm ``plan``'s change: what the plan gives, declared or
-    not, and for an action on a torrent the tracker's, unless the plan says it is public."""
+    not, that it takes more than one thing, and for an action on a torrent the tracker's, unless
+    the plan says it is public."""
     found = set(plan.person_reasons)
+    if len(plan.parts) > 1 or (action.items_capped and len(plan.items) > 1):
+        found.add(PersonReason.MANY)
     if action.targets_torrent and plan.privacy is not Privacy.PUBLIC:
         private = plan.privacy is Privacy.PRIVATE
         found.add(PersonReason.PRIVATE_TRACKER if private else PersonReason.UNKNOWN_TRACKER)
     return frozenset(found)
+
+
+def person_effects(action: ActionSpec) -> frozenset[Effect]:
+    """The effects of ``action`` for which a person confirms, whatever the settings say. The
+    search of an action marked ``at_once`` is the one the owner can let run."""
+    found = action.effects & PERSON_EFFECTS
+    return found - {Effect.SEARCH} if action.at_once else found
 
 
 class OwnerSetting(Enum):
@@ -366,6 +390,8 @@ FIELD_NAME: Final = re.compile(r"[A-Za-z][A-Za-z0-9_.]{0,63}")
 class ActionSpec:
     """One action. ``confirmer`` is None where the class decides (:attr:`confirmed_by`);
     ``owner_may_delegate`` lets the owner give a change that a person confirms to the assistant;
+    with ``at_once``, which is set by hand and never derived, the owner's other choice is that it
+    runs without a question, in one call (:mod:`mcparr.writes.confirm`);
     ``audience`` names who is told by an action that notifies. ``expected`` says from a plan
     alone the request it may send, and raises where the plan holds no clear one; it reads nothing
     else. A client sends nothing by a :class:`~mcparr.writes.wrules.WriteRule` without it.
@@ -408,6 +434,7 @@ class ActionSpec:
     targets_torrent: bool
     confirmer: Confirmer | None = None
     owner_may_delegate: bool = False
+    at_once: bool = False
     audience: Audience | None = None
     idempotent: bool = False
     expected: ExpectedFn | None = None
@@ -445,9 +472,12 @@ class ActionSpec:
     @property
     def may_ask(self) -> frozenset[PersonReason]:
         """The reasons a plan of this action can give for a person."""
+        found = self.plan_reasons
+        if self.items_capped:
+            found = found | {PersonReason.MANY}
         if not self.targets_torrent:
-            return self.plan_reasons
-        return self.plan_reasons | {PersonReason.PRIVATE_TRACKER, PersonReason.UNKNOWN_TRACKER}
+            return found
+        return found | {PersonReason.PRIVATE_TRACKER, PersonReason.UNKNOWN_TRACKER}
 
     def __post_init__(self) -> None:
         self._check_values()
@@ -521,6 +551,7 @@ class ActionSpec:
             self._refuse("an audience is named only with the NOTIFY effect")
         if not isinstance(self.owner_may_delegate, bool):
             self._refuse("owner_may_delegate is true or false")
+        self._check_at_once()
         if self.owner_may_delegate:
             self._check_delegable()
         if self.confirmed_by is Confirmer.PERSON:
@@ -538,8 +569,27 @@ class ActionSpec:
             self._refuse("only an action that a person confirms can be delegated")
         if self.cls is ActionClass.DESTRUCTIVE:
             self._refuse("a destructive action cannot be delegated")
-        if self.effects & PERSON_EFFECTS or Effect.NOTIFY in self.effects:
+        # An action marked at_once may tell the person who asked: _check_at_once has seen to it.
+        if person_effects(self) or (Effect.NOTIFY in self.effects and not self.at_once):
             self._refuse("an action with an effect that needs a person cannot be delegated")
+
+    def _check_at_once(self) -> None:
+        """What an action that may run without a question has to be."""
+        if type(self.at_once) is not bool:
+            self._refuse("at_once is true or false")
+        if not self.at_once:
+            return
+        allowed = {Effect.SEARCH, Effect.NOTIFY, Effect.PROVIDER}
+        if self.cls is not ActionClass.INDEXER:
+            self._refuse("at_once is for an action of the indexer class")
+        if self.confirmer is not Confirmer.PERSON or self.owner_may_delegate is not True:
+            self._refuse("at_once needs confirmer PERSON and owner_may_delegate")
+        if Effect.SEARCH not in self.effects or not self.effects <= allowed:
+            self._refuse("at_once is for a search: SEARCH, and NOTIFY or PROVIDER beside it")
+        if Effect.NOTIFY in self.effects and self.audience is not Audience.REQUESTER:
+            self._refuse("at_once may tell the person who asked and nobody else")
+        if self.targets_torrent:
+            self._refuse("at_once is for no action on a torrent")
 
     def _check_write_rules(self) -> None:
         for rule in self.write_rules:

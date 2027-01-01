@@ -342,6 +342,18 @@ def _read_caps(name: str, raw: object, default: Caps, problems: list[str]) -> Ca
     return Caps(**found)
 
 
+def held_back(raw: object, action_class: ActionClass) -> str | None:
+    """Why the limits of a parsed ``limits`` section do not let a change of ``action_class`` run
+    without a question: ``unread``, ``hourly`` (no limit an hour), ``wait`` (no wait between
+    repeats), or None where they do. Whatever cannot be read is a reason to ask."""
+    settings = LimitSettings.read(raw)
+    if settings.problems:
+        return "unread"
+    if settings.caps[action_class].per_hour is None:
+        return "hourly"
+    return "wait" if settings.cooldown_minutes is None else None
+
+
 def target_reference(instance: str, identity: str) -> str:
     """What a row's ``target_ref`` column holds: a name for one target of one instance that no
     masking changes, which the cooldown is counted by."""
@@ -360,6 +372,14 @@ class Subject:
     attempt: str = ""
     identity: str = ""
     """The target's stable identity, once a plan has it."""
+    parts: tuple[str, ...] = ()
+    """The identity of each thing the change takes, as :attr:`~mcparr.writes.spec.Plan.parts`."""
+
+    @property
+    def references(self) -> frozenset[str]:
+        """The journal's names for the target and for each of its parts."""
+        names = (self.identity, *self.parts)
+        return frozenset(target_reference(self.instance, one) for one in names if one)
 
 
 class _Row(NamedTuple):
@@ -502,6 +522,14 @@ class Limits:
         self._sent: dict[str, _Seen] = {}
         self._asked: dict[str, _Seen] = {}
         self._previews: dict[str, deque[float]] = {}
+        # A row names one target. What else a change of several things takes is kept here, by
+        # attempt, so that each thing waits by itself. After a restart only the same set waits.
+        # Its own lock, never held around a read of the disk.
+        self._memory = threading.Lock()
+        self._parts: dict[str, tuple[float, frozenset[str]]] = {}
+        # Changes that needed a person where nobody could be asked, for which there is no row:
+        # when, the class, the token and the references.
+        self._held: list[tuple[float, str, str, frozenset[str]]] = []
         # The newest row read, by id and mac, and the restores seen acknowledged.
         self._top: tuple[int, str] | None = None
         self._restores: set[str] = set()
@@ -560,9 +588,36 @@ class Limits:
                     if len(ages) >= cap:
                         return Refusal(Limit.PROMPTS, _free_in(ages, cap, HOUR))
             self._asked.setdefault(subject.attempt, self._provisional(subject, "asked"))
+            self.remember(subject)
             return None
 
         return self._ask(judge)
+
+    def remember(self, subject: Subject) -> None:
+        """Keep what the change of ``subject.attempt`` takes, for the rows that attempt gets."""
+        if not subject.attempt or not subject.parts:
+            return
+        now = self._monotonic()
+        with self._memory:
+            for attempt, (at, _) in list(self._parts.items()):
+                if now - at >= _HORIZON:
+                    del self._parts[attempt]
+            self._parts[subject.attempt] = (now, subject.references)
+
+    def unasked(self, subject: Subject) -> None:
+        """A change that needs a person found nobody to ask, and the owner lets its action run
+        without a question: what it takes waits as after a question, so that the things of one
+        call cannot be sent one at a time at once."""
+        now = self._monotonic()
+        with self._memory:
+            self._held = [one for one in self._held if now - one[0] < DAY]
+            cls = subject.action_class.value
+            self._held.append((now, cls, subject.token_id, subject.references))
+
+    def _remembered(self, attempt: str) -> frozenset[str]:
+        with self._memory:
+            found = self._parts.get(attempt)
+        return frozenset() if found is None else found[1]
 
     def check(self, subject: Subject) -> SendCheck:
         """What ``Journal.append_sending`` takes as its ``check``."""
@@ -610,6 +665,7 @@ class Limits:
                 tool=str(row.tool),
                 instance="",
                 action_class=ActionClass(row.cls),
+                attempt=attempt,
             )
             return self._breaker(rows, settings, subject) or self._cooldown(
                 rows, settings, subject, str(row.target_ref)
@@ -651,6 +707,7 @@ class Limits:
             refusal = self._judge(rows, settings, subject)
             if refusal is None:
                 self._sent[subject.attempt] = self._provisional(subject, "sending")
+                self.remember(subject)
             return _marked(refusal, settings)
 
     def _release(self, attempt: str) -> None:
@@ -830,6 +887,8 @@ class Limits:
         if restored is not None:
             return Refusal(Limit.RESTORED, restored)
         target = target or target_reference(subject.instance, subject.identity)
+        # Any thing of this change against any thing of an earlier one.
+        mine = {target} | subject.references | self._remembered(subject.attempt)
         stopped = {one.row.attempt for one in rows if _stopped_at_the_limit(one.row)}
         recent = [
             one
@@ -838,16 +897,32 @@ class Limits:
             and one.row.attempt not in stopped
             and _starts_cooldown(one.row)
             and _same_class(one.row.cls, subject.action_class)
-            and _may_be_target(one.row.target_ref, target)
+            and (
+                any(_may_be_target(one.row.target_ref, name) for name in mine)
+                or not mine.isdisjoint(self._remembered(one.row.attempt))
+            )
         ]
-        if not recent:
+        found: list[tuple[float, object, str | None]] = []
+        if recent:
+            youngest = min(recent, key=lambda one: one.age)
+            # A row whose target cannot be told may be of another: nothing is said of this one.
+            known = youngest.row.target_ref == target or not mine.isdisjoint(
+                self._remembered(youngest.row.attempt)
+            )
+            why = _why_cooled(youngest) if known else None
+            found.append((youngest.age, youngest.row.token_id, why))
+        now = self._monotonic()
+        with self._memory:
+            held = list(self._held)
+        for at, cls, who, references in held:
+            if now - at < window and cls == subject.action_class.value and references & mine:
+                found.append((now - at, who, "nobody could be asked about it"))
+        if not found:
             return None
-        youngest = min(recent, key=lambda one: one.age)
-        if youngest.row.token_id != subject.token_id:
+        age, token_id, why = min(found, key=lambda one: one[0])
+        if token_id != subject.token_id:
             return Refusal(Limit.COOLDOWN)
-        # A row whose target cannot be told may be of another: then nothing is said of this one.
-        why = _why_cooled(youngest) if youngest.row.target_ref == target else None
-        return Refusal(Limit.COOLDOWN, window - youngest.age, why=why)
+        return Refusal(Limit.COOLDOWN, window - age, why=why)
 
     def _breaker(
         self, rows: list[_Aged], settings: LimitSettings, subject: Subject

@@ -43,7 +43,7 @@ from mcparr.writes.journal import (
 from mcparr.writes.lease import Lease
 from mcparr.writes.limits import Limits, LimitSettings
 from mcparr.writes.person import PersonConfirms
-from mcparr.writes.preview import HEALTH_LIMITS, Call, Previews, Reply, ToAsk
+from mcparr.writes.preview import HEALTH_LIMITS, Call, Previews, Reply, ToAsk, ToSend
 from mcparr.writes.token import PreviewStore
 from mcparr.writes.where import where
 
@@ -161,6 +161,7 @@ class Harness:
             store=self.store,
             tell_pending=self.tell_pending,
         )
+        self.confirms.asks_about = self.person.asks_about
         self.last_apply_seconds = LAST_APPLY_SECONDS
         self._idle: anyio.Event | None = None
         self.settle_every = SETTLE_EVERY_SECONDS
@@ -212,13 +213,15 @@ class Harness:
         return self.limits.restore_left({action.cls for action in actions}, person=person)
 
     async def answer(self, call: Call) -> Reply:
-        """The answer to a call of an action: its preview, with a code its confirmation, or what
-        came of asking a person."""
+        """The answer to a call of an action: its preview, with a code its confirmation, what
+        came of asking a person, or of a change the owner lets run without a question."""
         if call.confirms:
             return await self.confirms.answer(call)
         if call.answers:
             return await self.person.resume(call)
         found = await self.previews.answer(call)
+        if isinstance(found, ToSend):  # before ToAsk, which it is a kind of
+            return await self.confirms.at_once(call, found)
         if isinstance(found, ToAsk):
             return await self.person.answer(call, found)
         return found

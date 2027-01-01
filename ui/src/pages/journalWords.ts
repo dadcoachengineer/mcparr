@@ -42,6 +42,7 @@ const NOTES: Record<string, string> = {
   "this caller may no longer make this change": "The token may no longer make this change.",
   "this caller's level changed, so preview again": "The token's level changed.",
   "this question has ended, so call again": "The question had run out.",
+  "this call took too long, so call again": "The call took too long.",
   "this preview ended, so preview again": "The preview had run out.",
   "this server no longer holds the write lease": "MCParr no longer held the right to make changes.",
   "the journal takes no change, so preview again": "The journal took no entry.",

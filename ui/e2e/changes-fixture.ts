@@ -42,6 +42,7 @@ export const CHANGES = {
           class: "local",
           asks_a_person: false,
           asks_anyway: null as string | null,
+          at_once: false,
           on: false,
           in_force: false,
         },
@@ -61,6 +62,7 @@ export const CHANGES = {
           class: "local",
           asks_a_person: false,
           asks_anyway: null as string | null,
+          at_once: false,
           on: true,
           in_force: false,
         },
@@ -73,6 +75,7 @@ export const CHANGES = {
     app: string;
     confirmer: string;
     asks_anyway: string | null;
+    at_once: { asks: boolean; line: string } | null;
   }[],
   all_person: false,
   limits: [
@@ -187,8 +190,14 @@ export const JOURNAL = {
       title: "Monitor or unmonitor a series",
       app: "Sonarr",
       class: "local",
+      at_once: false,
     },
-    radarr_change_tags: { title: "Change a movie's tags", app: "Radarr", class: "local" },
+    radarr_change_tags: {
+      title: "Change a movie's tags",
+      app: "Radarr",
+      class: "local",
+      at_once: false,
+    },
   },
   state: null as { kind: string; revision?: string } | null,
   prune_held: null as string | null,
@@ -250,6 +259,7 @@ export const LISTS = {
       app: "Docker",
       confirmer: "person",
       asks_anyway: null as string | null,
+      at_once: null,
     },
   ],
   tags: {

@@ -117,6 +117,12 @@ OWNER_MAY_DELEGATE: Final = (
     "MCParr's owner can also let the assistant confirm this change, under Who confirms on the "
     "Changes page."
 )
+# The same for an action that the owner can let run without a question.
+OWNER_MAY_LET_RUN: Final = (
+    "MCParr's owner can also let this run without asking, under Who confirms on the Changes page."
+)
+# For a change of several things, which sending them one by one would get past the question.
+ONE_AT_A_TIME: Final = "Do not send them one at a time."
 NEEDS_PERSON: Final = (
     "This change needs a person to confirm it, in a program that can show the question and gives "
     "its name. This one does not. Nothing was sent. Use Claude Code, or the Code tab of Claude "
@@ -126,7 +132,8 @@ _UNASKED: Final = "Some clients refuse without asking the person."
 # Said once where a pause can follow. It names no time and promises none: only the next call knows
 # which limit refuses it, and it gives no time for a pause that another caller's ends started.
 PAUSE_NOTE: Final = "A pause may apply; the next call then says so."
-_ASK_FIRST: Final = f"Nothing was sent. Ask the user before you call again. {PAUSE_NOTE}"
+# Not "ask, then call": MCParr asks again itself, and one request gets one confirmation.
+_ASK_FIRST: Final = f"Nothing was sent. Call again only if the user asks you to. {PAUSE_NOTE}"
 # Added to the answer of a change that may have left after a question. It says nothing of who
 # answered, as below.
 ANSWERED_RUN: Final = "The question was answered with Run."
@@ -142,7 +149,7 @@ TOO_FAST: Final = f"The confirmation was answered too fast to be a person's. {_C
 BAD_ANSWER: Final = f"The client's answer could not be read. {_CALL_AGAIN}"
 ASKING_FAILED: Final = f"Asking for confirmation failed. {_CALL_AGAIN}"
 # Said only where the journal shows that the question ran out and nothing else happened to it.
-CLOSED: Final = "The question closed without an answer. Nothing was sent."
+CLOSED: Final = "The question closed without an answer. Nothing was sent for it."
 # Said where what a client sent back fits no question that MCParr can tell of. The question may
 # still be open, and why it does not fit is not said.
 NO_FIT: Final = (
@@ -172,8 +179,8 @@ class PersonSettings:
         ):
             raise ValueError("person_clients is a frozenset of names")
 
-    may_delegate: bool = False
-    """Whether the owner may give the asked change to the assistant."""
+    way_out: str | None = None
+    """What a refusal says where nobody can be asked about this change after all."""
 
 
 def _is_modern(ctx: ServerRequestContext[Any]) -> bool:
@@ -222,10 +229,9 @@ def can_ask(ctx: ServerRequestContext[Any], person_clients: Collection[str] = ()
         return False
 
 
-def with_way_out(text: str, may_delegate: bool) -> str:
-    """``text``, a refusal where nobody can be asked, with the owner's way out where the change
-    may be delegated."""
-    return f"{text} {OWNER_MAY_DELEGATE}" if may_delegate else text
+def with_way_out(text: str, way_out: str | None) -> str:
+    """``text``, a refusal where nobody can be asked, with ``way_out`` where there is one."""
+    return text if way_out is None else f"{text} {way_out}"
 
 
 def form_schema() -> types.ElicitRequestedSchema:
@@ -640,7 +646,7 @@ class PersonAsker:
         Where the preview runs out while it runs, nobody is asked and the sweep hands it over."""
         asked = turn.prompt
         if not can_ask(ctx, settings.person_clients):
-            why = with_way_out(NEEDS_PERSON, settings.may_delegate)
+            why = with_way_out(NEEDS_PERSON, settings.way_out)
             return _not_now(turn, asked, _refused("no_form", why))
         if _is_modern(ctx):
             return await self._round(params, turn, asked, prompt, settings, before_ask)

@@ -4,7 +4,7 @@ the call, and the same ask again."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -145,13 +145,35 @@ CASES = [
     _create("radarr"),
     _create("lidarr"),
 ]
-DELEGABLE = [case for case in CASES if not case.tool.endswith("_create_tag")]
+
+
+def _one_item(case: Case) -> Case:
+    """``case`` with one item that changes: the assistant's yes takes no more than one."""
+    if len(case.items) < 2:
+        return case
+    key = "episode_ids" if case.kind == "sonarr" else "album_ids"
+    ids_key = "episodeIds" if case.kind == "sonarr" else "albumIds"
+    first, monitored = (
+        case.body[ids_key][0],
+        case.arguments[key][-1 if case.kind == "lidarr" else 0],
+    )
+    return replace(
+        case,
+        arguments={**case.arguments, key: [monitored, first]},
+        body={**case.body, ids_key: [first]},
+        lines=(case.lines[0], "Items (1):"),
+        items=case.items[:1],
+    )
+
+
+DELEGABLE = [_one_item(case) for case in CASES if not case.tool.endswith("_create_tag")]
 
 
 def stored(app: FakeArr, case: Case) -> None:
     key, value = case.stored
     if key == "children":
-        assert all(child["monitored"] is value for child in app.children)
+        sent = case.body["episodeIds" if case.kind == "sonarr" else "albumIds"]
+        assert all(child["monitored"] is value for child in app.children if child["id"] in sent)
     elif key:
         assert app.item[key] == value
     else:

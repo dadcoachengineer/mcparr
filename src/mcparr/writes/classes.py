@@ -84,6 +84,7 @@ class PersonReason(Enum):
     PRIVATE_TRACKER = "the torrent is on a private tracker"
     UNKNOWN_TRACKER = "MCParr can't tell whether the torrent's tracker is private"
     NOT_SAFE_TO_RESTART = "the owner has not marked this container as safe to restart"
+    MANY = "the change takes more than one item"
 
 
 class Privacy(Enum):

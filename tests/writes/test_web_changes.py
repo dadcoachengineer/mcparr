@@ -115,6 +115,7 @@ async def test_looking_at_the_page_writes_nothing(tmp_path: Path, one_action: No
         "class": "local",
         "asks_a_person": False,
         "asks_anyway": None,
+        "at_once": False,
         "on": False,
         "in_force": False,
     }
@@ -500,6 +501,7 @@ async def test_the_real_action_is_offered_as_the_page_says_it(
             "class": "local",
             "asks_a_person": True,
             "asks_anyway": None,
+            "at_once": False,
             "on": False,
             "in_force": False,
         }
@@ -511,6 +513,7 @@ async def test_the_real_action_is_offered_as_the_page_says_it(
             "app": "Sonarr",
             "confirmer": "person",
             "asks_anyway": None,
+            "at_once": None,
         }
     ]
     status, saved = await save(site, REAL_ON)

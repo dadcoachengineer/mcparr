@@ -23,7 +23,6 @@ from mcparr.service import (
     ACTION_INSTRUCTIONS,
     CONFIRMED_BY_A_CODE,
     CONFIRMED_BY_A_PERSON,
-    PERSON_INSTRUCTIONS,
 )
 from mcparr.tokens import set_token_tier
 from mcparr.writes.actions.sonarr import SET_MONITORED
@@ -525,7 +524,7 @@ async def test_the_tool_list_the_instructions_and_the_refusal_follow_a_reload(
 
     async with serving(rig) as s:
         instructions, tool, dry, refused = await seen(s.url)
-        assert instructions == PERSON_INSTRUCTIONS
+        assert instructions == ACTION_INSTRUCTIONS
         assert tool.description is not None
         assert tool.description.endswith(CONFIRMED_BY_A_PERSON)
         assert dry["next_step"].startswith(NEXT_DRY_RUN_UNASKED)
