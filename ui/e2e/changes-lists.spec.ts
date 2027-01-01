@@ -861,6 +861,55 @@ test("a cleared tie that is no longer broken is not sent", async ({ page }) => {
   expect(saves).toHaveLength(1);
 });
 
+test("a cleared tie that broke again is shown and not cleared unasked", async ({ page }) => {
+  const reads = [
+    tiedWith("r1", [DEN], ["films", "indexer"]),
+    tiedWith("r2", [DEN, FILMS], ["indexer"]),
+    tiedWith("r3", [DEN], ["films", "indexer"]),
+  ];
+  let now = 0;
+  const saves = await fake(
+    page,
+    () => reads[now],
+    async (route) => {
+      if (now < reads.length - 1) {
+        now += 1;
+        await route.fulfill({ status: 409, json: { error: "the file changed", code: "stale" } });
+        return;
+      }
+      await route.fulfill({ json: reads[now] });
+    },
+  );
+  await page.getByRole("button", { name: "Clear films" }).click();
+  await page.getByRole("button", { name: "Clear indexer" }).click();
+  await save(page).click();
+  await expect(ties(page)).toContainText("Changed. Now saved: indexer.");
+  await save(page).click();
+  await expect(ties(page)).toContainText("Changed. Now saved: films, indexer.");
+  await expect(page.getByRole("button", { name: "Clear films" })).toBeVisible();
+  await save(page).click();
+  await expect
+    .poll(() => saves)
+    .toEqual([
+      sent({ "": ["films", "indexer"] }),
+      sent({ "": ["indexer"] }),
+      sent({ "": ["indexer"] }),
+    ]);
+});
+
+test("when the last broken tie goes elsewhere its block says so", async ({ page }) => {
+  await overtaken(
+    page,
+    tiedWith("r1", [DEN], ["indexer"]),
+    tiedWith("r2", [{ ...DEN, containers: ["player", "indexer"] }], []),
+  );
+  await tie(page, "Den").fill("player\nfilms");
+  await save(page).click();
+  await expect(page.getByRole("alert")).toContainText("Tied to a missing server on docker");
+  await expect(ties(page)).toContainText("Tied to a missing server");
+  await expect(ties(page)).toContainText("Changed. Now saved: nothing.");
+});
+
 test("a row that another save changed says what it holds now", async ({ page }) => {
   await overtaken(
     page,
