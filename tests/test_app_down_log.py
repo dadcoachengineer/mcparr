@@ -13,7 +13,7 @@ import threading
 import urllib.parse
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -202,7 +202,7 @@ async def test_the_line_carries_the_logs_own_time(tmp_path: Path) -> None:
     [row] = [r for r in log.db.logs_after() if r.message == LINE]
     console = next(x for x in log.stream.getvalue().splitlines() if LINE in x)
     datetime.strptime(console[:23], "%Y-%m-%d %H:%M:%S,%f")
-    year = str(datetime.fromtimestamp(row.time).year)
+    year = str(datetime.fromtimestamp(row.time, UTC).year)  # the exported record is in UTC
     for form in ("text", "json"):
         assert year in export_record(app_entry(row), destination(form), hostname="box").decode()
 
