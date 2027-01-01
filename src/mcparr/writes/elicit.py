@@ -41,6 +41,7 @@ A client's answer proves no person: a client can answer by itself. Nothing here 
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -55,7 +56,12 @@ from typing import Any, Final, NoReturn
 import anyio
 import mcp_types as types
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
-from mcp.server.request_state import RequestStateBoundary, RequestStateSecurity
+from mcp.server.request_state import (
+    InvalidRequestState,
+    RequestStateBoundary,
+    RequestStateCodec,
+    RequestStateSecurity,
+)
 from mcp.shared.exceptions import MCPError
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import ValidationError
@@ -135,6 +141,8 @@ TIMED_OUT: Final = f"Nobody answered in time. {_CALL_AGAIN}"
 TOO_FAST: Final = f"The confirmation was answered too fast to be a person's. {_CALL_AGAIN}"
 BAD_ANSWER: Final = f"The client's answer could not be read. {_CALL_AGAIN}"
 ASKING_FAILED: Final = f"Asking for confirmation failed. {_CALL_AGAIN}"
+# Said only where the journal shows that the question ran out and nothing else happened to it.
+CLOSED: Final = "The question closed without an answer. Nothing was sent."
 # Said where what a client sent back fits no question that MCParr can tell of. The question may
 # still be open, and why it does not fit is not said.
 NO_FIT: Final = (
@@ -751,12 +759,35 @@ class PersonAsker:
 _SEALABLE: ContextVar[bool] = ContextVar("mcparr_state_sealable", default=False)
 """Whether a request state can be sealed for this call."""
 _STATE_REFUSED: ContextVar[bool] = ContextVar("mcparr_state_refused", default=False)
+_RAN_OUT: ContextVar[str | None] = ContextVar("mcparr_state_ran_out", default=None)
 
 
 def state_refused() -> bool:
     """Whether the request state of this call did not pass. The call handler then answers
-    :data:`NO_FIT` and records it, and does nothing else."""
+    :data:`NO_FIT` or, for :func:`ran_out`, that its question closed, and does nothing else."""
     return _STATE_REFUSED.get()
+
+
+def ran_out() -> str | None:
+    """The preview id of a refused state that was made here, for this very call and caller, and
+    has nothing wrong with it but its age. None for every other."""
+    return _RAN_OUT.get()
+
+
+class _AsIfInTime:
+    """A codec that reads a state as one whose time is not over, so that the boundary makes all
+    its other checks on it."""
+
+    def __init__(self, codec: RequestStateCodec) -> None:
+        self._codec = codec
+
+    def seal(self, payload: bytes) -> str:
+        raise InvalidRequestState("read only")
+
+    def unseal(self, token: str) -> bytes:
+        claims = json.loads(self._codec.unseal(token))
+        claims["exp"] = time.time() + 60
+        return json.dumps(claims).encode()
 
 
 def _without_state(ctx: ServerRequestContext[Any]) -> ServerRequestContext[Any]:
@@ -819,13 +850,41 @@ class StateSeal:
             except MCPError as error:
                 if reached or error.data != {"reason": "invalid_request_state"}:
                     raise
+            old = _RAN_OUT.set(await self._ran_out(ctx))
             refused = _STATE_REFUSED.set(True)
             try:
                 return await call_next(_without_state(ctx))
             finally:
                 _STATE_REFUSED.reset(refused)
+                _RAN_OUT.reset(old)
         finally:
             _SEALABLE.reset(sealable)
+
+    async def _ran_out(self, ctx: ServerRequestContext[Any]) -> str | None:
+        """The state's content, where being too old is all that is wrong with it."""
+        wire = ctx.params.get("requestState") if ctx.params is not None else None
+        if not isinstance(wire, str):
+            return None
+        try:
+            if not json.loads(self._security.codec.unseal(wire))["exp"] <= time.time():
+                return None
+        except (InvalidRequestState, ValueError, KeyError, TypeError):
+            return None  # not made here, or not as it was made
+        security = RequestStateSecurity(
+            codec=_AsIfInTime(self._security.codec), bind_principal=self._principal
+        )
+        found: list[str] = []
+
+        async def read(inner: ServerRequestContext[Any]) -> HandlerResult:
+            assert inner.params is not None  # noqa: S101 - it held the state
+            found.append(inner.params["requestState"])
+            return {}
+
+        try:
+            await RequestStateBoundary(security, default_audience="mcparr")(ctx, read)
+        except MCPError:
+            return None  # another call's, or another caller's
+        return found[0] if found else None
 
     def _is_offered(self, ctx: ServerRequestContext[Any], name: str) -> bool:
         try:

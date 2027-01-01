@@ -582,7 +582,7 @@ async def test_a_yes_refused_by_a_limit_at_the_row_has_one_end(
         result = await s.ask(c)
     assert said(result) == f"{NAME}: {Refusal(Limit.HOURLY).message}"
     assert puts(rig) == 0
-    assert details(rig) == [("asked", None), ("refused", "limit")]
+    assert details(rig) == [("asked", None), ("refused", "limit; changes per hour for this class")]
     assert rig.rows()[0]["attempt"] == rig.rows()[1]["attempt"]
 
 
@@ -600,7 +600,7 @@ async def test_a_yes_refused_by_a_cap_ends_the_question_and_counts_no_failure(
         result = await s.ask(c)
     assert "Refused by a limit" in said(result)
     assert puts(rig) == 0
-    assert details(rig) == [("asked", None), ("refused", "limit")]
+    assert details(rig) == [("asked", None), ("refused", "limit; changes per hour for this class")]
     assert rig.rows()[0]["attempt"] == rig.rows()[1]["attempt"]
 
 
@@ -663,7 +663,7 @@ async def test_the_prompt_limit_asks_nobody(
     assert [r["attempt"] for r in rig.rows()] == [counted[0].attempt]
     assert "questions to a person per hour" in said(result)
     assert (who.asked, puts(rig)) == ([], 0)
-    assert details(rig) == [("refused", "limit")]
+    assert details(rig) == [("refused", "limit; questions to a person per hour")]
     assert [r["plan"] for r in rig.rows()] == ["monitored: yes to no"]
 
 

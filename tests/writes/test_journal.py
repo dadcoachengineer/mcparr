@@ -654,6 +654,24 @@ def test_a_held_value_is_looked_for_before_masking_too(tmp_path: Path) -> None:
     assert journal.rows(attempt)[0]["target"] == WITHHELD
 
 
+@pytest.mark.parametrize("reason", ["limit", "gate"])
+def test_a_refusals_reason_stays_first_where_what_follows_it_is_held(
+    tmp_path: Path, reason: str
+) -> None:
+    """The limits count a refusal by that reason: without it the row would count as a failure."""
+    rig = started(tmp_path)
+    journal = Journal(
+        rig.db,
+        process="server-a",
+        wall=rig.wall,
+        mask=str,
+        holds=lambda text: "target" in text,
+    )
+    attempt = new_attempt()
+    journal.record("refused", Entry(detail=f"{reason}; a pause for this target"), attempt=attempt)
+    assert journal.rows(attempt)[0]["detail"] == f"{reason}; held_value_removed"
+
+
 @pytest.mark.parametrize("masking", ["none", "raises"])
 def test_text_that_cannot_be_masked_is_not_stored(tmp_path: Path, masking: str) -> None:
     rig = started(tmp_path)

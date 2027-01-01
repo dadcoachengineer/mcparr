@@ -158,14 +158,32 @@ class Refusal:
         return self.settings_unread or self.limit in _FAULTS
 
     @property
-    def message(self) -> str:
+    def named(self) -> str:
+        """Which limit, in MCParr's words, with the owner's cap where it has one."""
         cap = "" if self.most is None else f" (at most {self.most})"
-        text = f"Refused by a limit: {self.limit.value}{cap}. Nothing was sent."
+        return f"{self.limit.value}{cap}"
+
+    @property
+    def recorded(self) -> str:
+        """Which limit and why, as the detail of the journal's row holds it after its reason:
+        MCParr's own words, with no time left and nothing of another caller."""
+        return self.named if self.why is None else f"{self.named}; {self.why}"
+
+    @property
+    def lasts(self) -> str | None:
+        """How long it still holds, where that may be told."""
+        if self.ends_in is None:
+            return None
+        minutes = max(1, math.ceil(self.ends_in / 60))
+        return f"ends in about {minutes} minute{'' if minutes == 1 else 's'}"
+
+    @property
+    def message(self) -> str:
+        text = f"Refused by a limit: {self.named}. Nothing was sent."
         if self.settings_unread:
             text = f"{text} Some limit settings cannot be read."
-        if self.ends_in is not None:
-            minutes = max(1, math.ceil(self.ends_in / 60))
-            text = f"{text} It ends in about {minutes} minute{'' if minutes == 1 else 's'}."
+        if self.lasts is not None:
+            text = f"{text} It {self.lasts}."
         if self.why is not None:
             text = f"{text} The pause is there because {self.why}."
         return text
@@ -575,6 +593,27 @@ class Limits:
         self._ask(judge)
         return found
 
+    def after_unanswered(self, attempt: str) -> Refusal | None:
+        """The pause that the next call of the same token would meet for the tool or the target
+        of the question of ``attempt``, which closed without an answer. It counts nothing."""
+
+        def judge(rows: list[_Aged], settings: LimitSettings) -> Refusal | None:
+            ends = (one.row for one in rows if one.row.event == "timed_out")
+            row = next((row for row in ends if row.attempt == attempt), None)
+            if row is None or row.cls not in _CLASSES:
+                return None
+            subject = Subject(
+                token_id=str(row.token_id),
+                tool=str(row.tool),
+                instance="",
+                action_class=ActionClass(row.cls),
+            )
+            return self._breaker(rows, settings, subject) or self._cooldown(
+                rows, settings, subject, str(row.target_ref)
+            )
+
+        return self._ask(judge)
+
     def observe(self) -> None:
         """Read what the journal holds now into memory. Called after an outcome is recorded, so
         that a clock set forward before the next call does not lose it."""
@@ -774,15 +813,20 @@ class Limits:
         return self._breaker(rows, settings, subject) or self._cooldown(rows, settings, subject)
 
     def _cooldown(
-        self, rows: list[_Aged], settings: LimitSettings, subject: Subject
+        self,
+        rows: list[_Aged],
+        settings: LimitSettings,
+        subject: Subject,
+        target: str | None = None,
     ) -> Refusal | None:
+        """``target`` is the row's reference, for a caller that has no identity to make it of."""
         window = _cooldown_hold(settings)
-        if window is None or not subject.identity:
+        if window is None or not (subject.identity or target):
             return None
         restored = self._restored(rows, window)
         if restored is not None:
             return Refusal(Limit.RESTORED, restored)
-        target = target_reference(subject.instance, subject.identity)
+        target = target or target_reference(subject.instance, subject.identity)
         stopped = {one.row.attempt for one in rows if _stopped_at_the_limit(one.row)}
         recent = [
             one

@@ -1306,6 +1306,9 @@ export interface JournalPage {
   events: string[];
   to_look_at: boolean;
   labels: Record<string, string>;
+  // What the Changes page calls each instance, and each change this build has.
+  names: Record<string, string>;
+  actions: Record<string, { title: string; app: string; class: string }>;
   state: { kind: JournalProblem; revision?: string } | null;
   prune_held: string | null;
 }

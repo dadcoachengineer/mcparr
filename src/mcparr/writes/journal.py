@@ -1618,6 +1618,11 @@ class Journal:
             target = WITHHELD if split else free("target", entry.target)
             plan = WITHHELD if split else planned()
             detail = free("detail", entry.detail)
+            # The limits count a refusal by the reason its detail starts with. Where what
+            # follows it can't be stored as it is, the reason is stored without it.
+            reason, sep, _ = (entry.detail or "").partition("; ")
+            if sep and reason in ("limit", "gate") and detail != entry.detail:
+                detail = free("detail", reason)
         stored: dict[str, object] = {
             "token_id": word(entry.token_id),
             "tier": word(entry.tier),

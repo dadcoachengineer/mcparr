@@ -193,3 +193,15 @@ def test_events_outcomes_and_who_confirmed_have_words(name: str, words: set[str]
     body = JOURNAL_PAGE.split(f"const {name}: Record<string, string> = {{", 1)[1]
     keys = re.findall(r'(?:^  |\{ )(?:"([^"]+)"|([a-z_]+)):', body.split("};", 1)[0], re.M)
     assert sorted(words - {quoted or bare for quoted, bare in keys}) == []
+
+
+def test_why_a_target_was_paused_has_words() -> None:
+    assert set(limits._QUESTION_ENDS.values()) <= table(PAGE, "NOTES")
+    tried = next(
+        re.compile(one) for one in re.findall(r"^const TRIED = /(.+)/;$", PAGE, re.MULTILINE)
+    )
+    for age in (5.0, 70.0, 600.0):
+        row = limits._Row(1, 0.0, "a", "sending", None, "t", "t", "local", "r", None)
+        why = limits._why_cooled(limits._Aged(age, row))
+        assert why is not None
+        assert tried.search(why), why

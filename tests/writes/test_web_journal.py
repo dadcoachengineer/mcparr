@@ -11,8 +11,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from test_service import ARR
 
 from mcparr.health import Severity
+from mcparr.web import masking
 from mcparr.writes.journal import HEAD_FILE, HEALTH_PRUNE, KEY_FILE, Entry, new_attempt
 from writes.action_fixtures import action, register
 from writes.journal_rig import ENTRY, Clock, Rig, hand_edit
@@ -248,3 +250,28 @@ async def test_a_step_of_an_action_of_this_build_has_its_title(
         ("fakearr_gone", None),
         ("fakearr_set_flag", "Set a flag"),
     ]
+
+
+async def test_the_page_gets_each_changes_title_and_each_instances_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The made-up kind's app name reads like its kind: one that does not shows which is sent.
+    monkeypatch.setattr(masking, "title_of", str.upper)
+    arr = {**ARR, "name": ARR["kind"]}
+    named = {**ARR, "name": "second", "friendly_name": "Films in 4K"}
+    plain = {**ARR, "name": "third"}
+    # Each its own copy: yaml writes a value shared between two as an alias, which is refused.
+    instances = json.loads(json.dumps([arr, named, plain]))
+    site = Site(tmp_path, lease=False, instances=instances)
+    answer = await get(site)
+    actions = site.state.actions
+    assert actions
+    assert answer["actions"] == {
+        name: {"title": one.title, "app": one.service.upper(), "class": one.cls.value}
+        for name, one in actions.items()
+    }
+    assert answer["names"] == {
+        ARR["kind"]: str(ARR["kind"]).upper(),
+        "second": "Films in 4K",
+        "third": "third",
+    }
