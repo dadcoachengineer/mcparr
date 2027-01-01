@@ -98,8 +98,15 @@ async def test_a_cut_answer_counts_and_names_a_disabled_instance_as_no_problem(
     lines = cut.text().splitlines()
     assert lines[0] == "2 of 2 instances healthy, 1 disabled; 0 health messages"
     assert "not shown, well or disabled: docker docker-example" in lines
-    # With no disabled instance among those left out, the line reads as it did.
-    assert (
-        "not shown, well: radarr radarr-example"
-        in (await asked(monkeypatch, MIXED[:2])).first(1).text().splitlines()
-    )
+
+
+@pytest.mark.parametrize(
+    ("configured", "count"),
+    [(MIXED[:2], 1), ([MIXED[2], *MIXED[:2]], 2)],
+    ids=["none is disabled", "the disabled one is shown"],
+)
+async def test_a_cut_answer_says_disabled_only_of_an_instance_left_out(
+    monkeypatch: pytest.MonkeyPatch, configured: list[Instance], count: int
+) -> None:
+    cut = (await asked(monkeypatch, configured)).first(count)
+    assert "not shown, well: radarr radarr-example" in cut.text().splitlines()
