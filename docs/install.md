@@ -211,6 +211,9 @@ says it cannot read those lists. Its Journal may show them as removed. Other Doc
 other changes work. To keep restarts, remove `media_servers` (on the page, take the names out of
 **Container that runs …** and save, before you go back). 0.9.0 does not check for streams.
 
+A token you set to **Read, write and search** keeps that level in 0.9.0, which calls it **Indexer
+changes**. It can still make 0.9.0's changes, and has its level again after you upgrade.
+
 ## Upgrading to 0.9.0, and going back
 
 **Upgrading** from 0.8.1 is a change of the tag from `0.8` to `0.9`, or an upgrade of the PyPI

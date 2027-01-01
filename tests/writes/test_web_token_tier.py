@@ -72,7 +72,8 @@ async def test_the_levels_offered_are_those_the_actions_need(
         action(name="fakearr_drop_item", title="Drop", cls=ActionClass.DESTRUCTIVE),
     )
     levels = (await listed(Site(tmp_path)))["levels"]
-    assert [level["tier"] for level in levels] == [t.value for t in Tier]
+    # Nothing here needs external or indexer: neither would add an action.
+    assert [level["tier"] for level in levels] == ["read", "local", "destructive"]
     assert levels[0]["actions"] == []
     assert levels[1]["actions"] == ["Set a flag"]
     assert levels[-1]["actions"] == ["Set a flag", "Drop"]

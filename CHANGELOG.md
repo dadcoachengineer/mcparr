@@ -11,6 +11,9 @@ heading to the next, as the notes of that version's GitHub Release.
   confirm one change twice, and who asks
   ([changes](docs/changes.md#how-often-you-are-asked)). No change runs without a question that did
   not before.
+- **Read, write and search**, a token level for searches and approvals, offered where MCParr has
+  such a change. No token is raised when you upgrade: a **Read and write** token can't search or
+  approve until you give it this level.
 - **No restart while something plays.** Tie a container to your Plex, Jellyfin or Emby instance
   under **Settings, Changes**, and MCParr refuses to restart it while that server plays, or while it
   can't tell. A container you have not tied restarts as before

@@ -693,7 +693,8 @@ change a token.
   the name and keeps the token itself and its id, so nothing that uses it needs to change, and
   Activity shows the new name for its past calls. It also sets the level back to **Read only**,
   which the dialog says before you save.
-- A token's **level** says how far it may go: **Read only** or **Read and write**. **Read and
+- A token's **level** says how far it may go: **Read only** or **Read and write**, and, where this
+  version has a change that searches or approves, **Read, write and search**. **Read and
   write** lets it ask only for the changes switched on under Settings, Changes, and each still asks
   as set there. A level above read-only is recorded in the journal first. Where the journal can't
   record it, no token is made (a read-only one still can be), and no level is raised. The token

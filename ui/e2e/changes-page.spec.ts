@@ -1415,3 +1415,12 @@ test("on a wide window who confirms stands on one line with its label", async ({
   expect(label.x + label.width).toBeLessThanOrEqual(choice.x);
   expect(Math.abs(label.y + label.height / 2 - (choice.y + choice.height / 2))).toBeLessThan(5);
 });
+
+test("a reading under an unsaved edit says that no token can search", async ({ page }) => {
+  const state = await fake(page, { ...ON, tokens_allowed: 1 });
+  await openAll(page);
+  await page.getByLabel("Previews per hour").fill("400");
+  state.now = { ...THEIRS, tokens_allowed: 1, search_token_missing: true };
+  await comeBack(page);
+  await expect(page.getByText("No token can search or approve yet.")).toBeVisible();
+});

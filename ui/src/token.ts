@@ -93,7 +93,7 @@ export const TIER_NAMES: Record<Tier, string> = {
   read: "Read only",
   local: "Read and write",
   external: "External changes",
-  indexer: "Indexer changes",
+  indexer: "Read, write and search",
   destructive: "Destructive changes",
 };
 
