@@ -173,18 +173,19 @@ request** for your Seerr, as [above](#switching-it-on). The token needs the leve
 - **Each request is read again right before it is sent,** one at a time. One that changed since you
   were asked is left out and named; it starts no pause, but still counts toward the hourly limit.
   One change is passed over: the title moving to processing, which happens where another request
-  for it in the same size (4K or not) is approved meanwhile, in Seerr or by another call. If a request cannot be read, is
-  refused, is unclear or does not read back as approved, the rest are not sent. Nothing is sent
-  twice.
+  for it in the same size (4K or not) is approved meanwhile, in Seerr or by another call. If a
+  request cannot be read, is refused, is unclear or does not read back as approved, the rest are
+  not sent. Nothing is sent twice.
 - **One request of a show at a time.** Sonarr can save a series it has just added once more, from
   what it read before, and switch a newer season off. So a call with two requests for one show and
   size is refused before you are asked. After MCParr sends one, also where Seerr refuses it or the
   end is unclear, the next for that show and size is refused for 5 minutes, for all your Seerrs
-  together. One that another call sends while you are asked is left out, and the others go. Movies,
-  other shows and the other size go as before.
+  together. Movies, other shows and the other size go as before.
 - **MCParr waits 5 minutes; a slow Sonarr can need longer.** Neither app shows when it is done. For
   several seasons of one show you can also approve them in Seerr, where the same care applies.
 - **A change found as soon as you answer,** before anything is sent, refuses the whole call.
+  Another call's approval for one of its shows while you are still being asked can do that too. One
+  sent while MCParr is already sending is left out, and the others go.
 - **Approved does not mean it arrived.** Seerr hands it to Radarr or Sonarr after it answers, and
   MCParr does not check that it got there. An import list can add the same title to another app.
 - A request with no server MCParr can name is not approved: no default server of its type, 4K or

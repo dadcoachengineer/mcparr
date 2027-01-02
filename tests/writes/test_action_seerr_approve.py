@@ -23,6 +23,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
+from mcparr import reasons
 from mcparr.kinds import KINDS
 from mcparr.kinds.seerr import SEERR
 from mcparr.service import allowed_for, build_action_registry
@@ -2153,6 +2154,8 @@ async def test_a_show_sent_by_another_call_is_left_and_the_rest_go_on_the_same_y
     assert marked == [0]
     assert "2 of 3 requests approved." in text
     assert f"{TOO_SOON} Ask again in about 5 minutes" in text, text
+    # Nothing is unclear, so nobody is sent to look.
+    assert "Look in Seerr" not in text, text
     assert len(person.asked) == 1
     assert [outcome for _, outcome in ends(rig)] == ["applied", "applied"]
     # The question has its end, and no row holds a time that goes stale.
@@ -2164,6 +2167,99 @@ async def test_a_show_sent_by_another_call_is_left_and_the_rest_go_on_the_same_y
     assert not [plan for plan in _plans(rig) if "Ask again" in plan]
     if seen == "after the yes":
         assert SOON_ROW in _plans(rig)
+
+
+@pytest.mark.parametrize("again", ["the movie alone", "with another movie"])
+async def test_another_calls_approval_during_the_question_refuses_the_whole_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, again: str
+) -> None:
+    asked = (show(13, (2,)), movie(11))
+    app = FakeSeerr(show(12, (1,)), *asked, movie(14, MOVIE_TMDB + 1))
+    rig = build(tmp_path, monkeypatch, app)
+
+    async def meanwhile() -> None:
+        # As the other call leaves it: approved, the media moved on, and the time written down.
+        if app.requests[12]["status"] != 2:
+            app._approve(app.requests[12])
+            _mark(rig)
+
+    alone = again == "the movie alone"
+    after = [movie(11)] if alone else [movie(11), movie(14, MOVIE_TMDB + 1)]
+    person = Person(meanwhile=meanwhile)
+    async with served(rig, person) as (client, _, _):
+        refused = await client.call_tool(NAME, wanted(*asked))
+        text = said(refused)
+        assert refused.is_error, text
+        assert "The target changed since the preview; call again. Nothing was sent." in text
+        assert app.posts == []
+        result = await client.call_tool(NAME, wanted(*after))
+        if alone:
+            # One movie would go without a question, which a refused call of several holds back.
+            assert "a pause for this target" in said(result), said(result)
+            assert "It ends in about 10 minutes." in said(result), said(result)
+            assert (app.posts, len(person.asked)) == ([], 1)
+            _later(rig, monkeypatch, 601)
+            result = await client.call_tool(NAME, wanted(*after))
+    assert not result.is_error, said(result)
+    assert app.posts == [one["id"] for one in after]
+
+
+async def test_where_the_media_does_not_move_the_other_calls_show_is_left_and_the_movie_goes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = (show(13, (2,)), movie(11))
+    app = FakeSeerr(show(12, (1,)), *asked)
+    for number in (12, 13):
+        # Partly available: an approval does not move it.
+        app.requests[number]["media"]["status"] = 4
+    rig = build(tmp_path, monkeypatch, app)
+
+    async def meanwhile() -> None:
+        app._approve(app.requests[12])
+        _mark(rig)
+
+    text, result, _ = await approve(rig, *asked, person=Person(meanwhile=meanwhile))
+    assert not result.is_error, text
+    assert app.posts == [11], text
+    assert "1 of 2 requests approved." in text
+    assert "Look in Seerr" not in text, text
+
+
+async def test_the_reason_of_a_refusal_after_one_left_out_is_the_refusals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = (show(13, (2,)), movie(11))
+    app = FakeSeerr(*asked)
+
+    async def refused(_: httpx.Request) -> httpx.Response:
+        # Not a 401 or 403: those are recorded as "refused", as a request left out is.
+        return httpx.Response(400, json={})
+
+    app.faults[("POST", "/api/v1/request/11/approve", 1)] = refused
+    rig = build(tmp_path, monkeypatch, app)
+
+    async def meanwhile() -> None:
+        _mark(rig)
+
+    text, result, _ = await approve(rig, *asked, person=Person(meanwhile=meanwhile))
+    assert result.is_error, text
+    assert "HTTP 400" in text, text
+    assert [e.reason for e in rig.db.recent_activity() if e.tool == NAME] == [reasons.APP_ERROR]
+
+
+async def test_two_shows_that_are_both_too_soon_refuse_the_call_before_the_question(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = (show(13, (2,)), _other_show(14))
+    app = FakeSeerr(*asked)
+    app.shows[SHOW_TMDB + 1] = {**app.shows[SHOW_TMDB], "id": SHOW_TMDB + 1}
+    rig = build(tmp_path, monkeypatch, app)
+    _mark(rig)
+    _mark(rig, SHOW_TMDB + 1)
+    text, result, person = await approve(rig, *asked)
+    assert result.is_error, text
+    assert TOO_SOON in text
+    assert (person.asked, app.posts) == ([], [])
 
 
 async def test_where_every_one_is_too_soon_after_the_yes_nothing_is_sent(
