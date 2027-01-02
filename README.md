@@ -10,11 +10,10 @@ things stalled. It's an open-source MCP server for 32 apps, from the arrs to Tda
 
 **It reads, and changes only what you switch on.** MCParr reads what your apps have already stored.
 Reading sends no request that makes an app search an indexer, contact a tracker or rescan a
-library. MCParr can also make a few changes, such as turning monitoring of a Sonarr series on or off,
-setting the category or tags of one torrent in qBittorrent, restarting a container you list, or
-approving or declining a pending request in Seerr. Each change is off by default, and MCParr asks
-you in the conversation before it, unless you let the assistant confirm; some changes always need a
-person.
+library. MCParr can also make a few changes, such as monitoring a series, searching for an episode
+you name, restarting a container you list, or approving a request in Seerr. Each change is off until
+you switch it on. MCParr asks you in the conversation first, unless you choose otherwise; some
+changes always need you.
 Sonarr, Radarr and Lidarr may download things, or drop or unmatch a waiting download, because of a
 change, and other tools may act on a category or tag. A
 container you restart does what it does at startup, such as contacting trackers or indexers or
@@ -46,10 +45,10 @@ and your assistant puts the answers together.
 Also: how much space do finished downloads hold that still seed? Why did this transcode fail? Is an
 indexer down?
 
-**New in 0.9.0:** a simpler page for changes, which can turn themselves off after 1, 4 or 24 hours.
-MCParr can change monitoring, quality profiles and tags in Sonarr, Radarr and Lidarr, set a
-torrent's category and tags in qBittorrent, restart a container and decline a request, each off
-until you switch it on. Not every program can show the question MCParr asks
+**New in 0.10.0:** MCParr can search for episodes, movies and albums you name, and approve requests
+in Seerr. Both need a token with the level **Read, write and search**. A container you tie to your
+Plex, Jellyfin or Emby is not restarted while that server plays. Not every program can show the
+question MCParr asks
 ([which can](https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md#which-programs-can-show-the-question)).
 
 ## Quickstart
@@ -66,7 +65,7 @@ Then save this as `compose.yaml` and run `docker compose up -d`:
 ```yaml
 services:
   mcparr:
-    image: ghcr.io/dadcoachengineer/mcparr:0.9
+    image: ghcr.io/dadcoachengineer/mcparr:0.10
     container_name: mcparr
     restart: unless-stopped
     ports:

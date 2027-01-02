@@ -3,49 +3,61 @@
 Each release's notes, newest first. The Release workflow publishes a version's section, from its
 heading to the next, as the notes of that version's GitHub Release.
 
-## Unreleased
+## 0.10.0
+
+MCParr can now search for episodes, movies and albums you name, and approve requests in Seerr, each
+off until you switch it on. It can also refuse to restart a container while its media server plays.
+
+**Upgrading from 0.9.0:**
+
+- Change the image tag from `0.9` to `0.10` and recreate the container, or upgrade the PyPI install
+  and restart it. Upgrade every MCParr that shares a data folder together.
+- The changes you switched on stay on, and the new ones are off. Every token keeps its level.
+- If you let the assistant confirm monitoring, a change of 2 or more episodes or albums now asks a
+  person. With no one there to answer, it isn't made.
+- Indexer searches and approvals need a token with the new level **Read, write and search**. A
+  **Read and write** token can't make them, and neither can the `default` token or stdio.
+- 0.9.0 opens the data folder of 0.10.0, so you can
+  [go back](https://github.com/dadcoachengineer/mcparr/blob/v0.10.0/docs/install.md#upgrading-to-0100-and-going-back).
+  Read that first if you chose **No one** for an indexer search or an approval, or tied a container
+  to a media server.
 
 **Added:**
 
-- **Approve requests** in Seerr, Overseerr and Jellyseerr, up to 20 in one call at the default
-  limits (25 where your hourly limit allows) with one question, off until you switch it on. Where
-  you choose **No one**, one movie runs without a question; a show, or more than one, still asks you.
-  One season request of a show at a time, and the next 5 minutes later, since two can lose a season
-  ([changes](docs/changes.md#approving-a-request)).
-- **Search for episodes, movies and albums** in Sonarr, Radarr and Lidarr, up to 25 you name, off
-  until you switch it on. Never a season, series or library search. It asks you, or, where you
-  choose **No one** for it, runs one item without a question, up to 20 an hour and 100 a day
-  ([changes](docs/changes.md#searching-for-episodes-movies-and-albums)).
-- **One confirmation for one request.** MCParr's words to the assistant now say never to ask you to
-  confirm one change twice, and who asks
-  ([changes](docs/changes.md#how-often-you-are-asked)).
-- **Read, write and search**, a token level for searches and approvals, offered where MCParr has
-  such a change. No token is raised when you upgrade: a **Read and write** token can't search or
-  approve until you give it this level.
+- **Search for episodes, movies and albums** in Sonarr, Radarr and Lidarr, up to 25 you name. Never
+  a season, series or library search. The app may download what it finds, and may replace a file
+  you have. MCParr asks you first. Where you choose **No one**, one item runs without a question, up
+  to 20 an hour and 100 a day
+  ([changes](https://github.com/dadcoachengineer/mcparr/blob/v0.10.0/docs/changes.md#searching-for-episodes-movies-and-albums)).
+- **Approve requests** in Seerr, Overseerr and Jellyseerr. Radarr or Sonarr may then search and
+  download, and MCParr can't undo it. One question covers up to 20 requests at the default limits,
+  never more than 25. Where you choose **No one**, one movie runs without a question; a show, or
+  more than one request, still asks you. MCParr approves one request of a show at a time, and the
+  next 5 minutes later, because two close together can lose a season. A show's 4K and other
+  requests don't wait for each other
+  ([changes](https://github.com/dadcoachengineer/mcparr/blob/v0.10.0/docs/changes.md#approving-a-request)).
+- **Read, write and search**, a token level for indexer searches and approvals.
 - **No restart while something plays.** Tie a container to your Plex, Jellyfin or Emby instance
-  under **Settings, Changes**, and MCParr refuses to restart it while that server plays, or while it
-  can't tell. A container you have not tied restarts as before
-  ([changes](docs/changes.md#while-something-is-playing),
-  [#674](https://github.com/dadcoachengineer/mcparr/issues/674)). To go back to 0.9.0 and keep
-  restarts, remove `media_servers` from `config.yaml` first.
+  under **Settings, Changes**. MCParr then refuses to restart it while that server plays, or while
+  it can't tell. Other containers restart as before
+  ([changes](https://github.com/dadcoachengineer/mcparr/blob/v0.10.0/docs/changes.md#while-something-is-playing),
+  [#674](https://github.com/dadcoachengineer/mcparr/issues/674)).
 
 **Changed:**
 
-- A question to you no longer says that you are asked because the change takes more than one item,
-  or because a request is for a show. The question shows both, and refusals still say why.
-- A call that changes the monitoring of 2 or more episodes or albums now always asks a person, also
-  where you let the assistant confirm.
+- A change of the monitoring of 2 or more episodes or albums now always asks a person, also where
+  you let the assistant confirm.
+- MCParr now tells the assistant never to ask you to confirm one change twice, and who asks
+  ([changes](https://github.com/dadcoachengineer/mcparr/blob/v0.10.0/docs/changes.md#how-often-you-are-asked)).
 
 **Fixed:**
 
-- `stack_health`'s first line no longer counts a disabled instance in the total: it reads
-  `2 of 2 instances healthy, 1 disabled`. In an answer cut to fit, a disabled instance is no longer
-  listed as one with a problem
+- `stack_health`'s first line no longer counts a disabled instance in the total, and an answer cut
+  to fit no longer lists one as having a problem
   ([#696](https://github.com/dadcoachengineer/mcparr/issues/696)).
-- An answer that comes after its question closed now says so where MCParr can still tell (not
-  after a restart), with how long the pause lasts where that may be told, and the **Journal**
-  records it. The **Journal** names a change's switch as the **Changes** page does, and says which
-  limit refused a call
+- An answer that comes after its question closed now says so, unless MCParr restarted in between,
+  and the **Journal** records it. The **Journal** names a change's switch as the **Changes** page
+  does, and says which limit refused a call
   ([#699](https://github.com/dadcoachengineer/mcparr/issues/699)).
 
 ## 0.9.0

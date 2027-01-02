@@ -7,17 +7,18 @@ MCParr from another machine, and the command line.
 ## The container image
 
 Each release is published as `ghcr.io/dadcoachengineer/mcparr`, for `linux/amd64` and
-`linux/arm64`. It's tagged with its version (`0.9.0`), its minor version (`0.9`, which moves to that
+`linux/arm64`. It's tagged with its version (`0.10.0`), its minor version (`0.10`, which moves to that
 minor version's newest release) and `latest`. Each image carries a signed build provenance
 attestation, which the GitHub CLI checks:
 
 ```sh
-gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.9.0 --owner dadcoachengineer
+gh attestation verify oci://ghcr.io/dadcoachengineer/mcparr:0.10.0 --owner dadcoachengineer
 ```
 
 **Upgrading.** A minor-version tag never moves to the next minor version: to go from 0.5 to 0.6,
-change the tag. Read [Upgrading to 0.9.0, and going back](#upgrading-to-090-and-going-back). Coming
-from 0.7 or older, also read
+change the tag. Read [Upgrading to 0.10.0, and going back](#upgrading-to-0100-and-going-back). Coming
+from 0.8 or older, also read
+[Upgrading to 0.9.0, and going back](#upgrading-to-090-and-going-back), from 0.7 or older
 [Upgrading to 0.8.0, and going back](#upgrading-to-080-and-going-back), and from 0.6 or older
 [Upgrading to 0.7.0, and going back](#upgrading-to-070-and-going-back). Release 0.4.0 uses the data directory of 0.3.0 as it is. Release 0.4.1 opens that of
 0.4.0 and adds a `seq` column to its table of rejected logins in place, keeping the schema version.
@@ -174,7 +175,7 @@ or, with `docker run`:
 ```sh
 docker run -d --name mcparr -p 127.0.0.1:9797:9797 -v ./mcparr:/config \
   --security-opt no-new-privileges:true --read-only \
-  ghcr.io/dadcoachengineer/mcparr:0.9
+  ghcr.io/dadcoachengineer/mcparr:0.10
 ```
 
 `no-new-privileges` stops a process in the container from gaining privileges through a setuid
@@ -203,24 +204,35 @@ on an empty volume, and serves only an allowed Host. CI runs it on every pull re
 `hardened` as a second argument, it runs the image read-only, with `no-new-privileges` and a named
 volume at `/config`.
 
-## Going back from 0.10.0
+## Upgrading to 0.10.0, and going back
 
-0.9.0 does not know the searches or approving a request. If `writes.confirmers` in `config.yaml`
-has a line for one (`sonarr_search_episode`, `radarr_search_movie`, `lidarr_search_album` or
-`seerr_approve_request`, with either value), **0.9.0 asks a person for every change**, also those
-you let the assistant confirm, and its Changes page says why. Remove those lines before you go
-back. Choosing **Me** again on the page does not remove them. A search or approval you switched on,
-under `writes.instances`, gives one line on that page and changes nothing else.
+**Upgrading** from 0.9.0 is a change of the tag from `0.9` to `0.10`, or an upgrade of the PyPI
+install. 0.10.0 opens the data folder of 0.9.0 as it is. The changes you switched on stay on, the
+new ones are off, and every token keeps its level. Indexer searches and approvals need a token with
+the level [**Read, write and search**](changes.md#searching-for-episodes-movies-and-albums). If you
+let the assistant confirm monitoring, a change of 2 or more episodes or albums now asks a person;
+with no one there to answer, it isn't made. Upgrade every MCParr process that shares a data folder
+together.
 
-0.9.0 does not know [`media_servers`](changes.md#while-something-is-playing). While the key is in
-`config.yaml`, it starts, but **restarts nothing on that Docker instance**, and its Changes page
-says it cannot read those lists. Its Journal may show them as removed. Other Docker instances and
-other changes work. To keep restarts, remove `media_servers` before you go back: on the page, take
-the names out of every **Container that runs …**, press **Clear** for each container under **Tied
-to a missing server**, and save. 0.9.0 does not check for streams.
+**Going back:** 0.9.0 opens the data folder of 0.10.0 too. Two things are worth doing first:
 
-A token you set to **Read, write and search** keeps that level in 0.9.0, which calls it **Indexer
-changes**. It can still make 0.9.0's changes, and has its level again after you upgrade.
+1. If you ever chose **No one** for an indexer search or an approval, even if you took it back,
+   remove its line under `writes.confirmers` in `config.yaml`: `sonarr_search_episode`,
+   `radarr_search_movie`, `lidarr_search_album` or `seerr_approve_request`. Choosing **Me** on the
+   page does not remove it.
+   While a line is there, 0.9.0 asks you before every change, and its Changes page says why.
+2. If you tied a container to a [media server](changes.md#while-something-is-playing), take the tie
+   out: on the Changes page, remove the name from **Container that runs …**, press **Clear** for any
+   container under **Tied to a missing server**, and save. While `media_servers` is in
+   `config.yaml`, 0.9.0 restarts nothing on that Docker instance. Once it is out, 0.9.0 restarts the
+   container without looking for streams.
+
+The rest needs nothing:
+
+- 0.9.0 has no indexer searches or approvals. Its Changes page has a line for each one you switched on.
+- A **Read, write and search** token can still make 0.9.0's changes. 0.9.0 calls its level
+  **Indexer changes**. It has its level again after you upgrade.
+- A [time limit](changes.md#a-time-limit) still ends changes on time, and the Journal stays.
 
 ## Upgrading to 0.9.0, and going back
 
@@ -309,7 +321,7 @@ interface and `/mcp` alike:
 ```yaml
 services:
   mcparr:
-    image: ghcr.io/dadcoachengineer/mcparr:0.9
+    image: ghcr.io/dadcoachengineer/mcparr:0.10
     restart: unless-stopped
     ports:
       - "9797:9797"

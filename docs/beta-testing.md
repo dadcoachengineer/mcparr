@@ -6,15 +6,18 @@ helped and where it fell short.
 
 ## What MCParr does, and doesn't, while you test
 
-MCParr reads. Each tool that reads sends the read-only requests listed for it on the Tools and
-Masking page, and each app's Test sends that app's read-only probe, listed in
-[Services](services.md). The one exception is the [change](changes.md) you can switch on, whether
-Sonarr monitors a series. It is off unless you switch it on, and you do not have to for a beta
-test. MCParr sends nothing else. No request of MCParr's makes an app search an indexer, contact a
-tracker, test a connection, scan a library or change a download. Monitoring a series can lead
-Sonarr itself to download. The Activity page lists every tool call MCParr served. If you see MCParr
-send a request that is not on those lists, or a change you did not switch on, that is a security
-issue: report it privately, as [`SECURITY.md`](../SECURITY.md) says.
+MCParr reads, and changes only what you switch on. Each tool that reads sends the read-only requests
+listed for it on the Tools and Masking page, and each app's Test sends that app's read-only probe,
+listed in [Services](services.md). No tool that reads makes an app search an indexer, contact a
+tracker, test a connection, scan a library or change a download.
+
+[Changes](changes.md) are off until you switch them on, and you do not need one for a beta test. A
+change can make an app act: search your indexers for what you name, download, or do what it does at
+startup after a restart.
+
+The Activity page lists every tool call MCParr served. If you see MCParr send a request that is not
+listed, or make a change you did not switch on, that is a security issue: report it privately, as
+[`SECURITY.md`](../SECURITY.md) says.
 
 ## What to try
 
