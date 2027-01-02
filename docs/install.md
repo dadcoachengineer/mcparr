@@ -208,15 +208,16 @@ volume at `/config`.
 
 **Upgrading** from 0.9.0 is a change of the tag from `0.9` to `0.10`, or an upgrade of the PyPI
 install. 0.10.0 opens the data folder of 0.9.0 as it is. The changes you switched on stay on, the
-new ones are off, and every token keeps its level. Searches and approvals need a token with the
-level [**Read, write and search**](changes.md#searching-for-episodes-movies-and-albums). Upgrade
+new ones are off, and every token keeps its level. Indexer searches and approvals need a token with
+the level [**Read, write and search**](changes.md#searching-for-episodes-movies-and-albums). Upgrade
 every MCParr process that shares a data folder together.
 
 **Going back:** 0.9.0 opens the data folder of 0.10.0 too. Two things are worth doing first:
 
-1. If you ever chose **No one** for a search or an approval, even if you took it back, remove its
-   line under `writes.confirmers` in `config.yaml`: `sonarr_search_episode`, `radarr_search_movie`,
-   `lidarr_search_album` or `seerr_approve_request`. Choosing **Me** on the page does not remove it.
+1. If you ever chose **No one** for an indexer search or an approval, even if you took it back,
+   remove its line under `writes.confirmers` in `config.yaml`: `sonarr_search_episode`,
+   `radarr_search_movie`, `lidarr_search_album` or `seerr_approve_request`. Choosing **Me** on the
+   page does not remove it.
    While a line is there, 0.9.0 asks you before every change, and its Changes page says why.
 2. If you tied a container to a [media server](changes.md#while-something-is-playing), take the tie
    out: on the Changes page, remove the name from **Container that runs …**, press **Clear** for any
@@ -226,7 +227,7 @@ every MCParr process that shares a data folder together.
 
 The rest needs nothing:
 
-- 0.9.0 has no searches or approvals. Its Changes page has a line for each one you switched on.
+- 0.9.0 has no indexer searches or approvals. Its Changes page has a line for each one you switched on.
 - A **Read, write and search** token can still make 0.9.0's changes. 0.9.0 calls its level
   **Indexer changes**. It has its level again after you upgrade.
 - A [time limit](changes.md#a-time-limit) still ends changes on time, and the Journal stays.

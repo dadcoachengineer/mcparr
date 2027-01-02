@@ -13,12 +13,12 @@ off until you switch it on. It can also refuse to restart a container while its 
 - Change the image tag from `0.9` to `0.10` and recreate the container, or upgrade the PyPI install
   and restart it. Upgrade every MCParr that shares a data folder together.
 - The changes you switched on stay on, and the new ones are off. Every token keeps its level.
-- Searches and approvals need a token with the new level **Read, write and search**. A **Read and
-  write** token can't make them, and neither can the `default` token or stdio.
+- Indexer searches and approvals need a token with the new level **Read, write and search**. A
+  **Read and write** token can't make them, and neither can the `default` token or stdio.
 - 0.9.0 opens the data folder of 0.10.0, so you can
   [go back](https://github.com/dadcoachengineer/mcparr/blob/v0.10.0/docs/install.md#upgrading-to-0100-and-going-back).
-  Read that first if you chose **No one** for a search or an approval, or tied a container to a
-  media server.
+  Read that first if you chose **No one** for an indexer search or an approval, or tied a container
+  to a media server.
 
 **Added:**
 
@@ -32,7 +32,7 @@ off until you switch it on. It can also refuse to restart a container while its 
   more than one request, still asks you. MCParr approves one request of a show at a time, and the
   next 5 minutes later, because two close together can lose a season
   ([changes](https://github.com/dadcoachengineer/mcparr/blob/v0.10.0/docs/changes.md#approving-a-request)).
-- **Read, write and search**, a token level for searches and approvals.
+- **Read, write and search**, a token level for indexer searches and approvals.
 - **No restart while something plays.** Tie a container to your Plex, Jellyfin or Emby instance
   under **Settings, Changes**. MCParr then refuses to restart it while that server plays, or while
   it can't tell. Other containers restart as before
