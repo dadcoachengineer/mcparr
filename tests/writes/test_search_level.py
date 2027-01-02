@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from mcparr import tokens
+from mcparr import service, tokens
 from mcparr.credentials import new_mcp_token, open_credential_file, save_credential_file
 from mcparr.safety.redact import HeldSecrets
 from mcparr.tokens import make_token, replace_default, set_token_tier
@@ -217,9 +217,21 @@ async def test_the_note_on_searches_stays_where_a_held_value_is_cleaned_from_the
     tmp_path: Path, actions: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The result is then built again from what was dumped, which has to keep which note applies.
+    cleaned: list[bool] = []
+    real = service._cleaned_output
+
+    def counted(*args: Any) -> Any:
+        found = real(*args)
+        cleaned.append(found.own_notes()[-1] == TOO_LOW)
+        return found
+
+    monkeypatch.setattr(service, "_cleaned_output", counted)
     monkeypatch.setattr(HeldSecrets, "appears_in", lambda *_: True)
+    monkeypatch.setattr(HeldSecrets, "__bool__", lambda _: True)
     result = await health(Started(tmp_path, config(LOCAL, SEARCH)), "local")
     assert withheld(result) == "search"
+    # Also a sentence built from the cleaned result, as a cut builds its own, is the same one.
+    assert cleaned == [True]
 
 
 async def test_a_caller_is_told_nothing_of_another_token(tmp_path: Path, actions: None) -> None:
