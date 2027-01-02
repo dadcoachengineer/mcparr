@@ -242,6 +242,9 @@ async def test_the_page_says_when_no_token_can_search(tmp_path: Path, actions: N
     make_token(tmp_path, "laptop")
     set_token_tier(tmp_path, "laptop", Tier.LOCAL)
     assert await missing(site) is True
+    async with site.client() as c:
+        page = (await c.get("/api/v1/settings/writes")).json()
+    assert page["tokens_allowed"] == 1
     for tier in (Tier.INDEXER, Tier.DESTRUCTIVE):
         set_token_tier(tmp_path, "laptop", tier)
         assert await missing(site) is False, tier

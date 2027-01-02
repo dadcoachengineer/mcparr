@@ -2135,9 +2135,10 @@ class McpService:
     def _changes_withheld(
         self, ctx: ServerRequestContext[Any], over_http: bool
     ) -> ChangesWithheld | None:
-        """Why the caller is not offered a change tool for some or all of what is switched on for
-        an enabled instance, for ``stack_health`` (#680); None where its level allows what is on
-        (searches and approvals counted apart from the rest), or where nothing is on. It reads
+        """Why the caller is not offered a change tool for anything that is switched on for an
+        enabled instance, or none for a search or approval that is on, for ``stack_health``
+        (#680). None otherwise: a level that allows some of the rest and not all of it is not
+        reported, and neither is anything where nothing is on. It reads
         the settings, ``shipped.ACTIONS`` and this caller's own token, so that a stdio process,
         which has no action of its own, can say it too."""
         try:

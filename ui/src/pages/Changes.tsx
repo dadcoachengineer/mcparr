@@ -1257,9 +1257,9 @@ function TopBox(props: {
       )}
       {(settings.search_token_missing || settings.tokens_allowed === 0) && (
         <p className="hint">
-          {settings.search_token_missing
-            ? "No token can search or approve yet."
-            : "No token may make changes yet."}{" "}
+          {settings.tokens_allowed === 0
+            ? "No token may make changes yet."
+            : "No token can search or approve yet."}{" "}
           Set one under <a href="#/settings/access">Access</a>.
         </p>
       )}

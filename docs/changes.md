@@ -38,7 +38,8 @@ can't, no change is made.
    can only read.
 
 A token made without choosing a level is read-only. Its session shows no tool for making changes,
-and `stack_health` says that changes are on but its level allows none of them.
+and `stack_health` says that changes are on but its level allows none of them or, where only
+searches are on, that it allows no search or approval.
 
 After a few seconds, **Refresh** on the Changes page lists the change at the top, as offered, and
 your assistant has its tool (`sonarr_set_monitored` for the one above). If not, check the steps

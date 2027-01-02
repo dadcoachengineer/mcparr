@@ -208,10 +208,10 @@ class StackHealth(ToolOutput):
         Field(
             default=None,
             exclude_if=lambda value: value is None,
-            description="Set when this caller is offered no tool for some or all of the changes "
-            "switched on: token_level (the token's level allows none), search_level (it allows no "
-            "search or approval), default_token (that token always stays read-only) or stdio (no "
-            "change is made over stdio)",
+            description="Set when this caller is offered no tool for any change switched on, or "
+            "none for a search or approval that is on: token_level (the token's level allows "
+            "none), search_level (it allows no search or approval), default_token (that token "
+            "always stays read-only) or stdio (no change is made over stdio)",
         )
     )
     instances: list[InstanceHealth]

@@ -1070,8 +1070,6 @@ async def test_a_question_still_open_when_another_call_asks_for_the_same_item(
     rig, apps = build(tmp_path, monkeypatch, owner="model")
     person = Hanging(content={"decision": "Do not run"})
     async with served(rig, person) as (client, _, _):
-        import anyio
-
         async with anyio.create_task_group() as group:
 
             async def first() -> None:

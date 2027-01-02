@@ -40,7 +40,9 @@ export function LevelField({
   if (value !== "read" && search) {
     about =
       TIERS.indexOf(value) < TIERS.indexOf("indexer")
-        ? "Can't search or approve."
+        ? value === "local"
+          ? "Can make the changes you've switched on, but not search or approve."
+          : "Can't search or approve."
         : "Can make the changes you've switched on, including search and approve.";
   } else if (value !== "read") {
     about =

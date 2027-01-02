@@ -10,6 +10,7 @@ import { expect, test } from "./test";
 
 const NAMES = ["Read only", "Read and write", "Read, write and search"];
 const CANNOT = "Can't search or approve.";
+const NOT_SEARCH = "Can make the changes you've switched on, but not search or approve.";
 const CAN = "Can make the changes you've switched on, including search and approve.";
 const NO_TOKEN = "No token can search or approve yet. Set one under Access.";
 const NO_CHANGE_TOKEN = "No token may make changes yet. Set one under Access.";
@@ -59,7 +60,7 @@ for (const [size, width] of WIDTHS) {
     const level = dialog.getByRole("combobox", { name: /^Level/ });
     await expect(level.locator("option")).toHaveText(NAMES);
     await level.selectOption("local");
-    await expect(level).toHaveAccessibleDescription(CANNOT);
+    await expect(level).toHaveAccessibleDescription(NOT_SEARCH);
     await level.selectOption("indexer");
     await expect(level).toHaveAccessibleDescription(CAN);
     expect(await fits(page)).toBe(true);
@@ -98,11 +99,11 @@ for (const [size, width] of WIDTHS) {
     await expect(box.getByText(NO_TOKEN)).toBeVisible();
     await expect(box.getByText(NO_CHANGE_TOKEN)).toHaveCount(0);
     expect(await fits(page)).toBe(true);
-    // One line, not two, where no token is raised at all.
+    // Where no token is raised at all, that is what is said, and once.
     state.now = { ...CHANGES, tokens_allowed: 0, search_token_missing: true };
     await page.reload();
-    await expect(box.getByText(NO_TOKEN)).toBeVisible();
-    await expect(box.getByText(NO_CHANGE_TOKEN)).toHaveCount(0);
+    await expect(box.getByText(NO_CHANGE_TOKEN)).toBeVisible();
+    await expect(box.getByText(NO_TOKEN)).toHaveCount(0);
     state.now = { ...CHANGES, tokens_allowed: 0, search_token_missing: false };
     await page.reload();
     await expect(box.getByText(NO_CHANGE_TOKEN)).toBeVisible();
