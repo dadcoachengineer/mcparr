@@ -1069,16 +1069,15 @@ async def test_a_question_still_open_when_another_call_asks_for_the_same_item(
 ) -> None:
     rig, apps = build(tmp_path, monkeypatch, owner="model")
     person = Hanging(content={"decision": "Do not run"})
-    async with served(rig, person) as (client, _, _):
-        async with anyio.create_task_group() as group:
+    async with served(rig, person) as (client, _, _), anyio.create_task_group() as group:
 
-            async def first() -> None:
-                await client.call_tool(MOVIES, TWO[MOVIES])
+        async def first() -> None:
+            await client.call_tool(MOVIES, TWO[MOVIES])
 
-            group.start_soon(first)
-            await person.arrived.wait()
-            other = await client.call_tool(MOVIES, ONE[MOVIES])
-            person.answer()
+        group.start_soon(first)
+        await person.arrived.wait()
+        other = await client.call_tool(MOVIES, ONE[MOVIES])
+        person.answer()
     assert other.is_error
     assert apps["radarr"].writes == []
 
