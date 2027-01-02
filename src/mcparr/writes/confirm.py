@@ -90,7 +90,7 @@ from mcparr.writes.preview import (
     row_words,
     way_out,
 )
-from mcparr.writes.settings import NOT_SENT_AT_LIMIT, WriteSettings
+from mcparr.writes.settings import NOT_SENT_AT_LIMIT, NOTHING_TRIED, WriteSettings
 from mcparr.writes.spec import (
     ApplyResult,
     Change,
@@ -359,6 +359,8 @@ class _Ended:
     outcome: str
     detail: str | None = None
     status: int | None = None
+    # Goes beside the detail in the journal, and into no answer.
+    mark: str | None = None
 
 
 class Confirms:
@@ -892,9 +894,7 @@ class Confirms:
         change = _Change(call, gate, turn, fresh, kept, started, confirmed_by, latency_ms)
         singles = each_of(call.action, fresh)
         if len(singles) > 1:
-            # Several requests follow from a person's yes alone.
-            if call.at_once or confirmed_by != BY_A_PERSON:
-                await self._end(call, gate, turn, NOT_ONE, plan=fresh, confirmed_by=confirmed_by)
+            # A plan of more than one thing gives the reason MANY, so a person said the yes.
             return await self._send_each(change, singles, patience)
         try:
             expected, writes, read = await self._previews.request_of(call, gate, fresh)
@@ -1422,7 +1422,10 @@ class Confirms:
         if state in (SendState.UNUSED, SendState.NOT_SENT):
             why = look.why or sender.why
             if why is None and sender.refusal is not None:
-                return _Ended("failed", f"not sent: {sender.refusal}", sender.status)
+                each = change.call.action.sends_each
+                left_out = each is not None and sender.refusal_code in each.skips
+                mark = NOTHING_TRIED if left_out else None
+                return _Ended("failed", f"not sent: {sender.refusal}", sender.status, mark)
             if why is None and self._service.stopping:
                 why = "MCParr is stopping"
             if why is None:
@@ -1473,7 +1476,7 @@ class Confirms:
         """Write the outcome, with the journal's full waits; False where it still waits."""
         # What else the read back found goes beside the outcome, for the owner to see later.
         noted = result.notes if result is not None and result.keep_notes else ()
-        words = "; ".join(one for one in (ended.detail, *noted) if one) or None
+        words = "; ".join(one for one in (ended.detail, ended.mark, *noted) if one) or None
         detail = self._previews.without_replaced(change.call, Entry(detail=words)).detail
         try:
             written = await self._settler.settle(

@@ -57,7 +57,7 @@ from mcparr.writes.journal import (
     LOW_FREE_BYTES,
     MIN_FREE_BYTES,
 )
-from mcparr.writes.settings import NOT_SENT_AT_LIMIT
+from mcparr.writes.settings import NOT_SENT_AT_LIMIT, NOTHING_TRIED
 
 _log = logging.getLogger("mcparr.writes.limits")
 
@@ -1005,7 +1005,7 @@ class Limits:
         target = target or target_reference(subject.instance, subject.identity)
         # Any thing of this change against any thing of an earlier one.
         mine = {target} | subject.references
-        stopped = {one.row.attempt for one in rows if _stopped_at_the_limit(one.row)}
+        stopped = {one.row.attempt for one in rows if _nothing_tried(one.row)}
         recent = [
             one
             for one in rows
@@ -1114,17 +1114,19 @@ class Limits:
 
 def _is_failure(row: _Row) -> bool:
     if row.event in ("settled", "reconciled"):
-        return row.outcome in ("failed", "drift") and not _stopped_at_the_limit(row)
+        return row.outcome in ("failed", "drift") and not _nothing_tried(row)
     return row.event == "refused" and row.reason not in _NOT_A_FAILURE | _QUIET
 
 
-def _stopped_at_the_limit(row: _Row) -> bool:
-    """The end of a change that the time limit of the main switch stopped before its request:
-    nothing was tried, so it pauses neither the target nor the tool."""
-    return (
-        row.event == "settled"
-        and row.outcome == "failed"
-        and str(row.detail).split("; ", 1)[0] == NOT_SENT_AT_LIMIT
+def _nothing_tried(row: _Row) -> bool:
+    """The end of a change that was stopped before its request by the time limit of the main
+    switch, or because one of several was no longer as it was asked about: nothing was tried, so
+    it pauses neither the target nor the tool."""
+    if row.event != "settled" or row.outcome != "failed":
+        return False
+    parts = str(row.detail).split("; ")
+    return parts[0] == NOT_SENT_AT_LIMIT or (
+        parts[0].startswith("not sent: ") and NOTHING_TRIED in parts[1:]
     )
 
 

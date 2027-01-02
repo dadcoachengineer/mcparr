@@ -228,7 +228,9 @@ class Harness:
             # However the call ends, a cancel too.
             self.previews.end_together(call, held=True)
         if several and ONE_AT_A_TIME not in found.text:
-            return replace(found, text=f"{found.text} {ONE_AT_A_TIME}")
+            # After a list it has a line of its own, not the end of the last entry's.
+            between = "\n" if "\n" in found.text else " "
+            return replace(found, text=f"{found.text}{between}{ONE_AT_A_TIME}")
         return found
 
     async def _previewed(self, call: Call) -> Reply:

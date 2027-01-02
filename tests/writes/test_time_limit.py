@@ -1121,7 +1121,7 @@ def test_only_an_end_stopped_at_the_limit_is_no_failure(
     event: str, outcome: str, detail: str | None, stopped: bool
 ) -> None:
     row = limits._Row(1, 0.0, "a", event, outcome, "t", "tool", "local", "x", detail)
-    assert limits._stopped_at_the_limit(row) is stopped
+    assert limits._nothing_tried(row) is stopped
     assert limits._is_failure(row) is not stopped
 
 

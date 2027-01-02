@@ -154,8 +154,11 @@ request** for your Seerr, as [above](#switching-it-on). The token needs the leve
   person who asked can be told. **MCParr can't undo it.**
 - **A show Sonarr already has** can also get a search for its missing episodes in other seasons.
 - **One question covers the whole call.** It names each request, with the seasons and an episode
-  count for a show. The count is your Sonarr's where exactly one Sonarr is set up and has the show
-  (not for 4K), else what Seerr lists, else not known.
+  count for a show. The count is from the Sonarr MCParr reads, where MCParr has exactly one Sonarr,
+  Seerr has exactly one Sonarr server that is not 4K, and that Sonarr has the show (not for 4K).
+  MCParr cannot check that the two are the same Sonarr. Otherwise it is what Seerr lists, else not
+  known. A season that Sonarr does not list yet is counted as Seerr lists it, or the count is not
+  known. A season Seerr lists with no episode is not known either.
 - **The title comes from Seerr's own lookup,** which asks TMDB (or the provider you set in Seerr
   for shows). If it fails, you are still asked, with the TMDB id and a link.
 - **No one.** Under **Who confirms**, **No one** lets one request that is certainly a movie be
@@ -164,15 +167,18 @@ request** for your Seerr, as [above](#switching-it-on). The token needs the leve
 - **A refused call of several** keeps each of them from being approved without a question, [as for
   searches](#searching-for-episodes-movies-and-albums). The others are free at once where one
   request is the reason: it is not pending or not found, is for another title, is not clearly a movie
-  or a show, has no server, or the masking settings hide words that name it. So a movie asked for
+  or a show, has no server MCParr can name, or the masking settings hide words that name it. So a movie asked for
   with a show that is already approved can go alone, but after your no it waits.
 - **Each request is read again right before it is sent,** one at a time. One that changed since you
-  were asked is left out and named. If one is refused, unclear or does not read back as approved,
-  the rest are not sent. Nothing is sent twice.
+  were asked is left out and named; it starts no pause. One change is passed over: the title moving
+  to processing, which approving another request for it does. If a request cannot be read, is
+  refused, is unclear or does not read back as approved, the rest are not sent. Nothing is sent
+  twice.
 - **A change found as soon as you answer,** before anything is sent, refuses the whole call.
 - **Approved does not mean it arrived.** Seerr hands it to Radarr or Sonarr after it answers, and
   MCParr does not check that it got there. An import list can add the same title to another app.
-- A request Seerr has no server for (its type, 4K or not) is not approved.
+- A request with no server MCParr can name is not approved: no default server of its type, 4K or
+  not, or a server set on the request that is not of that type.
 - **Jellyseerr and Overseerr approve a request in any state,** so there MCParr's own look right
   before the send is the only guard.
 

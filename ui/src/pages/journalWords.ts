@@ -21,7 +21,12 @@ const NOTES: Record<string, string> = {
   voided:
     "No longer valid: the settings or the token's level changed, or the time limit was reached.",
   "voided; playing": "Not sent: its media server was playing.",
-  "voided; not sent": "Not sent: an earlier one of the same question stopped it.",
+  "voided; not sent": "Not sent.",
+  // Why the rest of a change of several was not begun.
+  "an earlier one did not end as planned": "An earlier one did not end as planned.",
+  "the call had too little time left": "The call had too little time left.",
+  "it could not be sent safely": "It could not be sent safely.",
+  "the call ended first": "The call ended first.",
   "gate; late answer": "It came after the question had closed.",
   // Why a target was paused, after the limit's name.
   "the last question about it ended in a no": "The last question about it ended in a no.",
@@ -98,8 +103,12 @@ const ARGUMENT = "the argument ";
 const own = (of: Record<string, string>, key: string): string | undefined =>
   Object.hasOwn(of, key) ? of[key] : undefined;
 
-// A change's line in the words of the page: only "guard: …" is one of MCParr's short words.
+// A change's line in the words of the page: only "guard: …", and why one of several was not
+// begun ("not sent: …"), are MCParr's short words.
 export function changeWords(plan: string): string {
+  if (plan.startsWith("not sent: ")) {
+    return own(NOTES, plan.slice("not sent: ".length)) ?? plan;
+  }
   if (!plan.startsWith("guard: ")) {
     return plan;
   }
@@ -117,6 +126,8 @@ const BEHIND = /^the head was one row behind, at row (\d+)$/;
 const PRUNED = /^removed (\d+) rows through row (\d+)$/;
 const TRIED = /^a change to it was tried (.+) ago$/;
 const NOT_SENT = "not sent: ";
+// Beside why one of several was left out, for MCParr's limits: the reason says enough.
+const NOTHING_TRIED = "nothing was tried";
 const LATE = "gate; late answer";
 
 // Whether a row is for an answer that came after its question had closed.
@@ -168,7 +179,7 @@ export function noteWords(note: string): string {
     return restored;
   }
   // Parts are joined with "; ", and one may hold that itself: what is not known stays as written.
-  const parts = note.split("; ");
+  const parts = note.split("; ").filter((part) => part !== NOTHING_TRIED);
   // Two parts that are said as one: a late answer, a limit with its name, and a restart that a
   // playing media server held up (counted as voided).
   if (isLateAnswer(note)) {

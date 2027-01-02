@@ -164,6 +164,13 @@ are used. Nothing was run against a live Seerr.
   ([`MediaRequestSubscriber.ts`](https://github.com/seerr-team/seerr/blob/v3.5.2/server/subscriber/MediaRequestSubscriber.ts));
   for a series Sonarr has, it then asks for `MissingEpisodeSearch`
   ([`sonarr.ts`](https://github.com/seerr-team/seerr/blob/v3.5.2/server/api/servarr/sonarr.ts)).
+  Approving also sets the request's seasons to approved, and moves the media (4K has its own
+  status) to processing unless it is processing, partly available or available
+  (`updateParentStatus`, the same in Jellyseerr and Overseerr). MCParr passes over that move alone
+  when it reads a request again before its send.
+- **The server a request goes to:** with none set on the request, the default one of its type.
+  With one set that is not of its type, Seerr takes the default, and Jellyseerr and Overseerr take
+  that id whatever its type, or send nothing; MCParr then refuses.
 - **The servers:** `GET /api/v1/settings/radarr` and `/sonarr` return the stored servers, API keys
   and addresses among the fields
   ([`radarr.ts`](https://github.com/seerr-team/seerr/blob/v3.5.2/server/routes/settings/radarr.ts),

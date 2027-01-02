@@ -1811,7 +1811,7 @@ test("the journal says its short words as sentences, and keeps one it does not k
       refused(20, null, "removed 1 rows through row 41"),
       refused(21, null, "after_token; too_fast; elicit_error; limit; source: file"),
       refused(22, null, "not sent: the row was not read; the read back failed"),
-      refused(23, null, "voided; not sent"),
+      refused(23, "not sent: an earlier one did not end as planned", "voided; not sent"),
     ],
   });
   await logIn(page, "/journal");
@@ -1844,9 +1844,8 @@ test("the journal says its short words as sentences, and keeps one it does not k
     "Refused after its preview was used. The answer came too fast to be a person's. " +
       "The question to a person failed. Refused by a limit. Read from the configuration.",
   );
-  await expect(said.nth(12)).toContainText(
-    "Not sent: an earlier one of the same question stopped it.",
-  );
+  await expect(said.nth(12)).toContainText("Not sent.");
+  await expect(said.nth(12)).toContainText("An earlier one did not end as planned.");
   await expect(said.nth(12)).not.toContainText("No longer valid");
   await expect(said.nth(11)).toContainText(
     "Not sent. The journal failed while this was being recorded. The check after it failed.",

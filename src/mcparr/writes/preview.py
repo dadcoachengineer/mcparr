@@ -679,7 +679,12 @@ class Previews:
             person = confirmer is Confirmer.PERSON
             why = self.why_not_asked(call, gate) if person else None
             if why is not None:
-                why = with_way_out(why, way_out(call.action, plan, gate.runtime.writes))
+                other = way_out(call.action, plan, gate.runtime.writes)
+                if other == ONE_AT_A_TIME and plan.items:
+                    # After a list it has a line of its own.
+                    why = f"{why}\n{other}"
+                else:
+                    why = with_way_out(why, other)
             return self._shown(
                 call,
                 gate,

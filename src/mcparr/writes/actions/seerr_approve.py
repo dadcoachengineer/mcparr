@@ -208,6 +208,23 @@ def _server_of(servers: tuple[_Server, ...], server_id: object, is_4k: bool) -> 
     return next((one for one in servers if one.id == server_id and one.is_4k is is_4k), None)
 
 
+def _no_server(kind: str, request: Mapping[str, Any], is_4k: bool) -> str:
+    """Why no server can be named. With no server set on the request, each app takes the default
+    of its kind and sends nothing without one. With one set that is not of its kind, the apps
+    differ: one goes to the default, the others to that id or nowhere."""
+    app, server_id = _APPS[kind], request.get("serverId")
+    size = "4K" if is_4k else "non-4K"
+    if server_id is None or (type(server_id) is int and server_id < 0):
+        return (
+            f"Seerr has no default {size} {app} server for this request, so approving it would "
+            "send nothing."
+        )
+    return (
+        f"It names a {app} server that Seerr does not have as a {size} one, so MCParr cannot tell "
+        "where approving it would send it."
+    )
+
+
 @dataclass(frozen=True)
 class _One:
     """One request as it was just read."""
@@ -216,6 +233,26 @@ class _One:
     name: str
     declared: tuple[masker.Literal, ...]
     tvdb_id: int | None
+
+
+# The media statuses, by Seerr's number, that approving a request moves to 3, ``processing``:
+# unknown, pending, blocklisted (deleted on Overseerr) and deleted, so every one but processing,
+# partly available and available (``updateParentStatus``). The three apps do it alike.
+_MOVED_BY_APPROVING: Final = (1, 2, 6, 7)
+_PROCESSING: Final = 3
+
+
+def _as_asked(now: Mapping[str, Any], asked: Mapping[str, Any]) -> bool:
+    """Whether a request is still the one a yes was given to. The approval of another request for
+    the same title, one of this call's included, moves the media to ``processing``; that move
+    alone is passed over."""
+    if now == dict(asked):
+        return True
+    return asked.get("media_code") in _MOVED_BY_APPROVING and now == {
+        **asked,
+        "media_code": _PROCESSING,
+        "media_status": seerr._MEDIA[_PROCESSING],
+    }
 
 
 def _certain(request: dict[str, Any], kind: str) -> None:
@@ -276,12 +313,10 @@ async def _read_one(
         found = servers[kind]
     server = _server_of(found, request.get("serverId"), facts["is_4k"])
     if server is None:
-        raise PlanRefused(
-            "no_server",
-            f"Seerr has no {_APPS[kind]} server that this request would go to, so approving it "
-            "would send nothing.",
-            declared=extra,
-        )
+        raise PlanRefused("no_server", _no_server(kind, request, facts["is_4k"]), declared=extra)
+    # The number too: ``media_status`` says nothing of several of them.
+    code = request["media"].get("status4k" if facts["is_4k"] else "status")
+    facts["media_code"] = code if type(code) is int else None
     facts["server_id"] = server.id
     facts["prevent_search"] = server.prevent_search
     facts["tag_requests"] = server.tags
@@ -356,13 +391,16 @@ class _Held:
     unlisted: tuple[int, ...]
 
 
-async def _sonarr_counts(context: PlanContext, shows: list[_One]) -> dict[int, _Held]:
-    """By request id, for the shows the one enabled Sonarr has. Whatever cannot be read is not
-    known. A 4K show goes to a server MCParr cannot name, so it has none."""
+async def _sonarr_counts(
+    context: PlanContext, shows: list[_One], servers: tuple[_Server, ...]
+) -> dict[int, _Held]:
+    """By request id, for the shows the one enabled Sonarr has, where Seerr has one Sonarr server
+    that is not 4K. With several, the request may go to another than MCParr reads. Whatever
+    cannot be read is not known. A 4K show goes to a server MCParr cannot name, so it has none."""
     found: dict[int, _Held] = {}
     names = context.other_instances("sonarr")
     shows = [one for one in shows if not one.facts["is_4k"]]
-    if len(names) != 1 or not shows:
+    if len(names) != 1 or sum(not one.is_4k for one in servers) != 1 or not shows:
         return found
     with anyio.move_on_after(SONARR_SECONDS):
         try:
@@ -434,10 +472,27 @@ def _seasons_said(seasons: tuple[int, ...]) -> str:
 
 
 def _listed(looked: _Looked | None, seasons: tuple[int, ...]) -> int | None:
-    """The episodes of the asked seasons as Seerr lists them, or None where one is missing."""
-    if looked is None or any(one not in looked.episodes for one in seasons):
+    """The episodes of the asked seasons as Seerr lists them, or None where it has none for one:
+    a season listed with no episode is one TMDB has no count for yet."""
+    if looked is None or any(not looked.episodes.get(one) for one in seasons):
         return None
     return sum(looked.episodes[one] for one in seasons)
+
+
+def _asked_count(looked: _Looked | None, held: _Held) -> int | None:
+    """The episodes of the asked seasons: Sonarr's, and Seerr's for a season Sonarr does not list
+    yet. None where Seerr has no count for such a season."""
+    if not held.unlisted:
+        return held.asked
+    added = _listed(looked, held.unlisted)
+    return None if added is None else held.asked + added
+
+
+def _listed_said(looked: _Looked | None, seasons: tuple[int, ...]) -> str:
+    listed = _listed(looked, seasons)
+    if listed is None:
+        return COUNT_UNKNOWN
+    return f"{_many(listed, 'episode')} in the seasons asked for, as Seerr lists them."
 
 
 def _show_sentences(
@@ -445,51 +500,61 @@ def _show_sentences(
 ) -> list[str]:
     """The episode count of one show, and what else of the series can be searched."""
     searches = not facts["prevent_search"]
-    if held is not None:
-        if not searches:
-            becomes = "becomes" if held.asked == 1 else "become"
-            said = [
-                f"By what your Sonarr has, {_many(held.asked, 'missing episode')} of these "
-                f"seasons {becomes} monitored."
-            ]
-        elif held.others:
-            total = held.asked + held.others
-            said = [
-                f"Sonarr searches for up to {_many(total, 'episode')}, by what yours has: "
-                f"{held.asked} in the seasons asked for, {held.others} in other seasons."
-            ]
-        elif held.asked:
-            found = _many(held.asked, "episode")
-            said = [f"Sonarr searches for up to {found}, by what yours has."]
+    if held is None:
+        listed = _listed(looked, facts["seasons"])
+        if listed is None:
+            said = [COUNT_UNKNOWN]
         else:
-            said = ["Your Sonarr has no aired episode without a file now."]
-        if held.unlisted:
-            said.append(f"Your Sonarr does not list {_seasons_said(held.unlisted)} yet.")
-        if searches and held.asked + held.others:
-            said.append(SEASON_PACK)
-        return said
-    listed = _listed(looked, facts["seasons"])
-    if listed is None:
-        said = [COUNT_UNKNOWN]
-    else:
+            said = [f"{_listed_said(looked, facts['seasons'])[:-1]}; some may not have aired."]
+            if searches:
+                said.append(SEASON_PACK)
+        return [*said, WHOLE_SERIES] if searches else said
+    asked = _asked_count(looked, held)
+    if asked is None:
         said = [
-            f"{_many(listed, 'episode')} in the seasons asked for, as Seerr lists them; some "
-            "may not have aired."
+            f"Episode count not known: the Sonarr MCParr reads does not list "
+            f"{_seasons_said(held.unlisted)} yet."
         ]
-        if searches and listed:
-            said.append(SEASON_PACK)
-    return [*said, WHOLE_SERIES] if searches else said
+        return [*said, WHOLE_SERIES] if searches else said
+    if not searches:
+        becomes = "becomes" if asked == 1 else "become"
+        said = [
+            f"By the Sonarr MCParr reads, {_many(asked, 'missing episode')} of these seasons "
+            f"{becomes} monitored."
+        ]
+    elif held.others:
+        said = [
+            f"Up to {_many(asked + held.others, 'episode')} to search, by the Sonarr MCParr "
+            f"reads: {asked} in the seasons asked for, {held.others} in other seasons."
+        ]
+    elif asked:
+        said = [f"Up to {_many(asked, 'episode')} to search, by the Sonarr MCParr reads."]
+    else:
+        said = ["The Sonarr MCParr reads has no aired episode without a file now."]
+    if held.unlisted:
+        named = _seasons_said(held.unlisted)
+        said.append(
+            f"That Sonarr does not list {named} yet: counted as Seerr lists "
+            f"{'it' if len(held.unlisted) == 1 else 'them'}."
+        )
+    if searches and asked + held.others:
+        said.append(SEASON_PACK)
+    return said
 
 
 def _show_count(
     facts: Mapping[str, Any], looked: _Looked | None, held: _Held | None
 ) -> tuple[str, bool]:
-    """The count in the line of a show among several, and whether Seerr's list gave it."""
+    """The count in the line of a show among several, and whether Seerr's list gave any of it."""
     if held is not None:
+        asked = _asked_count(looked, held)
+        if asked is None:
+            return "episode count not known", False
+        from_seerr = bool(held.unlisted)
         if facts["prevent_search"]:
-            return f"{_many(held.asked, 'missing episode')} to monitor", False
+            return f"{_many(asked, 'missing episode')} to monitor", from_seerr
         others = f" ({held.others} in other seasons)" if held.others else ""
-        return f"up to {_many(held.asked + held.others, 'episode')} to search{others}", False
+        return f"up to {_many(asked + held.others, 'episode')} to search{others}", from_seerr
     listed = _listed(looked, facts["seasons"])
     if listed is None:
         return "episode count not known", False
@@ -597,6 +662,7 @@ async def plan(context: PlanContext, arguments: ApproveRequestInput) -> Plan:
             for one in read
             if one.facts["type"] == "tv" and one.facts["media_status"] != "available"
         ],
+        servers.get("tv", ()),
     )
     return _plan(read, looked, held, tuple(dict.fromkeys(declared)))
 
@@ -616,6 +682,8 @@ def _plan(
             before.append(f"Title not known. See {_link(one.facts)}")
         notes = [_unasked(one.facts)]
         if one.facts["media_status"] == "available":
+            if one.facts["type"] == "tv":
+                before.append(_listed_said(found, one.facts["seasons"]))
             before.append(AVAILABLE)
             notes.append(AVAILABLE)
         elif one.facts["type"] == "tv":
@@ -643,12 +711,16 @@ def _plan(
         f = one.facts
         count = None
         if f["media_status"] == "available":
-            count = "already available" if f["type"] == "tv" else None
+            if f["type"] == "tv":
+                count, by_seerr = _show_count(f, found, None)
+                listed = listed or by_seerr
+                count = f"already available, {count}"
         elif f["type"] == "tv":
             sonarr = held.get(f["request_id"])
             count, by_seerr = _show_count(f, found, sonarr)
             listed = listed or by_seerr
-            warn = warn or (sonarr is None and not f["prevent_search"])
+            unsure = sonarr is None or _asked_count(found, sonarr) is None
+            warn = warn or (unsure and not f["prevent_search"])
         title, between, name = _label(one, found, count)
         if f["media_status"] == "available" and f["type"] == "movie":
             between = f" (already available){between}"
@@ -768,7 +840,7 @@ async def apply(context: ApplyContext, plan: Plan) -> ApplyResult:
         if error.status == 404:
             raise PlanRefused("not_found", "The request is gone from Seerr.") from None
         raise PlanRefused("unreadable", "Seerr could not be read right before the send.") from None
-    if found.facts != dict(plan.facts):
+    if not _as_asked(found.facts, plan.facts):
         raise PlanRefused("changed", "It changed since you were asked.", declared=extra)
     try:
         await context.writer(instance).send(request.rule, path=request.path)
