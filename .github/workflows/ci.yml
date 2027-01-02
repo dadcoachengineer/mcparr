@@ -94,6 +94,15 @@ jobs:
         working-directory: ui
       - run: npm run test:e2e
         working-directory: ui
+      # The traces of the tests that failed (playwright.config.ts). The repository is public, so
+      # anyone signed in to GitHub can download them: the tests use made-up data only.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: playwright-results-${{ github.run_attempt }}
+          path: ui/test-results
+          retention-days: 5
+          if-no-files-found: ignore
 
   container:
     name: Container

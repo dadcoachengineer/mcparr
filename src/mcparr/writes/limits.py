@@ -872,7 +872,9 @@ class Limits:
 
     def _too_soon(self, subject: Subject) -> Refusal | None:
         """As :meth:`_rows` last read it. The age is the smaller of the two clocks', and a time
-        left is told only where they agree."""
+        left is told only where they agree. Of several things too soon the longest wait is told,
+        and none where one of theirs cannot be, so that the next refusal tells no longer one."""
+        early: list[tuple[float | None, str]] = []
         for reference, name in subject.apart:
             sent_at = self._marks.get(reference)
             if sent_at is None:
@@ -886,11 +888,13 @@ class Limits:
                 kept, agree = walled, walled >= -CLOCKS_AGREE
             age = max(0.0, min(walled, kept))
             if age < subject.apart_seconds:
-                said = subject.apart_words
-                words = f"{name}: {said}" if subject.sends > 1 else said
-                left = subject.apart_seconds - age if agree else None
-                return Refusal(Limit.APART, left, words=words)
-        return None
+                early.append((subject.apart_seconds - age if agree else None, name))
+        if not early:
+            return None
+        left, name = max(early, key=lambda one: math.inf if one[0] is None else one[0])
+        said = subject.apart_words
+        words = f"{name}: {said}" if subject.sends > 1 else said
+        return Refusal(Limit.APART, left, words=words)
 
     def _release(self, attempt: str) -> None:
         try:

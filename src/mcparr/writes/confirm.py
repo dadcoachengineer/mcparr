@@ -731,7 +731,9 @@ class Confirms:
             await self._end(call, gate, turn, said)
         subject = self._subject(call, gate, turn, turn.plan)
         if len(each_of(call.action, turn.plan)) > 1:
-            # After the yes, what is too soon is left unsent one by one, and the others go.
+            # At the yes the plan is read again and compared first, so another call's approval that
+            # changed what it holds, such as a show's state, refuses the whole call. What is only
+            # too soon is left unsent one by one, and the others go.
             subject = replace(subject, apart=())
         refusal = await self._thread(self._limits.confirm, subject)
         if refusal is not None:

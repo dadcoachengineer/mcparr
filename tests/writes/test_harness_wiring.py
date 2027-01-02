@@ -859,8 +859,9 @@ def test_a_busy_database_is_not_called_another_server(
     assert said == [DATABASE_BUSY, HELD_ELSEWHERE]
 
 
-@pytest.mark.timing
-def test_a_brief_row_does_not_wait_for_a_thread_that_is_writing_one(tmp_path: Path) -> None:
+def test_a_brief_row_does_not_wait_for_a_thread_that_is_writing_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     db = Database(tmp_path / "mcparr.db")
     with logging_to(db):
         handler = next(
@@ -876,18 +877,33 @@ def test_a_brief_row_does_not_wait_for_a_thread_that_is_writing_one(tmp_path: Pa
 
         thread = threading.Thread(target=writer)
         thread.start()
+        # How long the row is ready to wait for that thread. Read from what it asks of the
+        # handler's lock and not from the clock, which a busy machine stretches.
+        waits: list[float] = []
+        lock = handler.lock
+        assert lock is not None
+        take, give = lock.acquire, lock.release
+
+        class Asked:
+            def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+                waits.append(timeout)
+                return take(blocking, timeout)
+
+            def release(self) -> None:
+                give()
+
         try:
             assert held.wait(10)
-            began = time.monotonic()
-            with brief_writes():
-                logging.getLogger("mcparr.test").warning("fake, skipped")
-            took = time.monotonic() - began
+            with monkeypatch.context() as patched:
+                patched.setattr(handler, "lock", Asked())
+                with brief_writes():
+                    logging.getLogger("mcparr.test").warning("fake, skipped")
         finally:
             let_go.set()
             thread.join()
         with brief_writes():
             logging.getLogger("mcparr.test").warning("fake, kept")
-    assert took < BRIEF_WRITE_SECONDS + 1.0
+    assert waits == [BRIEF_WRITE_SECONDS]
     assert [r.message for r in db.logs_after(0)] == ["fake, kept"]
 
 
@@ -930,9 +946,23 @@ def logging_to(db: Database) -> Iterator[None]:
         logger.propagate = True
 
 
-@pytest.mark.timing
+def waits_asked(db: Database, monkeypatch: pytest.MonkeyPatch) -> list[float | None]:
+    """How long each write from here on is ready to wait for ``db``. Read from what it asks of
+    SQLite and not from the clock, which a busy machine stretches."""
+    waits: list[float | None] = []
+    connect = db._connect
+
+    def asked(**given: Any) -> Any:
+        if given.get("begin", "BEGIN IMMEDIATE") == "BEGIN IMMEDIATE":
+            waits.append(given.get("busy"))
+        return connect(**given)
+
+    monkeypatch.setattr(db, "_connect", asked)
+    return waits
+
+
 async def test_a_held_database_holds_a_turn_and_its_log_row_only_briefly(
-    tmp_path: Path, registered: None
+    tmp_path: Path, registered: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     server = server_of(tmp_path / "s")
     harness = harness_of(server.service)
@@ -940,13 +970,13 @@ async def test_a_held_database_holds_a_turn_and_its_log_row_only_briefly(
     with logging_to(server.setup.db):
         try:
             other.execute("BEGIN IMMEDIATE")
-            began = time.monotonic()
+            waits = waits_asked(server.setup.db, monkeypatch)
             await anyio.to_thread.run_sync(harness._lease_turn)
-            took = time.monotonic() - began
+            monkeypatch.undo()
         finally:
             other.close()
     # One wait for the lease, one brief one for each of the two log rows.
-    assert took < RENEW_BUSY_SECONDS + 2 * BRIEF_WRITE_SECONDS + 1.0
+    assert waits == [RENEW_BUSY_SECONDS, BRIEF_WRITE_SECONDS, BRIEF_WRITE_SECONDS]
     assert not harness.lease.held
 
 
@@ -961,21 +991,11 @@ async def test_a_held_database_holds_the_close_only_briefly(
     assert harness.lease.acquire()
     row = lease_row(server.setup.db)
     other = sqlite3.connect(server.setup.db.path, isolation_level=None)
-    # How long each write of the close is ready to wait for the database. Read from what it asks
-    # of SQLite and not from the clock, which a busy machine stretches.
-    waits: list[float | None] = []
-    connect = server.setup.db._connect
-
-    def asked(**given: Any) -> Any:
-        if given.get("begin", "BEGIN IMMEDIATE") == "BEGIN IMMEDIATE":
-            waits.append(given.get("busy"))
-        return connect(**given)
-
     with logging_to(server.setup.db):
         logging.getLogger("mcparr").addHandler(caplog.handler)
         try:
             other.execute("BEGIN IMMEDIATE")
-            monkeypatch.setattr(server.setup.db, "_connect", asked)
+            waits = waits_asked(server.setup.db, monkeypatch)
             with anyio.fail_after(60):
                 await server.service.close_actions()
             monkeypatch.undo()
