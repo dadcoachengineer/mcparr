@@ -75,6 +75,7 @@ const NOTES: Record<string, string> = {
   "the app says the search did not finish": "The app says the search did not finish.",
   "the read back differs": "Reading it again shows something else than planned.",
   "the read back could not tell": "Reading it again could not tell what happened.",
+  "the app's answer did not show what happened": "The app's answer did not show what happened.",
   "the read back failed": "The check after it failed.",
   "reviewed by the owner": "You looked at it.",
   held_value_removed: "A stored password or key was removed from this entry.",

@@ -1239,3 +1239,195 @@ async def test_after_a_crash_nothing_is_sent_again_and_the_rest_can_be_asked_for
         result = await client.call_tool(NAME, wanted(*(movie(number) for number in again)))
     assert not result.is_error, said(result)
     assert (len(person.asked), after.posts) == (int(len(again) > 1), again)  # one movie: none
+
+
+# --- a call of several that was refused, and the movie then sent alone ----------------------------
+
+PAUSE = "Refused by a limit: a pause for this target."
+NOT_ONE_BY_ONE = "Do not send them one at a time."
+
+
+def other_tmdb(app: FakeSeerr, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    return {**movie(13), "media": {**movie(13)["media"], "tmdbId": MOVIE_TMDB + 40}}
+
+
+def gone(app: FakeSeerr, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    del app.requests[13]
+    return movie(13)
+
+
+def names_hidden(app: FakeSeerr, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    monkeypatch.setattr(
+        seerr_approve, "_words_hidden", lambda one, _: one.facts["request_id"] == 13
+    )
+    return movie(13)
+
+
+def changed_to(**changed: Any) -> Callable[[FakeSeerr, pytest.MonkeyPatch], dict[str, Any]]:
+    def change(app: FakeSeerr, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+        app.requests[13].update(changed)
+        return movie(13)
+
+    return change
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        changed_to(status=2),
+        gone,
+        other_tmdb,
+        changed_to(seasons=[{"seasonNumber": 1}]),
+        changed_to(is4k=True),
+        names_hidden,
+    ],
+    ids=["not_pending", "not_found", "target_mismatch", "uncertain_type", "no_server", "hidden"],
+)
+async def test_a_refusal_about_one_request_leaves_the_others_as_free_as_before(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    broken: Callable[[FakeSeerr, pytest.MonkeyPatch], dict[str, Any]],
+) -> None:
+    app = FakeSeerr(movie(12), movie(13))
+    rig = build(tmp_path, monkeypatch, app)
+    bad = broken(app, monkeypatch)
+    async with served(rig) as (client, person, _):
+        result = await client.call_tool(NAME, wanted(movie(12), bad))
+        assert result.is_error, said(result)
+        assert NOT_ONE_BY_ONE not in said(result)
+        result = await client.call_tool(NAME, wanted(movie(12)))
+    assert not result.is_error, said(result)
+    assert (person.asked, app.posts) == ([], [12])
+
+
+@pytest.mark.parametrize(
+    "why", ["a no", "a client that cannot ask", "the app", "its servers", "a limit"]
+)
+async def test_any_other_refusal_keeps_the_movie_from_going_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    requests = (show(13), movie(12), movie(14))
+    app = FakeSeerr(*requests)
+    limit = capped(2) if why == "a limit" else None
+    rig = build(tmp_path, monkeypatch, app, writes=limit)
+    if why == "the app":
+        app.faults[("GET", "/api/v1/request/13", 1)] = answer(500)
+    if why == "its servers":
+        app.faults[("GET", "/api/v1/settings/radarr", 1)] = answer(200, [{"id": "x"}])
+    async with served(rig, no(), can_ask=why != "a client that cannot ask") as (client, _, _):
+        result = await client.call_tool(NAME, wanted(*requests))
+        assert result.is_error
+        assert NOT_ONE_BY_ONE in said(result)
+        result = await client.call_tool(NAME, wanted(movie(12)))
+    assert result.is_error
+    assert PAUSE in said(result)
+    assert app.posts == []
+
+
+async def test_a_show_that_is_not_pending_leaves_the_movie_free(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = FakeSeerr(show(13, status=2), movie(12))
+    rig = build(tmp_path, monkeypatch, app)
+    async with served(rig) as (client, person, _):
+        assert (await client.call_tool(NAME, wanted(show(13), movie(12)))).is_error
+        result = await client.call_tool(NAME, wanted(movie(12)))
+    assert not result.is_error, said(result)
+    assert (person.asked, app.posts) == ([], [12])
+
+
+# --- several sends, an open question and what is held ---------------------------------------------
+
+
+async def test_while_the_question_is_open_none_of_them_goes_alone_and_each_is_sent_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = FakeSeerr(*THREE)
+    rig = build(tmp_path, monkeypatch, app)
+    alone: list[str] = []
+    async with served(rig) as (_, _, s):
+
+        async def meanwhile() -> None:
+            async with s.client() as second:
+                alone.append(said(await second.call_tool(NAME, wanted(movie(13)))))
+
+        person = Person(meanwhile=meanwhile)
+        async with s.client(person) as client:
+            result = await client.call_tool(NAME, wanted(*THREE))
+        # Once it is answered, no question is left that stands in the way of another request.
+        assert rig.service.harness is not None
+        assert rig.service.harness.limits._questions == {}
+    assert not result.is_error, said(result)
+    assert PAUSE in alone[0]
+    assert (len(person.asked), app.posts) == (1, [12, 13, 14])
+
+
+async def test_after_a_stop_what_was_not_sent_waits_and_can_still_be_asked_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    four = (*THREE, movie(15))
+    app = FakeSeerr(*four)
+    app.movies[MOVIE_TMDB + 3] = {"id": MOVIE_TMDB + 3, "title": "Another Made-Up"}
+    app.faults[("POST", "/api/v1/request/13/approve", 1)] = cut()
+    rig = build(tmp_path, monkeypatch, app)
+    async with served(rig) as (client, person, _):
+        result = await client.call_tool(NAME, wanted(*four))
+        assert result.is_error
+        assert NOT_ONE_BY_ONE in said(result)
+        result = await client.call_tool(NAME, wanted(movie(14)))
+        assert PAUSE in said(result)
+        assert (len(person.asked), app.posts) == (1, [12, 13])
+        # Together they are asked about, which a hold does not stop.
+        result = await client.call_tool(NAME, wanted(movie(14), movie(15)))
+        assert not result.is_error, said(result)
+        assert (len(person.asked), app.posts) == (2, [12, 13, 14, 15])
+
+
+async def test_a_hold_ends(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    app = FakeSeerr(*THREE)
+    app.faults[("GET", "/api/v1/request/13", 1)] = answer(500)
+    rig = build(tmp_path, monkeypatch, app)
+    async with served(rig) as (client, person, s):
+        assert (await client.call_tool(NAME, wanted(*THREE))).is_error
+        assert PAUSE in said(await client.call_tool(NAME, wanted(movie(14))))
+        later = s.harness.limits._monotonic() + 3600
+        monkeypatch.setattr(s.harness.limits, "_monotonic", lambda: later)
+        result = await client.call_tool(NAME, wanted(movie(14)))
+    assert not result.is_error, said(result)
+    assert (person.asked, app.posts) == ([], [14])
+
+
+async def test_a_yes_after_the_question_timed_out_approves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = FakeSeerr(*THREE)
+    rig = build(tmp_path, monkeypatch, app, writes={"elicit_seconds": 10})
+    async with served(rig) as (_, _, s):
+        person = Person(seconds=11.0)
+        async with s.client(person) as client:
+            result = await client.call_tool(NAME, wanted(*THREE))
+        assert s.harness.limits._questions == {}
+    assert result.is_error, said(result)
+    assert app.posts == []
+
+
+async def test_a_question_that_a_change_of_level_voided_leaves_nothing_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = FakeSeerr(*THREE)
+    rig = build(tmp_path, monkeypatch, app)
+
+    async def lowered() -> None:
+        set_token_tier(rig.data_dir, "local", Tier.LOCAL)
+
+    async with served(rig) as (_, _, s):
+        async with s.client(Person(meanwhile=lowered)) as client:
+            result = await client.call_tool(NAME, wanted(*THREE))
+        assert result.is_error, said(result)
+        assert (app.posts, s.harness.limits._questions) == ([], {})
+        set_token_tier(rig.data_dir, "local", Tier.INDEXER)
+        person = Person()
+        async with s.client(person) as client:
+            result = await client.call_tool(NAME, wanted(*THREE))
+    assert not result.is_error, said(result)
+    assert (len(person.asked), app.posts) == (1, [12, 13, 14])

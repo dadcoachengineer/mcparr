@@ -205,12 +205,12 @@ volume at `/config`.
 
 ## Going back from 0.10.0
 
-0.9.0 does not know the searches. If `writes.confirmers` in `config.yaml` has a line for one
-(`sonarr_search_episode`, `radarr_search_movie` or `lidarr_search_album`, with either value),
-**0.9.0 asks a person for every change**, also those you let the assistant confirm, and its
-Changes page says why. Remove those lines before you go back. Choosing **Me** again on the page does not remove
-them. A search you switched on, under `writes.instances`, gives one line on that page and changes
-nothing else.
+0.9.0 does not know the searches or approving a request. If `writes.confirmers` in `config.yaml`
+has a line for one (`sonarr_search_episode`, `radarr_search_movie`, `lidarr_search_album` or
+`seerr_approve_request`, with either value), **0.9.0 asks a person for every change**, also those
+you let the assistant confirm, and its Changes page says why. Remove those lines before you go
+back. Choosing **Me** again on the page does not remove them. A search or approval you switched on,
+under `writes.instances`, gives one line on that page and changes nothing else.
 
 0.9.0 does not know [`media_servers`](changes.md#while-something-is-playing). While the key is in
 `config.yaml`, it starts, but **restarts nothing on that Docker instance**, and its Changes page

@@ -146,8 +146,8 @@ What it does not cover:
 ## Approving a request
 
 `seerr_approve_request` approves **pending** requests in Seerr, Overseerr or Jellyseerr, movies and
-shows together, 20 in one call at the default limits and never more than 25. Switch on **Approve a request** for your Seerr, as
-[above](#switching-it-on). The token needs the level **Read, write and search**, set under
+shows together, 20 in one call at the default limits and never more than 25. Switch on **Approve a
+request** for your Seerr, as [above](#switching-it-on). The token needs the level **Read, write and search**, set under
 **Settings, Access**.
 
 - **Seerr sends each to Radarr or Sonarr,** which can search your indexers and download it. The
@@ -161,6 +161,11 @@ shows together, 20 in one call at the default limits and never more than 25. Swi
 - **No one.** Under **Who confirms**, **No one** lets one request that is certainly a movie be
   approved without a question, up to 20 an hour and 100 a day. A show, or more than one request,
   still asks you.
+- **A refused call of several** keeps each of them from being approved without a question, [as for
+  searches](#searching-for-episodes-movies-and-albums). The others are free at once where one
+  request is the reason: it is not pending or not found, is for another title, is not clearly a movie
+  or a show, has no server, or the masking settings hide words that name it. So a movie asked for
+  with a show that is already approved can go alone, but after your no it waits.
 - **Each request is read again right before it is sent,** one at a time. One that changed since you
   were asked is left out and named. If one is refused, unclear or does not read back as approved,
   the rest are not sent. Nothing is sent twice.

@@ -30,7 +30,7 @@ from mcparr.tokens import revoke_token, set_token_tier
 from mcparr.writes import confirm as confirm_module
 from mcparr.writes import journal as journal_module
 from mcparr.writes import preview as preview_module
-from mcparr.writes.actions import sonarr
+from mcparr.writes.actions import arr_search, sonarr
 from mcparr.writes.actions.sonarr import SET_MONITORED
 from mcparr.writes.classes import Tier
 from mcparr.writes.confirm import LEFT_OUT, PENDING
@@ -2810,3 +2810,25 @@ async def test_a_failed_change_numbers_an_address_beside_a_kept_mark(
     first, _ = await both_answers(rig)
     whole(said(first))
     assert "[REDACTED-IP-1] token=[REDACTED]<</>>" in said(first)
+
+
+@pytest.mark.parametrize(
+    ("unclear", "detail"),
+    [
+        (None, confirm_module.UNTOLD),
+        ("{app} answered, but not as expected{status}.", confirm_module.UNCLEAR),
+    ],
+    ids=["something was read again", "only the answer was looked at"],
+)
+async def test_the_journal_says_what_an_unclear_end_came_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unclear: str | None, detail: str
+) -> None:
+    words = replace(arr_search.outcome_words(), unclear=unclear)
+    rig = Rig(
+        tmp_path, monkeypatch, action=replace(SET_MONITORED, apply=doubting, outcome_words=words)
+    )
+    async with running(rig) as c:
+        code = await previewed(c)
+        await c.call(confirmed(code))
+    (row,) = [row for row in rig.rows() if row["event"] == "settled"]
+    assert (row["outcome"], row["detail"]) == ("unknown", detail)

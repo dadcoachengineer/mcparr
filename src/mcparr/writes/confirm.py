@@ -216,6 +216,8 @@ def own_line(text: str) -> tuple[str, str, str]:
 
 UNANSWERED_DRIFT: Final = "the app did not answer, and the read back differs"
 UNTOLD: Final = "the read back could not tell"
+# For an action that says its own words for an unclear answer: nothing was read again.
+UNCLEAR: Final = "the app's answer did not show what happened"
 ANSWERED_WITH_ERROR: Final = "the app answered with an error, which does not say what it did"
 ERROR_DRIFT: Final = "the app answered with an error, and the read back differs"
 PENDING: Final = "The journal does not hold the end of this change yet."
@@ -1455,7 +1457,9 @@ class Confirms:
             detail = "the read back differs" if words is None else words.drift_detail
             return _Ended("drift", detail, sender.status)
         if outcome is Outcome.UNKNOWN:
-            return _Ended("unknown", UNTOLD, sender.status)
+            words = change.call.action.outcome_words
+            detail = UNTOLD if words is None or words.unclear is None else UNCLEAR
+            return _Ended("unknown", detail, sender.status)
         return _Ended("applied_unverified", "the read back failed", sender.status)
 
     async def _record_end(
@@ -1576,7 +1580,7 @@ class Confirms:
                 "drift": words.drift,
                 "unknown": words.unknown,
             }.get(ended.outcome)
-            if ended.detail == UNTOLD and words.unclear is not None:
+            if ended.detail == UNCLEAR:
                 said_as = words.unclear
             if ended.detail == "the app refused the change":
                 said_as, reason = words.refused, sender.code
