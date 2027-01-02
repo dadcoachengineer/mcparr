@@ -13,6 +13,8 @@ off until you switch it on. It can also refuse to restart a container while its 
 - Change the image tag from `0.9` to `0.10` and recreate the container, or upgrade the PyPI install
   and restart it. Upgrade every MCParr that shares a data folder together.
 - The changes you switched on stay on, and the new ones are off. Every token keeps its level.
+- If you let the assistant confirm monitoring, a change of 2 or more episodes or albums now asks a
+  person. With no one there to answer, it isn't made.
 - Indexer searches and approvals need a token with the new level **Read, write and search**. A
   **Read and write** token can't make them, and neither can the `default` token or stdio.
 - 0.9.0 opens the data folder of 0.10.0, so you can
@@ -31,7 +33,8 @@ off until you switch it on. It can also refuse to restart a container while its 
   download, and MCParr can't undo it. One question covers up to 20 requests at the default limits,
   never more than 25. Where you choose **No one**, one movie runs without a question; a show, or
   more than one request, still asks you. MCParr approves one request of a show at a time, and the
-  next 5 minutes later, because two close together can lose a season
+  next 5 minutes later, because two close together can lose a season. A show's 4K and other
+  requests don't wait for each other
   ([changes](https://github.com/dadcoachengineer/mcparr/blob/v0.10.0/docs/changes.md#approving-a-request)).
 - **Read, write and search**, a token level for indexer searches and approvals.
 - **No restart while something plays.** Tie a container to your Plex, Jellyfin or Emby instance
@@ -46,8 +49,6 @@ off until you switch it on. It can also refuse to restart a container while its 
   you let the assistant confirm.
 - MCParr now tells the assistant never to ask you to confirm one change twice, and who asks
   ([changes](https://github.com/dadcoachengineer/mcparr/blob/v0.10.0/docs/changes.md#how-often-you-are-asked)).
-- A question to you no longer says why a person is asked, where it already shows it: several items,
-  or a show.
 
 **Fixed:**
 

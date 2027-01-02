@@ -209,8 +209,10 @@ volume at `/config`.
 **Upgrading** from 0.9.0 is a change of the tag from `0.9` to `0.10`, or an upgrade of the PyPI
 install. 0.10.0 opens the data folder of 0.9.0 as it is. The changes you switched on stay on, the
 new ones are off, and every token keeps its level. Indexer searches and approvals need a token with
-the level [**Read, write and search**](changes.md#searching-for-episodes-movies-and-albums). Upgrade
-every MCParr process that shares a data folder together.
+the level [**Read, write and search**](changes.md#searching-for-episodes-movies-and-albums). If you
+let the assistant confirm monitoring, a change of 2 or more episodes or albums now asks a person;
+with no one there to answer, it isn't made. Upgrade every MCParr process that shares a data folder
+together.
 
 **Going back:** 0.9.0 opens the data folder of 0.10.0 too. Two things are worth doing first:
 
