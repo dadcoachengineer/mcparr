@@ -275,6 +275,15 @@ def test_of_several_too_soon_the_longest_wait_is_told(tmp_path: Path, order: int
     assert server.limits.apart(both) is None
 
 
+def test_one_alone_too_soon_is_told_without_its_name(tmp_path: Path) -> None:
+    server = Server(tmp_path)
+    assert server.send(repeat(THINGS[0])) is None
+    server.tick(60)
+    found = server.limits.apart(repeat(THINGS[0]))
+    assert found is not None
+    assert (found.ends_in, found.words) == (540.0, "fake wait.")
+
+
 @pytest.mark.parametrize("order", [1, -1], ids=["untold first", "told first"])
 def test_of_several_too_soon_one_wait_that_cannot_be_told_leaves_none_told(
     tmp_path: Path, order: int
