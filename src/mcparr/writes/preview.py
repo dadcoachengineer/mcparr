@@ -229,6 +229,18 @@ NEXT_DRY_RUN_AT_ONCE: Final = (
 )
 NEXT_NO_CHANGE: Final = "It is already as asked: there is no code and nothing to send."
 NEXT_NO_CHANGE_PERSON: Final = "It is already as asked: there is nothing to send."
+# The refusals of a plan that are about one item of the call, so that the others of it are as
+# free as they were. A closed list: any other refusal, and one added later, holds them all.
+ABOUT_ONE_ITEM: Final = frozenset(
+    {
+        "already_queued",
+        "not_by_artist",
+        "not_found",
+        "not_in_series",
+        "special_episode",
+        "target_mismatch",
+    }
+)
 
 
 @dataclass
@@ -255,7 +267,8 @@ class Call:
     """The change goes out in this call without a question, as the owner set."""
     together: object | None = None
     """Where the call named several items for an action that the owner lets run without a
-    question, and no refusal about an item itself has come: :meth:`Limits.together`'s mark."""
+    question, and no refusal about one of them (:data:`ABOUT_ONE_ITEM`) has come:
+    :meth:`Limits.together`'s mark."""
     journaled: bool = False
     """The journal has the row for this call's use of its code."""
     journal_busy: bool = False
@@ -558,21 +571,22 @@ class Previews:
 
     async def _answer(self, call: Call) -> Reply | ToAsk:
         arguments = self.typed(call)
-        gate = await self.gate(call, arguments)
+        try:
+            gate = await self.gate(call, arguments)
+        except Exception:
+            # A refusal of the gate about the app holds the items too. Before it knows the
+            # app there is nothing to name them by.
+            if call.instance is not None and call.token_id is not None:
+                self._together(call, self._service.runtime, call.token_id, call.instance, arguments)
+            raise
         subject = Subject(
             token_id=gate.token_id,
             tool=call.action.name,
             instance=gate.instance,
             action_class=call.action.cls,
         )
-        # First of all, so that no refusal of this call comes before it. A dry run holds nothing.
-        asked = self._asked(call, gate.instance, arguments)
-        if (
-            len(asked) > 1
-            and not arguments.model_dump()["dry_run"]
-            and self.could_run_unasked(call.action, gate.runtime)
-        ):
-            call.together = self._limits.together(replace(subject, asked=asked))
+        # First of all, so that no refusal of this call from here on comes before it.
+        self._together(call, gate.runtime, gate.token_id, gate.instance, arguments)
         # Before the guard: a refusal of the guard is a yes or a no about a guessed value, so it
         # uses up this budget like any preview.
         await self.limit(call, gate, self._limits.preview, subject)
@@ -859,6 +873,28 @@ class Previews:
             unasked=call.at_once if unasked is None else unasked,
             asked=self._asked(call, gate.instance, self.typed(call)),
         )
+
+    def _together(
+        self, call: Call, runtime: Runtime, token_id: str, instance: str, arguments: ToolInput
+    ) -> None:
+        """Where ``call`` names several items of an action that the owner lets run without a
+        question, none of them is sent without one from now on: see :meth:`Limits.together`.
+        A dry run holds nothing."""
+        asked = self._asked(call, instance, arguments)
+        if (
+            len(asked) > 1
+            and not arguments.model_dump()["dry_run"]
+            and self.could_run_unasked(call.action, runtime)
+        ):
+            call.together = self._limits.together(
+                Subject(
+                    token_id=token_id,
+                    tool=call.action.name,
+                    instance=instance,
+                    action_class=call.action.cls,
+                    asked=asked,
+                )
+            )
 
     def end_together(self, call: Call, *, held: bool) -> None:
         """:meth:`Limits.together_over` for this call, once."""
@@ -1155,7 +1191,8 @@ class Previews:
                 await self.limit(call, gate, lambda _: self._limits.bulk(count), subject, plan=plan)
             return plan
         except PlanRefused as found:
-            self.end_together(call, held=False)
+            if found.code in ABOUT_ONE_ITEM:
+                self.end_together(call, held=False)
             declare_for_call(found.declared)
             await self.build_maskers(call)
             with holding(self._service.held_since(call.began)):

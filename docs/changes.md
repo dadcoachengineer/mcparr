@@ -248,21 +248,28 @@ level **Read, write and search**, set under **Settings, Access**. An upgrade rai
 - The answer says that the app took the search, and what the app's own message proves: how many
   releases it sent to its download client, where it says so for all you asked. **0 does not show
   why**: an indexer may have failed, or none may be enabled, or every release may have been
-  rejected. Sent is not downloaded. Where the answer to the request is lost, MCParr does not send
-  it again.
+  rejected. Sent is not downloaded. Where the answer to the request is lost, or is not what MCParr
+  expects, it says that it cannot tell, and does not send it again.
 
 **No one.** On the Changes page, under **Who confirms**, you can change **Me** to **No one** for a
 search. A call for one item then runs without a question, up to the [limit](#limits) of 20 an hour
-and 100 a day. Its answer says what a question would have, such as that you already had a file.
+and 100 a day. Its answer says what a question would have, such as that you already had a file,
+or that MCParr can't tell where the app does not say. A movie counts as out once Radarr's digital
+or disc release date has passed, whatever its minimum availability.
 More than one item still asks you, and so does every search where the hourly limit or the wait
 between repeats is off or can't be read. The limit counts calls: an assistant that sends four calls
 of one item is not asked.
 
-A call for several items that is refused for something other than one of the items, such as a
-limit, a program that can't show the question, a question still waiting or an app that can't be
-read, also keeps each of them from being searched for without a question for as long as the wait
-between repeats. Where one item is the reason, such as one already in the queue, a special or a
-wrong id, the others can be searched for at once. A dry run keeps nothing back.
+A call for several items that is refused also keeps each of them from being searched for without
+a question for as long as the wait between repeats. That holds for a limit, a program that can't
+show the question, a question still waiting, an app whose answer can't be used and most other
+refusals. The others can be searched for at once where one item is the reason: one already in the
+queue, a special, an id the app does not have or that does not match, or two whose names read
+alike. Nothing is kept back by a dry run, or by a call refused before MCParr knows which app it is
+for: arguments it can't read, a token without the level, changes that have ended or are off in
+this process, or no such app named. Past 1,000 items kept back for one token, each of its searches
+without a question waits.
+
 An assistant that was connected before you chose **No one** may still hold the old tool description
 and expect a question: its next call for one item runs at once. MCParr tells it that the tools
 changed; reconnect it if it does not read them again.
@@ -274,6 +281,7 @@ here it is Sonarr.
 
 - `The change may have been made.`
 - `MCParr cannot tell whether Sonarr made the change`
+- `answered, but not as expected`
 - `The change was sent and Sonarr accepted it, but`
 - `reading it back shows something else`
 

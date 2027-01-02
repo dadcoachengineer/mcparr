@@ -447,6 +447,11 @@ def _free_in(ages: list[float], cap: int, window: float) -> float | None:
     return window - sorted(ages)[cap - 1]
 
 
+# The most things one token has held at once, of one class. Past it, everything that token sends
+# without a question waits.
+HELD_MOST: Final = 1000
+
+
 class _Coming(NamedTuple):
     """What a call of several holds while it goes on: see :meth:`Limits.together`."""
 
@@ -547,6 +552,8 @@ class Limits:
         # What a change held that needed a person where its client could not be asked, which has
         # no row: by class, token and reference, when and why.
         self._held: dict[tuple[str, str, str], tuple[float, str]] = {}
+        # Where that was full (:data:`HELD_MOST`): by class and token, when and why.
+        self._full: dict[tuple[str, str], tuple[float, str]] = {}
         # What the calls of several that are going on hold, by the mark each was given.
         self._coming: dict[object, _Coming] = {}
         # The newest row read, by id and mac, and the restores seen acknowledged.
@@ -672,12 +679,17 @@ class Limits:
         window = _cooldown_hold(self._read_settings()) or DAY
         now = self._monotonic()
         with self._memory:
-            self._held = {key: one for key, one in self._held.items() if now - one[0] < DAY}
+            self._held = {key: one for key, one in self._held.items() if now - one[0] < window}
+            mine = sum(key[:2] == (cls, token_id) for key in self._held)
             for reference in references:
                 key = (cls, token_id, reference)
-                found = self._held.get(key)
-                if found is None or now - found[0] >= window:
-                    self._held[key] = (now, why)
+                if key in self._held:
+                    continue
+                if mine >= HELD_MOST:
+                    self._full[(cls, token_id)] = (now, why)
+                    break
+                self._held[key] = (now, why)
+                mine += 1
 
     def _open_question(self, subject: Subject) -> Refusal | None:
         """Why a change is not sent without a question beside one that is open about it. Another
@@ -1015,13 +1027,18 @@ class Limits:
                 for one in self._coming.values()
                 for reference in one.asked
             ]
-        return [
+        found: list[tuple[float, object, str | None]] = [
             (now - at, token_id, why)
             for (cls, token_id, reference), (at, why) in held
             if now - at < window
             and cls == subject.action_class.value
             and (reference in mine or reference in subject.asked)
         ]
+        with self._memory:
+            full = self._full.get((subject.action_class.value, subject.token_id))
+        if full is not None and now - full[0] < window:
+            found.append((now - full[0], subject.token_id, full[1]))
+        return found
 
     def _breaker(
         self, rows: list[_Aged], settings: LimitSettings, subject: Subject

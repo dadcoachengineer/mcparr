@@ -224,6 +224,13 @@ Nothing was run against a live app.
 
 - **The reads:** the status, the item by both its ids, the queue (`/queue` with `seriesIds`,
   `movieIds` or `artistIds`) and, after the send, `GET /api/{v}/command/{id}` for about 15 seconds.
+- **When an item counts as out:** an episode's `airDateUtc`, an album's `releaseDate`, and for a
+  movie `digitalRelease` or `physicalRelease`
+  ([`MovieResource.cs`](https://github.com/Radarr/Radarr/blob/v7.1.2.11103/src/Radarr.Api.V3/Movies/MovieResource.cs)).
+  Not `isAvailable`, which follows the movie's minimum availability and can be true before any
+  release ([`Movie.cs`](https://github.com/Radarr/Radarr/blob/v7.1.2.11103/src/NzbDrone.Core/Movies/Movie.cs)).
+- **Whether there is a file:** `hasFile` (Sonarr, Radarr) and `statistics.trackFileCount`
+  (Lidarr). Where the app does not give it, MCParr says that it can't tell.
 - **The command's answer:** MCParr keeps its `status`, and the number in `message` where the whole
   message is "Episode search completed. N reports downloaded.", "Completed search for M movies. N
   reports downloaded." (Radarr `v5.2.6.8376`: "Movie search completed. N reports downloaded.") or

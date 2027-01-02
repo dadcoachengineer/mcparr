@@ -8,12 +8,17 @@ from pathlib import Path
 import pytest
 
 from mcparr.writes import confirm, guard, journal, limits, person, settings
+from mcparr.writes.actions import arr_search
 
 ROOT = Path(__file__).resolve().parents[1]
 WRITES = ROOT / "src/mcparr/writes"
 PAGE = (ROOT / "ui/src/pages/journalWords.ts").read_text(encoding="utf-8")
 JOURNAL_PAGE = (ROOT / "ui/src/pages/Journal.tsx").read_text(encoding="utf-8")
 NOT_SENT = "not sent: "
+
+
+def test_the_page_has_words_for_a_search_that_the_app_says_did_not_finish() -> None:
+    assert arr_search.outcome_words().drift_detail in table(PAGE, "NOTES")
 
 
 def table(source: str, name: str) -> set[str]:
