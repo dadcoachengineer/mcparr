@@ -42,7 +42,7 @@ from mcparr.writes.token import Turn
 from mcparr.writes.wclient import WriteClient
 from writes import arr_rig
 from writes.arr_rig import ArrRig, switches
-from writes.person_rig import Hanging, Person, said, serving
+from writes.person_rig import Clock, Hanging, Person, said, serving
 from writes.test_search import call, no, served
 
 pytestmark = pytest.mark.anyio
@@ -2055,32 +2055,73 @@ async def test_what_was_sent_is_waited_for_and_what_was_not_is_not(
         assert 13 not in app.posts
 
 
-async def test_of_two_calls_at_once_one_goes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("order", ["at once", "one after the other", "one within the other"])
+async def test_of_two_calls_answered_together_one_goes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, order: str
 ) -> None:
     app = FakeSeerr(show(12, (1,)), show(13, (2,)))
     rig = build(tmp_path, monkeypatch, app)
     # Two callers: a token has one question open at a time.
     set_token_tier(rig.data_dir, "second", Tier.INDEXER)
-    first, second = Hanging(), Hanging()
+    # One clock for both, as the server has one: else an answer can look faster than a person.
+    clock = Clock()
+    people = {12: Hanging(clock=clock), 13: Hanging(clock=clock)}
+    ended = {12: anyio.Event(), 13: anyio.Event()}
     results: dict[int, Any] = {}
+
+    def held(number: int) -> Any:
+        async def post(_: httpx.Request) -> httpx.Response:
+            # Seerr moves the show's state only once the other call is over, so that what the other
+            # one meets is the time written down and never a show that has changed.
+            with anyio.move_on_after(10):
+                await ended[25 - number].wait()
+            app._approve(app.requests[number])
+            return httpx.Response(200, json=app.requests[number])
+
+        return post
+
+    looking = anyio.Event()
+
+    async def read_late(_: httpx.Request) -> httpx.Response:
+        # After the yes, past the look at the wait: the other one is approved meanwhile.
+        looking.set()
+        with anyio.move_on_after(10):
+            await ended[12].wait()
+        return httpx.Response(200, json=app.requests[13])
+
+    if order == "at once":
+        for number in people:
+            app.faults[("POST", f"/api/v1/request/{number}/approve", 1)] = held(number)
+    if order == "one within the other":
+        app.faults[("GET", "/api/v1/request/13", 2)] = read_late
     async with serving(rig) as server_:  # type: ignore[arg-type]
 
-        async def ask(number: int, person: Person, who: str) -> None:
-            async with server_.client(person, who=who) as client:
+        async def ask(number: int, who: str) -> None:
+            async with server_.client(people[number], who=who) as client:
                 results[number] = await client.call_tool(NAME, wanted(show(number)))
+            ended[number].set()
 
         async with anyio.create_task_group() as group:
-            group.start_soon(ask, 12, first, "local")
-            group.start_soon(ask, 13, second, "second")
-            await first.arrived.wait()
-            await second.arrived.wait()
-            first.answer()
-            second.answer()
+            group.start_soon(ask, 12, "local")
+            group.start_soon(ask, 13, "second")
+            for person in people.values():
+                await person.arrived.wait()
+            if order == "one within the other":
+                people[13].answer()
+                await looking.wait()
+            people[12].answer()
+            if order == "one after the other":
+                await ended[12].wait()
+            people[13].answer()
     assert len(app.posts) == 1
-    refused = results[25 - app.posts[0]]
+    sent = app.posts[0]
+    assert not results[sent].is_error, said(results[sent])
+    refused = results[25 - sent]
     assert refused.is_error
-    assert TOO_SOON in said(refused)
+    changed = "The target changed since the preview; call again."
+    why = changed if order == "one within the other" else TOO_SOON
+    assert why in said(refused)
+    assert "Nothing was sent." in said(refused)
     assert _marks(rig) == 1
 
 
