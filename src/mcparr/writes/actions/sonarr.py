@@ -549,6 +549,7 @@ async def plan_search(context: PlanContext, arguments: SearchEpisodesInput) -> P
         season, _, name, monitored = _episode(record)
         arr_search.refuse_special(season)
         aired = record.get("airDateUtc")
+        has_file = record.get("hasFile")
         wanted.append(
             arr_search.Wanted(
                 id=one.episode_id,
@@ -557,8 +558,7 @@ async def plan_search(context: PlanContext, arguments: SearchEpisodesInput) -> P
                 parent=item.title,
                 folder=arr.folder(item.record.get("path")),
                 monitored=monitored and item.monitored,
-                # One that does not say is taken to have a file.
-                has_file=record.get("hasFile") is not False,
+                has_file=has_file if type(has_file) is bool else None,
                 cutoff=arr_search.cutoff_of(record.get("episodeFile")),
                 out=arr_search.released(aired),
             )

@@ -29,7 +29,7 @@ import pytest
 
 ROOT: Final = Path(__file__).resolve().parents[2]
 LAUNCHER: Final = Path(__file__).with_name("launcher.py")
-OLDER: Final = ("0.5.0", "0.6.3", "0.7.1")
+OLDER: Final = ("0.5.0", "0.6.3", "0.7.1", "0.9.0")
 # Those from before changes: they know no ``writes`` section and no token level.
 PRE_WRITES: Final = ("0.5.0", "0.6.3")
 # How long a child may take to open its port, to answer or to stop, on a very busy machine.

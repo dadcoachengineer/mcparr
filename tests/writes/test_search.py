@@ -10,21 +10,28 @@ import json
 import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Annotated, Any, Final
 
+import anyio
 import httpx
 import pytest
+import yaml
 from mcp import Client
+from mcp.types import InputRequiredResult
 from pydantic import Field
 
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.safety.redact import HeldSecrets
 from mcparr.tokens import set_token_tier
 from mcparr.tools.registry import ActionRegistry, RegistryError, ToolInput
+from mcparr.writes import limits as limits_module
 from mcparr.writes.actions import arr_editor, arr_search, lidarr, radarr, sonarr
 from mcparr.writes.classes import Audience, Effect, Tier
-from mcparr.writes.elicit import build_prompt
+from mcparr.writes.elicit import ONE_AT_A_TIME, PromptTooLong, build_prompt
 from mcparr.writes.guard import GuardRefused, check_arguments
+from mcparr.writes.journal import Code
+from mcparr.writes.limits import Limit, Refusal
 from mcparr.writes.spec import ActionSpec, Change, Plan, Target
 from mcparr.writes.token import MAX_PROMPT_CHARS
 from mcparr.writes.wrules import WriteList, WriteRule, build_write_request
@@ -75,7 +82,7 @@ class SearchArr(FakeArr):
         self.lists: dict[int, list[dict[str, Any]]] = {}
         if kind == "radarr":
             for one in self.items.values():
-                one.update(hasFile=False, isAvailable=True)
+                one.update(hasFile=False, isAvailable=True, digitalRelease=PAST)
         for parent, first in ((7, 101), (8, 111)):
             if kind == "sonarr":
                 self.lists[parent] = [
@@ -426,11 +433,11 @@ def _condition(app: SearchArr, what: str) -> None:
         app.items[7]["monitored"] = False
     elif what == "not out":
         if app.kind == "radarr":
-            found["isAvailable"] = False
+            found["digitalRelease"] = FUTURE
         else:
             found["airDateUtc" if app.kind == "sonarr" else "releaseDate"] = FUTURE
     elif what == "no date":
-        key = {"sonarr": "airDateUtc", "radarr": "isAvailable", "lidarr": "releaseDate"}
+        key = {"sonarr": "airDateUtc", "radarr": "digitalRelease", "lidarr": "releaseDate"}
         del found[key[app.kind]]
     elif what == "queue partly":
         app.unseen = 1
@@ -445,13 +452,16 @@ def _condition(app: SearchArr, what: str) -> None:
 def sentence(what: str, app: str, had: str) -> str:
     early = "so a fake or early release could be picked."
     file = f"You already {had} a file for this. {app} may replace it if it finds a better version."
+    radarr = app == "Radarr"
+    not_out = "not out on digital or disc yet" if radarr else "not out yet"
+    date = "digital or disc release date" if radarr else "date"
     return {
         "file": file,
-        "file unsaid": file,
+        "file unsaid": f"MCParr can't tell whether you already {had} a file for this.",
         "item unmonitored": "It is not monitored.",
         "parent unmonitored": "It is not monitored.",
-        "not out": f"It is not out yet, {early}",
-        "no date": f"{app} has no date for it, {early}",
+        "not out": f"It is {not_out}, {early}",
+        "no date": f"{app} has no {date} for it, {early}",
         "queue partly": "MCParr couldn't read the whole queue.",
         "queue fails": "MCParr couldn't read the whole queue.",
     }[what]
@@ -589,7 +599,7 @@ async def test_25_items_with_long_names_and_everything_to_say_fit_one_question(
                 tmdbId=799_994 + item,
                 monitored=False,
                 hasFile=True,
-                isAvailable=False,
+                digitalRelease=FUTURE,
             )
             app.items[item] = record
             wanted.append(child("radarr", item))
@@ -606,6 +616,13 @@ async def test_25_items_with_long_names_and_everything_to_say_fit_one_question(
             row.update(artistId=parent, releaseDate=FUTURE, statistics={"trackFileCount": 4})
             wanted.append({"artist_id": parent, "foreign_artist_id": ARTIST_MBID, "album_id": item})
         app.items[parent], app.lists[parent] = record, [row]
+    # One that does not say whether it has a file, beside those that have one: both lines.
+    if tool == MOVIES:
+        del app.items[600]["hasFile"]
+    elif tool == EPISODES:
+        del app.lists[300][0]["hasFile"]
+    else:
+        app.lists[300][0]["statistics"] = {}
     app.unseen = 1
     text, _, person = await call(rig, tool, {KEY[tool]: wanted}, no())
     assert person.asked, text
@@ -615,6 +632,7 @@ async def test_25_items_with_long_names_and_everything_to_say_fit_one_question(
         first = f"<<S01E{n + 10} {n:02d} Made Up" if tool == EPISODES else f"<<{n:02d} Made Up"
         assert first in question
     assert "couldn't read the whole queue" in question
+    assert "can't tell whether you already have a file" in question
     assert app.writes == []
 
 
@@ -993,6 +1011,43 @@ async def test_a_command_that_cannot_be_read_is_not_verified(
     clean(rig, result, caplog)
 
 
+@pytest.mark.parametrize("value", ["2019-05-01T00:00:00", "2019-05-01"])
+def test_a_release_date_without_a_time_zone_is_no_date(value: str) -> None:
+    assert arr_search.released(value) is None
+
+
+def test_true_is_not_the_id_1_in_the_answer_of_a_command() -> None:
+    body = {"id": 40, "name": "EpisodeSearch", "body": {"episodeIds": [True]}}
+    with pytest.raises(ValueError, match="not the command"):
+        arr_search._command_id(sonarr.SEARCHED, json.dumps(body).encode(), (1,))
+
+
+def assert_unclear(rig: ArrRig, text: str, result: Any) -> None:
+    assert result.is_error, text
+    assert rig.rows()[-1]["outcome"] == "unknown"
+    assert (
+        "Sonarr answered, but not as expected (HTTP 201), so MCParr cannot tell whether it "
+        "started the search. MCParr sent it once and does not retry. Look in Sonarr." in text
+    )
+    assert "accepted it" not in text
+
+
+@pytest.mark.parametrize("body", [b"<html>made up</html>", b"[]", b""], ids=repr)
+async def test_an_answer_to_a_search_that_cannot_be_read_ends_as_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: bytes
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    app = apps["sonarr"]
+
+    async def other(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(201, content=body)
+
+    app.faults[("POST", "/command")] = other
+    text, result, _ = await call(rig, EPISODES, ONE[EPISODES])
+    assert_unclear(rig, text, result)
+    assert [path for _, path, _ in app.sent] == ["/command"]
+
+
 @pytest.mark.parametrize(
     "changed",
     [
@@ -1001,6 +1056,8 @@ async def test_a_command_that_cannot_be_read_is_not_verified(
         {"name": "MissingEpisodeSearch"},
         {"body": {"episodeIds": [101, 102]}},
         {"body": {}},
+        {"id": True},
+        {"body": {"episodeIds": [True]}},
     ],
     ids=str,
 )
@@ -1015,8 +1072,8 @@ async def test_an_answer_that_is_not_of_this_search_is_not_followed(
         return httpx.Response(201, json=found)
 
     app.faults[("POST", "/command")] = other
-    _, result, _ = await call(rig, EPISODES, ONE[EPISODES])
-    assert result.structured_content["status"] == "applied_unverified"
+    text, result, _ = await call(rig, EPISODES, ONE[EPISODES])
+    assert_unclear(rig, text, result)
     assert not any(path.startswith("/command/") for _, path in app.log)
 
 
@@ -1065,18 +1122,15 @@ async def test_a_question_still_open_when_another_call_asks_for_the_same_item(
 ) -> None:
     rig, apps = build(tmp_path, monkeypatch, owner="model")
     person = Hanging(content={"decision": "Do not run"})
-    async with served(rig, person) as (client, _, _):
-        import anyio
+    async with served(rig, person) as (client, _, _), anyio.create_task_group() as group:
 
-        async with anyio.create_task_group() as group:
+        async def first() -> None:
+            await client.call_tool(MOVIES, TWO[MOVIES])
 
-            async def first() -> None:
-                await client.call_tool(MOVIES, TWO[MOVIES])
-
-            group.start_soon(first)
-            await person.arrived.wait()
-            other = await client.call_tool(MOVIES, ONE[MOVIES])
-            person.answer()
+        group.start_soon(first)
+        await person.arrived.wait()
+        other = await client.call_tool(MOVIES, ONE[MOVIES])
+        person.answer()
     assert other.is_error
     assert apps["radarr"].writes == []
 
@@ -1226,3 +1280,536 @@ def test_a_lists_object_holds_required_ids_alone(item: type[ToolInput]) -> None:
 
 def test_the_client_name_is_the_rigs() -> None:
     assert CLIENT_NAME == "scripted"
+
+
+# --- a call of several that is refused holds its items --------------------------------------------
+
+TOGETHER: Final = "because it was asked for together with others."
+
+
+def alone(tool: str, which: int = 0) -> dict[str, Any]:
+    """A call for one of the two items of ``TWO[tool]``."""
+    (name, items) = next((k, v) for k, v in TWO[tool].items() if isinstance(v, list))
+    return {name: [items[which]]}
+
+
+async def refused_then_alone(
+    rig: ArrRig, tool: str, app: SearchArr, person: Person | None = None, *, can_ask: bool = True
+) -> str:
+    """The two of ``TWO[tool]``, which is refused, and each of them by itself after it: what the
+    first call was told."""
+    async with served(rig, person, can_ask=can_ask) as (client, _, _):
+        first = await client.call_tool(tool, dict(TWO[tool]))
+        assert first.is_error, said(first)
+        for which in (0, 1):
+            second = await client.call_tool(tool, alone(tool, which))
+            assert second.is_error, said(second)
+            assert TOGETHER in said(second), said(second)
+    assert app.posted() == []
+    return said(first)
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+@pytest.mark.parametrize(
+    "limits",
+    [{"bulk_max": 1}, {"prompt_per_hour": 0}],
+    ids=["too many items", "no question left"],
+)
+async def test_several_refused_by_a_limit_do_not_go_one_by_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, limits: dict[str, Any]
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model", limits=limits)
+    told = await refused_then_alone(rig, tool, apps[KIND[tool]])
+    assert told.endswith(ONE_AT_A_TIME)
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_several_whose_question_is_too_long_do_not_go_one_by_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    def too_long(**_: Any) -> str:
+        raise PromptTooLong("Too long to ask about. Nothing was sent.")
+
+    monkeypatch.setattr("mcparr.writes.person.build_prompt", too_long)
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    told = await refused_then_alone(rig, tool, apps[KIND[tool]])
+    assert told.endswith(ONE_AT_A_TIME)
+
+
+async def test_several_beside_a_question_that_waits_do_not_go_one_by_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    app = apps["sonarr"]
+    waiting = Hanging()
+    other = {"episodes": [child("sonarr", 102), child("sonarr", 111, 8)]}
+    async with (
+        serving(rig) as s,  # type: ignore[arg-type]
+        s.client(waiting) as client,
+        anyio.create_task_group() as group,
+    ):
+
+        async def first() -> None:
+            await client.call_tool(EPISODES, dict(TWO[EPISODES]))
+
+        group.start_soon(first)
+        await waiting.arrived.wait()
+        async with s.client(Person()) as second:
+            beside = await second.call_tool(EPISODES, other)
+            assert beside.is_error, said(beside)
+            assert said(beside).endswith(ONE_AT_A_TIME)
+            for item in other["episodes"]:
+                one = await second.call_tool(EPISODES, {"episodes": [item]})
+                assert TOGETHER in said(one), said(one)
+        assert app.posted() == []
+        waiting.answer()
+
+
+def queued_second(app: SearchArr, tool: str) -> None:
+    row = {EPISODES: "episodeId", MOVIES: "movieId", ALBUMS: "albumId"}[tool]
+    app.waiting = [{row: {EPISODES: 112, MOVIES: 8, ALBUMS: 112}[tool]}]
+    app.unseen = 3
+
+
+def wrong_second(app: SearchArr, tool: str) -> dict[str, Any]:
+    """The two of ``TWO[tool]``, the second with an id that is not its parent's or its own."""
+    arguments = copy.deepcopy(TWO[tool])
+    second = arguments[KEY[tool]][1]
+    second[{EPISODES: "tvdb_id", MOVIES: "tmdb_id", ALBUMS: "artist_id"}[tool]] += 1
+    return arguments
+
+
+async def then_the_other_runs(
+    rig: ArrRig, tool: str, app: SearchArr, arguments: dict[str, Any]
+) -> str:
+    """``arguments`` of two, refused for its second, and then its first by itself, which runs
+    at once: what the first call was told."""
+    async with served(rig) as (client, person, _):
+        first = await client.call_tool(tool, dict(arguments))
+        assert first.is_error, said(first)
+        assert ONE_AT_A_TIME not in said(first)
+        second = await client.call_tool(tool, alone(tool, 0))
+        assert not second.is_error, said(second)
+        assert person.asked == []
+    assert app.posted() == [BODY[tool]]
+    return said(first)
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_one_item_in_the_queue_does_not_hold_the_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    app = apps[KIND[tool]]
+    queued_second(app, tool)
+    assert "already in" in await then_the_other_runs(rig, tool, app, TWO[tool])
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_one_wrong_id_does_not_hold_the_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    app = apps[KIND[tool]]
+    await then_the_other_runs(rig, tool, app, wrong_second(app, tool))
+
+
+async def test_a_special_does_not_hold_the_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    app = apps["sonarr"]
+    next(e for e in app.lists[8] if e["id"] == 112)["seasonNumber"] = 0
+    told = await then_the_other_runs(rig, EPISODES, app, TWO[EPISODES])
+    assert "special" in told
+
+
+async def test_two_that_would_read_alike_do_not_hold_each_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    apps["radarr"].items[7]["title"] = "203.0.113.5 the made-up film"
+    apps["radarr"].items[8]["title"] = "203.0.113.6 the made-up film"
+    told = await then_the_other_runs(rig, MOVIES, apps["radarr"], TWO[MOVIES])
+    assert "cannot be shown to a person clearly" in told
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_several_that_the_app_cannot_be_read_for_do_not_go_one_by_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    app = apps[KIND[tool]]
+
+    async def down(_: SearchArr, request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503)
+
+    async with served(rig) as (client, _, _):
+        with monkeypatch.context() as patched:
+            patched.setattr(type(app), "__call__", down)
+            first = await client.call_tool(tool, dict(TWO[tool]))
+        assert first.is_error, said(first)
+        assert said(first).endswith(ONE_AT_A_TIME)
+        second = await client.call_tool(tool, alone(tool))
+        assert TOGETHER in said(second), said(second)
+    assert app.posted() == []
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_several_from_a_client_that_cannot_be_asked_do_not_go_one_by_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    await refused_then_alone(rig, tool, apps[KIND[tool]], can_ask=False)
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_an_item_refusal_leaves_an_earlier_hold_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    app = apps[KIND[tool]]
+    async with served(rig) as (client, _, s):
+        with monkeypatch.context() as patched:
+            patched.setattr(s.harness.limits, "preview", lambda _: Refusal(Limit.PREVIEWS, 60.0))
+            await client.call_tool(tool, dict(TWO[tool]))
+        queued_second(app, tool)
+        await client.call_tool(tool, dict(TWO[tool]))
+        one = await client.call_tool(tool, alone(tool))
+        assert TOGETHER in said(one), said(one)
+    assert app.posted() == []
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_a_call_over_the_preview_budget_holds_its_items(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    async with served(rig) as (client, _, s):
+        real = s.harness.limits.preview
+        monkeypatch.setattr(s.harness.limits, "preview", lambda _: Refusal(Limit.PREVIEWS, 60.0))
+        first = await client.call_tool(tool, dict(TWO[tool]))
+        assert said(first).endswith(ONE_AT_A_TIME)
+        monkeypatch.setattr(s.harness.limits, "preview", real)
+        second = await client.call_tool(tool, alone(tool))
+        assert TOGETHER in said(second), said(second)
+    assert apps[KIND[tool]].posted() == []
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_what_is_held_costs_no_dry_run_no_question_and_no_yes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    def too_long(**_: Any) -> str:
+        raise PromptTooLong("Too long to ask about. Nothing was sent.")
+
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    app = apps[KIND[tool]]
+    async with served(rig) as (client, person, _):
+        with monkeypatch.context() as patched:
+            patched.setattr("mcparr.writes.person.build_prompt", too_long)
+            assert (await client.call_tool(tool, dict(TWO[tool]))).is_error
+        for arguments in (alone(tool), TWO[tool]):
+            dry = await client.call_tool(tool, {**arguments, "dry_run": True})
+            assert not dry.is_error, said(dry)
+        assert app.posted() == []
+        # The same two, asked about as ever, and sent on the yes.
+        again = await client.call_tool(tool, dict(TWO[tool]))
+        assert not again.is_error, said(again)
+        assert ONE_AT_A_TIME not in said(again)
+        assert len(person.asked) == 1
+    assert len(app.posted()) == 1
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_a_dry_run_of_several_holds_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model", limits={"bulk_max": 2})
+    async with served(rig) as (client, _, _):
+        await client.call_tool(tool, {**TWO[tool], "dry_run": True})
+        one = await client.call_tool(tool, alone(tool))
+        assert not one.is_error, said(one)
+    assert apps[KIND[tool]].posted() == [BODY[tool]]
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_where_a_person_confirms_nothing_is_held_and_nothing_is_added(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, limits={"bulk_max": 1})
+    async with served(rig) as (client, person, _):
+        first = await client.call_tool(tool, dict(TWO[tool]))
+        assert ONE_AT_A_TIME not in said(first)
+        one = await client.call_tool(tool, alone(tool))
+        assert not one.is_error, said(one)
+        assert len(person.asked) == 1
+    assert apps[KIND[tool]].posted() == [BODY[tool]]
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_one_item_refused_holds_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    async with served(rig) as (client, _, s):
+        real = s.harness.limits.preview
+        monkeypatch.setattr(s.harness.limits, "preview", lambda _: Refusal(Limit.PREVIEWS, 60.0))
+        first = await client.call_tool(tool, alone(tool))
+        assert ONE_AT_A_TIME not in said(first)
+        monkeypatch.setattr(s.harness.limits, "preview", real)
+        assert not (await client.call_tool(tool, alone(tool))).is_error
+    assert apps[KIND[tool]].posted() == [BODY[tool]]
+
+
+def choose_no_one(rig: ArrRig) -> None:
+    """The owner chooses "No one" for the searches, and the server reloads."""
+    path = rig.data_dir / "config.yaml"
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    config["writes"]["confirmers"] = {name: "model" for name in SEARCHES}
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    rig.service.use(rig.load())
+    assert rig.service.change_log is not None
+    assert rig.service.change_log.record(rig.service.runtime.writes)
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_a_question_voided_by_choosing_no_one_does_not_stand_in_the_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch)
+    async with serving(rig) as s, s.client(Person(), mode="auto") as client:  # type: ignore[arg-type]
+        parked = await client.session.call_tool(tool, dict(ONE[tool]), allow_input_required=True)
+        assert isinstance(parked, InputRequiredResult)
+        choose_no_one(rig)
+        result = await client.call_tool(tool, dict(ONE[tool]))
+        assert not result.is_error, said(result)
+    assert [row["event"] for row in rig.rows()] == ["asked", "refused", "sending", "settled"]
+    assert apps[KIND[tool]].posted() == [BODY[tool]]
+
+
+async def test_a_question_the_limits_registered_and_then_refused_is_not_left_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch)
+    async with served(rig) as (client, person, s):
+        real = s.harness.limits.prompt
+
+        def refused_after(subject: Any) -> Refusal:
+            assert real(subject) is None
+            assert s.harness.limits._questions
+            return Refusal(Limit.UNREADABLE)
+
+        monkeypatch.setattr(s.harness.limits, "prompt", refused_after)
+        result = await client.call_tool(EPISODES, dict(ONE[EPISODES]))
+        assert result.is_error, said(result)
+        assert s.harness.limits._questions == {}
+    assert (person.asked, apps["sonarr"].posted()) == ([], [])
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_several_refused_while_one_of_them_is_on_its_way_stop_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    async with served(rig) as (client, _, s):
+        real = s.harness.limits.check
+
+        def beside(subject: Any) -> Any:
+            # What a call of several holds, between this one's preview and its send.
+            s.harness.limits.together(subject)
+            return real(subject)
+
+        monkeypatch.setattr(s.harness.limits, "check", beside)
+        result = await client.call_tool(tool, alone(tool))
+        assert TOGETHER in said(result), said(result)
+    assert apps[KIND[tool]].posted() == []
+
+
+async def test_a_voided_question_that_cannot_be_ended_is_not_said_to_be_answerable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch)
+    waiting = Hanging()
+    async with (
+        serving(rig) as s,  # type: ignore[arg-type]
+        s.client(waiting) as client,
+        anyio.create_task_group() as group,
+    ):
+
+        async def first() -> None:
+            await client.call_tool(EPISODES, dict(ONE[EPISODES]))
+
+        group.start_soon(first)
+        await waiting.arrived.wait()
+        # The question is in the call that asked it, so nothing can end it before its answer.
+        choose_no_one(rig)
+        async with s.client(Person()) as other:
+            beside = await other.call_tool(EPISODES, dict(ONE[EPISODES]))
+        assert beside.is_error
+        assert "if the settings changed since, its answer sends nothing" in said(beside)
+        waiting.answer()
+    assert apps["sonarr"].posted() == []
+
+
+# --- what a refused call of several holds ---------------------------------------------------------
+
+
+def second_item(app: SearchArr, tool: str) -> dict[str, Any]:
+    """The episode, movie or album that ``TWO[tool]`` names second."""
+    if tool == MOVIES:
+        return app.items[8]
+    return next(one for one in app.lists[8] if one["id"] == 112)
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_one_item_that_the_app_does_not_have_does_not_hold_the_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    app = apps[KIND[tool]]
+    del app.items[8]
+    text = await then_the_other_runs(rig, tool, app, dict(TWO[tool]))
+    assert "has no " in text, text
+
+
+@pytest.mark.parametrize("tool", [EPISODES, ALBUMS])
+async def test_one_item_of_another_parent_does_not_hold_the_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    app = apps[KIND[tool]]
+    arguments = copy.deepcopy(TWO[tool])
+    arguments[KEY[tool]][1][{EPISODES: "episode_id", ALBUMS: "album_id"}[tool]] = 999
+    text = await then_the_other_runs(rig, tool, app, arguments)
+    assert ("of this series" if tool == EPISODES else "of the artist") in text or (
+        "of the series" in text
+    ), text
+
+
+def bad_answer(app: SearchArr, what: str) -> None:
+    async def html(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"<html>made up</html>")
+
+    async def loading(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"message": "Loading"})
+
+    async def bare(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"id": 7})
+
+    async def nameless(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={**app.status, "appName": None})
+
+    item = ("GET", f"/{app.noun}/7")
+    fault = {
+        "status is HTML": (("GET", "/system/status"), html),
+        "status has no appName": (("GET", "/system/status"), nameless),
+        "item is bare": (item, bare),
+        "item is loading": (item, loading),
+    }[what]
+    app.faults[fault[0]] = fault[1]
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+@pytest.mark.parametrize(
+    "what", ["status is HTML", "status has no appName", "item is bare", "item is loading"]
+)
+async def test_several_over_an_answer_that_is_not_expected_do_not_go_one_by_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, what: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    app = apps[KIND[tool]]
+    async with served(rig) as (client, _, _):
+        bad_answer(app, what)
+        first = await client.call_tool(tool, dict(TWO[tool]))
+        assert first.is_error, said(first)
+        assert said(first).endswith(ONE_AT_A_TIME), said(first)
+        app.faults.clear()
+        second = await client.call_tool(tool, alone(tool))
+        assert second.is_error, said(second)
+        assert TOGETHER in said(second), said(second)
+    assert app.posted() == []
+
+
+def gate_refuses(s: Any, patched: pytest.MonkeyPatch, how: str) -> None:
+    previews = s.harness.previews
+    if how == "journal locked":
+        refusal = SimpleNamespace(code=Code.UNWRITABLE)
+        patched.setattr(previews._journal, "locked", lambda **_: refusal)
+    else:
+        patched.setattr(type(previews._service.runtime), "credentials_for", lambda *_: None)
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+@pytest.mark.parametrize("how", ["journal locked", "no credentials"])
+async def test_several_refused_at_the_gate_do_not_go_one_by_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, how: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    async with served(rig) as (client, _, s):
+        with monkeypatch.context() as patched:
+            gate_refuses(s, patched, how)
+            first = await client.call_tool(tool, dict(TWO[tool]))
+        assert first.is_error, said(first)
+        assert said(first).endswith(ONE_AT_A_TIME), said(first)
+        second = await client.call_tool(tool, alone(tool))
+        assert second.is_error, said(second)
+        assert TOGETHER in said(second), said(second)
+    assert apps[KIND[tool]].posted() == []
+
+
+async def test_more_holds_than_are_kept_hold_everything_of_that_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(limits_module, "HELD_MOST", 3)
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    app = apps["sonarr"]
+    async with served(rig) as (client, _, s):
+        with monkeypatch.context() as patched:
+            patched.setattr(s.harness.limits, "preview", lambda _: Refusal(Limit.PREVIEWS, 60.0))
+            for first in (101, 111):
+                items = [child("sonarr", first, 7 if first == 101 else 8)]
+                items.append(child("sonarr", first + 1, 7 if first == 101 else 8))
+                await client.call_tool(EPISODES, {"episodes": items})
+        assert len(s.harness.limits._held) == 3
+        # One that no call before named: past the cap, it waits too.
+        other = await client.call_tool(EPISODES, {"episodes": [child("sonarr", 103)]})
+        assert other.is_error, said(other)
+        assert TOGETHER in said(other), said(other)
+        # Once the wait is over, both are forgotten.
+        later = s.harness.limits._monotonic() + 3600
+        monkeypatch.setattr(s.harness.limits, "_monotonic", lambda: later)
+        freed = await client.call_tool(EPISODES, {"episodes": [child("sonarr", 103)]})
+        assert not freed.is_error, said(freed)
+    assert app.posted() == [{"name": "EpisodeSearch", "episodeIds": [103]}]
+
+
+@pytest.mark.parametrize(
+    ("release", "said_of_it"),
+    [
+        ({"inCinemas": PAST}, "Radarr has no digital or disc release date for it, "),
+        ({"digitalRelease": FUTURE}, "It is not out on digital or disc yet, "),
+        ({"physicalRelease": FUTURE}, "It is not out on digital or disc yet, "),
+        ({"digitalRelease": FUTURE, "physicalRelease": PAST}, None),
+        ({"digitalRelease": PAST, "physicalRelease": FUTURE}, None),
+    ],
+    ids=["cinema only", "digital to come", "disc to come", "disc out", "digital out"],
+)
+async def test_a_movie_is_out_by_its_home_dates_and_not_by_what_radarr_would_search(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    release: dict[str, str],
+    said_of_it: str | None,
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch)
+    movie = apps["radarr"].items[7]
+    del movie["digitalRelease"]
+    movie.update(release)
+    # True all along, as with a minimum availability of Announced.
+    assert movie["isAvailable"] is True
+    _, _, person = await call(rig, MOVIES, ONE[MOVIES], no())
+    question = person.asked[0]
+    if said_of_it is None:
+        assert "a fake or early release" not in question
+    else:
+        assert f"{said_of_it}so a fake or early release could be picked." in question

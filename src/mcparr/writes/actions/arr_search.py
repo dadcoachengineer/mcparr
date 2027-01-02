@@ -81,6 +81,8 @@ def outcome_words() -> OutcomeWords:
         unknown="MCParr cannot tell whether {app} started the search: the request may have "
         "reached it{status}. MCParr sent it once and does not retry. Look at {app}'s queue.",
         refused="{app} refused the search{status}. It was sent once and will not be again.",
+        unclear="{app} answered, but not as expected{status}, so MCParr cannot tell whether it "
+        "started the search. MCParr sent it once and does not retry. Look in {app}.",
         drift_detail="the app says the search did not finish",
     )
 
@@ -98,10 +100,11 @@ class Wanted:
     folder: str = ""
     monitored: bool
     """The item is monitored, and its series or artist too."""
-    has_file: bool
+    has_file: bool | None
+    """None where the app does not say."""
     cutoff: bool | None = None
     out: bool | None = True
-    """False where the app says it is not out, None where it gives no date."""
+    """False where the app's date is still to come, None where it gives no date."""
 
     def full(self, joined: str) -> str:
         return f"{self.name}{joined}{self.parent}" if self.parent else self.name
@@ -125,6 +128,9 @@ class Kind:
     specials: bool = False
     """Whether each item holds a season number, which may not be 0."""
     always: tuple[str, ...] = ()
+    not_out: str = "not out yet"
+    date_words: str = "date"
+    """What the app has none of, where ``out`` is None."""
 
 
 async def queued(
@@ -186,22 +192,24 @@ def _said(kind: Kind, wanted: Sequence[Wanted], queue_read: bool, *, had: str) -
     the answer of a search that nobody was asked about."""
     app = kind.app.app
     said = []
+    which = _some(wanted, "this", "one or more of these")
     if any(one.has_file for one in wanted):
-        which = _some(wanted, "this", "one or more of these")
         said.append(
             f"You already {had} a file for {which}. {app} may replace it if it finds a better "
             "version."
         )
+    if any(one.has_file is None for one in wanted):
+        said.append(f"MCParr can't tell whether you already {had} a file for {which}.")
     if any(not one.monitored for one in wanted):
         who = _some(wanted, "It is", "One or more are")
         said.append(f"{who} not monitored.")
     early = "so a fake or early release could be picked."
     if any(one.out is False for one in wanted):
         who = _some(wanted, "It is", "One or more are")
-        said.append(f"{who} not out yet, {early}")
+        said.append(f"{who} {kind.not_out}, {early}")
     elif any(one.out is None for one in wanted):
         who = _some(wanted, "it", "one or more of these")
-        said.append(f"{app} has no date for {who}, {early}")
+        said.append(f"{app} has no {kind.date_words} for {who}, {early}")
     if not queue_read:
         said.append(_QUEUE_UNREAD)
     said += kind.always
@@ -369,6 +377,10 @@ async def send_search(context: ApplyContext, kind: Kind, plan: Plan) -> ApplyRes
         return ApplyResult(Outcome.UNKNOWN)
     try:
         number = _command_id(kind, response.content, send)
+    except Exception:  # noqa: BLE001 - whatever it holds, it is not the command's answer
+        _log.warning("%s: the answer to a search was not that of its command", app)
+        return ApplyResult(Outcome.UNKNOWN)
+    try:
         status, message = await _status(context, kind, instance, number)
     except Exception as error:  # noqa: BLE001 - the app answered; only its end is not known
         _log.warning("%s: a search was sent and not read back (%s)", app, type(error).__name__)

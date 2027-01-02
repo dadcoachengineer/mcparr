@@ -213,6 +213,8 @@ SEARCHED: Final = arr_search.Kind(
         ),
         re.compile(r"Movie search completed\. (?P<count>[0-9]{1,6}) reports downloaded\."),
     ),
+    not_out="not out on digital or disc yet",
+    date_words="digital or disc release date",
 )
 
 
@@ -237,7 +239,11 @@ async def plan_search(context: PlanContext, arguments: SearchMoviesInput) -> Pla
     for one in arguments.movies:
         item = await arr.plan_item(context, APP, instance, one.movie_id, one.tmdb_id)
         record = item.record
-        available = record.get("isAvailable")
+        # Not isAvailable, which follows the movie's minimum availability.
+        home = [
+            arr_search.released(record.get(key)) for key in ("digitalRelease", "physicalRelease")
+        ]
+        has_file = record.get("hasFile")
         wanted.append(
             arr_search.Wanted(
                 id=item.id,
@@ -245,10 +251,9 @@ async def plan_search(context: PlanContext, arguments: SearchMoviesInput) -> Pla
                 name=item.title,
                 folder=arr.folder(record.get("path")),
                 monitored=item.monitored,
-                # One that does not say is taken to have a file.
-                has_file=record.get("hasFile") is not False,
+                has_file=has_file if type(has_file) is bool else None,
                 cutoff=arr_search.cutoff_of(record.get("movieFile")),
-                out=available if type(available) is bool else None,
+                out=True if True in home else False if False in home else None,
             )
         )
     queued: set[int] = set()

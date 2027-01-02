@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The whole check before a pull request is ready, the same steps CI runs (.github/workflows/ci.yml):
 # lint, format, types, hygiene, the tests with the coverage floor, then the timing tests alone.
-# It needs the git tags v0.5.0, v0.6.3 and v0.7.1 (tests/compat runs those releases).
+# It needs the git tags v0.5.0, v0.6.3, v0.7.1 and v0.9.0 (tests/compat runs those releases).
 #
 #   scripts/gate.sh [-j N] [--ui]
 #
@@ -57,10 +57,10 @@ step() {
 
 # tests/compat runs these releases from their git tags. Without them pytest skips those tests,
 # which is right on a developer's machine and not for the gate.
-for tag in v0.5.0 v0.6.3 v0.7.1; do
+for tag in v0.5.0 v0.6.3 v0.7.1 v0.9.0; do
     git rev-parse -q --verify "refs/tags/$tag" >/dev/null || {
         echo "the git tag $tag is missing. Fetch the release tags:"
-        echo "    git fetch origin tag v0.5.0 tag v0.6.3 tag v0.7.1"
+        echo "    git fetch origin tag v0.5.0 tag v0.6.3 tag v0.7.1 tag v0.9.0"
         echo "(if origin has no tags, name the public repository's URL in place of origin)"
         echo "GATE FAILED (release tags missing)"
         exit 1

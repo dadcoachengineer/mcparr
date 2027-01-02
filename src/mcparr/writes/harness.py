@@ -21,6 +21,7 @@ import contextlib
 import logging
 import time
 from collections.abc import Awaitable, Callable, Iterator
+from dataclasses import replace
 from typing import TYPE_CHECKING, Final
 
 import anyio
@@ -32,7 +33,7 @@ from mcparr.health import Health, Severity
 from mcparr.writes.changes import RECORD_WAIT_SECONDS
 from mcparr.writes.classes import Confirmer
 from mcparr.writes.confirm import Confirms
-from mcparr.writes.elicit import run_sweeper
+from mcparr.writes.elicit import ONE_AT_A_TIME, run_sweeper
 from mcparr.writes.journal import (
     HEALTH_CLOCK,
     HEALTH_JOURNAL,
@@ -161,7 +162,7 @@ class Harness:
             store=self.store,
             tell_pending=self.tell_pending,
         )
-        self.confirms.asks_about = self.person.asks_about
+        self.previews.end_voided = lambda gate: self.person.end_voided(gate.principal, gate.tier)
         self.last_apply_seconds = LAST_APPLY_SECONDS
         self._idle: anyio.Event | None = None
         self.settle_every = SETTLE_EVERY_SECONDS
@@ -219,6 +220,19 @@ class Harness:
             return await self.confirms.answer(call)
         if call.answers:
             return await self.person.resume(call)
+        try:
+            found = await self._previewed(call)
+            # Refused, and not about an item: its items are not to be sent one by one either.
+            several = call.together is not None and found.outcome != "ok"
+        finally:
+            # However the call ends, a cancel too.
+            self.previews.end_together(call, held=True)
+        if several and ONE_AT_A_TIME not in found.text:
+            return replace(found, text=f"{found.text} {ONE_AT_A_TIME}")
+        return found
+
+    async def _previewed(self, call: Call) -> Reply:
+        """The answer to a call that has no code and brings no answer to a question."""
         found = await self.previews.answer(call)
         if isinstance(found, ToSend):  # before ToAsk, which it is a kind of
             return await self.confirms.at_once(call, found)

@@ -106,19 +106,21 @@ accepts, and lists both in `docs/services.md`. Where an app has no read-only cre
 
 Each must be proven by a test.
 
-- R1. **Stored state only.** No read, and no preview, makes an app search, grab, refresh, rescan, test, sync
-  or reannounce, or contact an indexer, tracker or metadata provider. Each service has a list of the requests
-  the server may send, and a test fails on any other. A request is pinned by its HTTP method and an exact path
-  template (no prefix matching: Plex, for one, has side-effecting GETs such as a section refresh) and, for an
-  API that carries the operation in a parameter or the body, by that value too: Tautulli's `cmd` (every call
-  is `GET /api/v2?cmd=<name>`, reads and deletes alike), and Tdarr's `data.collection` and `data.mode` in
-  `POST /api/v2/cruddb` (only read modes; its modes include insert, update and removeOne). A JSON body holds
-  only scalars and the arrays its rule pins: empty ones (Tdarr's status tables take `filters: []` and `sorts:
-  []`), or one pinned to one exact value, compared with each value's JSON type and never an argument (Tdarr's
-  healthy table, `table5`, is read with `sorts` pinned to `[{"id": "lastHealthCheckDate", "desc": true}]`,
-  newest check first, #118). Any other array, and a pinned one with any other item, is refused
-  (`tests/outbound/test_rules.py`). A JSON body is read as strict UTF-8: one with a byte order mark, in UTF-16
-  or UTF-32, or not valid UTF-8 is refused too (#4).
+- R1. **Stored state only.** No request that makes an app search, grab, refresh, rescan, test, sync or
+  reannounce, or contact an indexer, tracker or metadata provider, but for the exceptions below. Each
+  service has a list of the requests the server may send, and a test fails on any other.
+  A request is pinned by its HTTP method and an exact
+  path template (no prefix matching: Plex, for one, has side-effecting GETs such as a section refresh) and,
+  for an API that carries the operation in a parameter or the body, by that value too: Tautulli's `cmd`
+  (every call is `GET /api/v2?cmd=<name>`, reads and deletes alike), and Tdarr's `data.collection` and
+  `data.mode` in `POST /api/v2/cruddb` (only read modes; its modes include insert, update and removeOne).
+  A JSON body holds only scalars and the arrays its rule pins: empty ones (Tdarr's status tables
+  take `filters: []` and `sorts: []`), or one pinned to one exact value, compared with each value's
+  JSON type and never an argument (Tdarr's healthy table, `table5`, is read with `sorts` pinned to
+  `[{"id": "lastHealthCheckDate", "desc": true}]`, newest check first, #118). Any other array, and
+  a pinned one with any other item, is refused (`tests/outbound/test_rules.py`). A JSON body is
+  read as strict UTF-8: one with a byte order mark, in UTF-16 or UTF-32, or not valid UTF-8 is
+  refused too (#4).
   One exception is accepted, because `tautulli_activity` (section 5) has no other source: Tautulli's
   `get_activity` asks Plex for its sessions as it answers, and when a session's user is not yet in
   Tautulli's database, Tautulli first refreshes its own user list from plex.tv. That changes no media,
@@ -212,15 +214,17 @@ Each must be proven by a test.
   on the page, or a time written in `config.yaml`; without one it is on until you turn it off. When the time
   runs out that switch alone turns off, by the server's clock, and nothing previewed or asked before then is
   sent. Confirmation follows the size of the action. A change of more than one item, and any deletion: a
-  person confirms every time. Any other change: MCParr asks you, unless you let the assistant confirm. A new
-  install asks you for everything. MCParr asks at most once for one call. A search for one episode, movie or
-  album: MCParr asks you, unless you let it run without asking (**No one**), which needs an hourly limit and a
-  wait between repeats. Its answer then says what the question would have. Approving one movie request is
-  the same. Approving a show, which can make Sonarr search the series' other missing episodes, or more than
-  one request, always asks a person, with the episode count of each show or that it is not known. Each change
-  is sent at most once and recorded. Each sends one fixed request of its own; the request lists in R1 are for
-  reading. MCParr makes no other change to an app. Sonarr, Radarr and Lidarr may download things, or drop or
-  unmatch a queued download, because of a change, and other tools may act on a torrent's category or tags.
+  person confirms every time. Any other change: MCParr asks you, unless you let the assistant confirm; some
+  need a person whatever you set. A new install asks you for everything. MCParr asks at most once for one
+  call. An action marked for it may run without a question where you choose **No one**; the searches for
+  episodes, movies and albums, and approving a request, are the ones marked. A search for one item, or the
+  approval of one movie request, runs unasked only while it has an hourly limit and a wait between repeats,
+  and its answer then says what the question would have. Approving a show, which can make Sonarr search the
+  series' other missing episodes, needs a person, who is told the episode count or that it is not known.
+  Each change is sent at most once and recorded. Each sends one fixed request of its own; the request lists
+  in R1 are for reading. MCParr makes no other change to an app. Sonarr, Radarr and Lidarr may download
+  things, or drop or unmatch a queued download, because of a change, and other tools may act on a torrent's
+  category or tags.
   A restart is refused for a container not on the owner's list, for MCParr's own (and for every container where
   MCParr runs in one and cannot tell which), for the proxy it talks to as far as it can recognize it (by the
   URL's host or port), one that mounts the Docker socket or a usual folder of it, an essential one, an image

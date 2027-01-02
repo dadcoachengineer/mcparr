@@ -343,7 +343,9 @@ class OutcomeWords:
     """How the answer of an action begins, by how the send ended, where "the change was made" and
     "read back" would claim more than the app shows. Each is a sentence of MCParr's own;
     ``{app}`` is the app's name and ``{status}`` the HTTP status, if there is one.
-    ``drift_detail`` is what the journal's row says where the app says it did not do it."""
+    ``drift_detail`` is what the journal's row says where the app says it did not do it.
+    ``unclear``, where given, is said instead of ``unknown`` where the app did answer and
+    ``apply`` could not tell from the answer what was done."""
 
     applied: str
     unverified: str
@@ -351,6 +353,7 @@ class OutcomeWords:
     unknown: str
     refused: str
     drift_detail: str
+    unclear: str | None = None
 
 
 # The most of an item's name and of its parent's, where a plan names them apart: 25 of both fit the

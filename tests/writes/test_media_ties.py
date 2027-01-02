@@ -217,7 +217,13 @@ async def test_a_broken_tie_stays_until_it_is_cleared(tmp_path: Path) -> None:
     )
     assert status == 200, answer
     assert ties(site) == {"player": "gone", "second": None, "third": "tv"}
-    status, answer = await save(site, {"containers": {"dock": {"media_servers": {"": ["second"]}}}})
+    status, answer = await save(site, {"containers": {"dock": {"media_servers": {"": []}}}})
+    assert status == 200, answer
+    assert ties(site) == {"player": "gone", "second": None, "third": "tv"}
+    # Only a broken tie that is named goes: a tie to a server that is there does not.
+    status, answer = await save(
+        site, {"containers": {"dock": {"media_servers": {"": ["player", "third", "other"]}}}}
+    )
     assert status == 200, answer
     assert ties(site) == {"second": None, "third": "tv"}
 

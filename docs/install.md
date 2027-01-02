@@ -205,11 +205,22 @@ volume at `/config`.
 
 ## Going back from 0.10.0
 
+0.9.0 does not know the searches. If `writes.confirmers` in `config.yaml` has a line for one
+(`sonarr_search_episode`, `radarr_search_movie` or `lidarr_search_album`, with either value),
+**0.9.0 asks a person for every change**, also those you let the assistant confirm, and its
+Changes page says why. Remove those lines before you go back. Choosing **Me** again on the page does not remove
+them. A search you switched on, under `writes.instances`, gives one line on that page and changes
+nothing else.
+
 0.9.0 does not know [`media_servers`](changes.md#while-something-is-playing). While the key is in
 `config.yaml`, it starts, but **restarts nothing on that Docker instance**, and its Changes page
 says it cannot read those lists. Its Journal may show them as removed. Other Docker instances and
-other changes work. To keep restarts, remove `media_servers` (on the page, take the names out of
-**Container that runs …** and save, before you go back). 0.9.0 does not check for streams.
+other changes work. To keep restarts, remove `media_servers` before you go back: on the page, take
+the names out of every **Container that runs …**, press **Clear** for each container under **Tied
+to a missing server**, and save. 0.9.0 does not check for streams.
+
+A token you set to **Read, write and search** keeps that level in 0.9.0, which calls it **Indexer
+changes**. It can still make 0.9.0's changes, and has its level again after you upgrade.
 
 ## Upgrading to 0.9.0, and going back
 
@@ -437,7 +448,7 @@ MCParr keeps all its state in one data directory: `--data-dir`, else `$MCPARR_DA
 | `mcparr check` | Checks `config.yaml`, the credential file and every credential reference, then exits. |
 | `mcparr token` | Makes a new bearer token named `default` and replaces the old one of that name only. It's printed once and stored only as a hash, and it starts with `mcp_default_`. A `default` made by an earlier release has no such start and keeps working. |
 | `mcparr token make NAME [--expires never\|30d\|90d\|1y\|YYYY-MM-DD]` | Makes another token beside the others and prints it once. |
-| `mcparr token list` | Lists each token's name, when it was made, its expiry, last use and state, never a token. Where a token has a level above read-only, it lists the levels too (`local` is **Read and write**). |
+| `mcparr token list` | Lists each token's name, when it was made, its expiry, last use and state, never a token. Where a token has a level above read-only, it lists the levels too (`local` is **Read and write**, `indexer` is **Read, write and search**). |
 | `mcparr token revoke NAME`, `mcparr token rename OLD NEW` | Takes a token off the list, or changes its name. |
 | `mcparr journal verify` | Checks the [journal](changes.md#the-journal) of changes. It changes nothing. |
 | `mcparr config strip-writes` | Removes the `writes` section from `config.yaml`, before [going back](#upgrading-to-070-and-going-back) to 0.6.3 or older. |

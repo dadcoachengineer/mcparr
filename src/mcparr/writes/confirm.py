@@ -185,7 +185,11 @@ TOOK_TOO_LONG: Final = f"This call took too long; call again. {NOTHING}"
 UNASKED_BUSY: Final = f"MCParr is busy; call again. {NOTHING}"
 UNASKED_UNSENDABLE: Final = f"This change cannot be sent safely. {NOTHING}"
 NOT_ONE: Final = f"This change holds more than one item, so it is not sent unasked. {NOTHING}"
-QUESTION_OPEN: Final = f"A question about this is still open: answer that one. {NOTHING}"
+# It may be one that a change of settings voided, whose answer only closes it.
+QUESTION_OPEN: Final = (
+    "A question about this is still open. Answer it first; if the settings changed since, its "
+    f"answer sends nothing. {NOTHING}"
+)
 UNASKED_UNCERTAIN: Final = (
     "The change may have been made. Look in {app} and in the journal before doing anything else."
 )
@@ -211,6 +215,7 @@ def own_line(text: str) -> tuple[str, str, str]:
 
 
 UNANSWERED_DRIFT: Final = "the app did not answer, and the read back differs"
+UNTOLD: Final = "the read back could not tell"
 ANSWERED_WITH_ERROR: Final = "the app answered with an error, which does not say what it did"
 ERROR_DRIFT: Final = "the app answered with an error, and the read back differs"
 PENDING: Final = "The journal does not hold the end of this change yet."
@@ -391,8 +396,6 @@ class Confirms:
         self._locks: dict[tuple[str, str], tuple[anyio.Lock, int]] = {}
         # The changes the app has answered that are still being read back.
         self._reading: set[anyio.CancelScope] = set()
-        # Whether a question that is open takes any of these targets, set by whoever asks.
-        self.asks_about: Callable[[frozenset[str]], bool] = lambda _: False
 
     async def _thread[T](self, function: Callable[..., T], *args: object) -> T:
         """``function`` in a worker thread, waited for: a cancel does not leave it unknown
@@ -709,6 +712,8 @@ class Confirms:
                 why = with_way_out(why, way_out(call.action, turn.plan, gate.runtime.writes))
                 said = f"{_CODE_IS_OVER} {why} {NOTHING}"
             if call.at_once:
+                if why is not None:
+                    self._limits.unasked(self._subject(call, gate, turn, turn.plan))
                 said = f"{NOW_ASK} {why or _CALL_AND_ASK} {NOTHING}"
             await self._end(call, gate, turn, said)
         subject = self._subject(call, gate, turn, turn.plan)
@@ -869,6 +874,8 @@ class Confirms:
             why = self._previews.why_not_asked(call, gate)
             said = [*reason_sentences(needs), _CODE_IS_NOT_ENOUGH, why or _ASK_AGAIN, NOTHING]
             if call.at_once:
+                if why is not None:
+                    self._limits.unasked(self._subject(call, gate, turn, fresh))
                 said = [*reason_sentences(needs), why or _CALL_AND_ASK, NOTHING]
             await self._end(
                 call, gate, turn, " ".join(said), plan=turn.plan, confirmed_by=confirmed_by
@@ -893,15 +900,8 @@ class Confirms:
             await self._end(call, gate, turn, str(found))
         except Stop as stop:
             await self._end(call, gate, turn, stop.reply.text, outcome="error")
-        if call.at_once:
-            if not _one_item(expected):
-                await self._end(call, gate, turn, NOT_ONE, plan=fresh, confirmed_by=confirmed_by)
-            # Nothing is waited for from here to the row, so no question opens unseen. A refusal
-            # here is voided: it pauses nothing, so that the question can still be answered.
-            if self.asks_about(self._subject(call, gate, turn, fresh).references):
-                await self._end(
-                    call, gate, turn, QUESTION_OPEN, plan=turn.plan, detail=Reason.VOIDED
-                )
+        if call.at_once and not _one_item(expected):
+            await self._end(call, gate, turn, NOT_ONE, plan=fresh, confirmed_by=confirmed_by)
         look = _Look(lambda: self._why_not(change))
         try:
             client = self._client(gate, writes, expected, read, look)
@@ -1373,7 +1373,7 @@ class Confirms:
         refusal = check.refusal
         if refusal is not None:
             self.tell_owner(refusal)
-            text = refusal.message
+            text = QUESTION_OPEN if refusal.own_question else refusal.message
         else:
             text = f"{why[:1].upper()}{why[1:].rstrip('.')}. {NOTHING}"
         reply = Reply("refused", reasons.REFUSED, text)
@@ -1455,7 +1455,7 @@ class Confirms:
             detail = "the read back differs" if words is None else words.drift_detail
             return _Ended("drift", detail, sender.status)
         if outcome is Outcome.UNKNOWN:
-            return _Ended("unknown", "the read back could not tell", sender.status)
+            return _Ended("unknown", UNTOLD, sender.status)
         return _Ended("applied_unverified", "the read back failed", sender.status)
 
     async def _record_end(
@@ -1576,6 +1576,8 @@ class Confirms:
                 "drift": words.drift,
                 "unknown": words.unknown,
             }.get(ended.outcome)
+            if ended.detail == UNTOLD and words.unclear is not None:
+                said_as = words.unclear
             if ended.detail == "the app refused the change":
                 said_as, reason = words.refused, sender.code
             if said_as is not None:
@@ -1849,8 +1851,9 @@ def _expired(gate: Gate, kept: Kept, *, person: bool) -> bool:
 
 
 def _one_item(expected: ExpectedRequest) -> bool:
-    """Whether every list that the request holds has one entry. A plan that did not say how much
-    it takes is caught here."""
+    """Whether each list in the request's path, query and body has one entry, which catches a
+    plan that did not say it takes more. It sees lists alone: several things written into one
+    text or number of an app's field it does not see."""
 
     def one(value: object) -> bool:
         if isinstance(value, Mapping):

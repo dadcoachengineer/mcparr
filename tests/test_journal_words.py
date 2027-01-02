@@ -8,12 +8,17 @@ from pathlib import Path
 import pytest
 
 from mcparr.writes import confirm, guard, journal, limits, person, settings
+from mcparr.writes.actions import arr_search
 
 ROOT = Path(__file__).resolve().parents[1]
 WRITES = ROOT / "src/mcparr/writes"
 PAGE = (ROOT / "ui/src/pages/journalWords.ts").read_text(encoding="utf-8")
 JOURNAL_PAGE = (ROOT / "ui/src/pages/Journal.tsx").read_text(encoding="utf-8")
 NOT_SENT = "not sent: "
+
+
+def test_the_page_has_words_for_a_search_that_the_app_says_did_not_finish() -> None:
+    assert arr_search.outcome_words().drift_detail in table(PAGE, "NOTES")
 
 
 def table(source: str, name: str) -> set[str]:
@@ -195,8 +200,36 @@ def test_events_outcomes_and_who_confirmed_have_words(name: str, words: set[str]
     assert sorted(words - {quoted or bare for quoted, bare in keys}) == []
 
 
+def causes() -> set[str]:
+    """Every cause of a pause that ``limits.py`` writes out: what it assigns to ``why`` or passes
+    as it, what closes a tuple of age, token and cause, and how a question ended. The one made
+    from an age is held against the page's pattern below."""
+    found = set(limits._QUESTION_ENDS.values())
+    for node in ast.walk(ast.parse((WRITES / "limits.py").read_text(encoding="utf-8"))):
+        values: list[ast.expr] = []
+        if (
+            isinstance(node, ast.Assign)
+            and any(isinstance(one, ast.Name) and one.id == "why" for one in node.targets)
+        ) or (isinstance(node, ast.keyword) and node.arg == "why"):
+            values = [node.value]
+        elif isinstance(node, ast.Tuple) and len(node.elts) == 3:
+            values = [node.elts[2]]
+        found |= {
+            one.value
+            for one in values
+            if isinstance(one, ast.Constant) and isinstance(one.value, str)
+        }
+    return found
+
+
+def test_every_cause_of_a_pause_has_words() -> None:
+    found = causes()
+    assert {"a question about it is still open", "the last try was refused"} <= found
+    # Equal, so that a cause leaves the list when the page gets its words.
+    assert found <= table(PAGE, "NOTES")
+
+
 def test_why_a_target_was_paused_has_words() -> None:
-    assert set(limits._QUESTION_ENDS.values()) <= table(PAGE, "NOTES")
     tried = next(
         re.compile(one) for one in re.findall(r"^const TRIED = /(.+)/;$", PAGE, re.MULTILINE)
     )

@@ -703,7 +703,7 @@ def view(rig: Rig) -> dict[str, Any]:
         rig.service.change_log,
         journal=rig.service.journal,
         running=None,
-        tokens_allowed=None,
+        token_levels=None,
     )
 
 
@@ -1181,6 +1181,7 @@ async def test_a_journal_that_is_not_read_at_the_end_is_tried_again(
 ) -> None:
     rig = rig_of(tmp_path, monkeypatch, clock)
     monkeypatch.setattr(cli, "LIMIT_LOOK_SECONDS", 0.001)
+    monkeypatch.setattr(cli, "CHANGE_RETRY_SECONDS", 0.001)
     log = rig.service.change_log
     assert log is not None
     real = log._db.writes_snapshot
@@ -1205,6 +1206,9 @@ async def test_a_journal_that_is_not_read_at_the_end_is_tried_again(
     assert not log.record_end(rig.service.runtime.writes, lambda: True)
     async with anyio.create_task_group() as group:
         group.start_soon(cli._watch_limit_forever, rig.service, tmp_path)
+        # As the server runs it: a try that the journal answered halfway leaves the record
+        # waiting, and only this writes it then.
+        group.start_soon(cli._retry_changes_forever, rig.service)
         with anyio.fail_after(10):
             while not told or len(reads) < 8:
                 await anyio.sleep(0.005)
@@ -1213,6 +1217,35 @@ async def test_a_journal_that_is_not_read_at_the_end_is_tried_again(
             while len(settings_rows(rig)) == before:
                 await anyio.sleep(0.005)
         group.cancel_scope.cancel()
-    assert told == [1]
+    # Once for the end of the limit, and once more where the waiting record wrote the row.
+    assert told
     assert "was not looked at" not in caplog.text
+    assert len(settings_rows(rig)) == before + 1
+
+
+def test_a_record_of_the_end_that_waits_after_one_failed_read_is_written_by_the_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock
+) -> None:
+    rig = rig_of(tmp_path, monkeypatch, clock)
+    log = rig.service.change_log
+    assert log is not None
+    real = log._db.writes_snapshot
+    failures = [DatabaseError("not read")]
+
+    def snapshot(**kwargs: Any) -> str | None:
+        if failures:
+            raise failures.pop()
+        return real(**kwargs)
+
+    monkeypatch.setattr(log._db, "writes_snapshot", snapshot)
+    before = len(settings_rows(rig))
+    lapse(clock)
+    writes = rig.service.runtime.writes
+    assert not log.record_end(writes, lambda: True)
+    assert not failures
+    assert log.pending
+    assert not log.record_end(writes, lambda: True)
+    assert len(settings_rows(rig)) == before
+    assert log.retry()
+    assert not log.pending
     assert len(settings_rows(rig)) == before + 1

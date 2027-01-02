@@ -32,7 +32,7 @@ import secrets
 import time
 import unicodedata
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Collection, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final, Literal
 from urllib.parse import parse_qsl
@@ -214,9 +214,9 @@ NEXT_PREVIEW: Final = (
     "this preview: asking for the change was not yet that yes."
 )
 NEXT_DRY_RUN: Final = (
-    "This was a dry run, so there is no code. Show it to the user. To make the change, send the "
-    "call without dry_run to get a code, and send that code only after the user has said yes to "
-    "that preview."
+    "This was a dry run: nothing was sent and there is no code. If the user asked for the change "
+    "itself, send the call without dry_run, show that preview and send its code only after a yes. "
+    "Do not ask for a yes to this dry run."
 )
 NEXT_DRY_RUN_UNASKED: Final = "This was a dry run, so there is no code. Show it to the user."
 NEXT_DRY_RUN_PERSON: Final = (
@@ -229,6 +229,22 @@ NEXT_DRY_RUN_AT_ONCE: Final = (
 )
 NEXT_NO_CHANGE: Final = "It is already as asked: there is no code and nothing to send."
 NEXT_NO_CHANGE_PERSON: Final = "It is already as asked: there is nothing to send."
+# The refusals of a plan that are about one item of the call, so that the others of it are as
+# free as they were. A closed list: any other refusal, and one added later, holds them all.
+ABOUT_ONE_ITEM: Final = frozenset(
+    {
+        "already_queued",
+        "no_server",
+        "not_by_artist",
+        "not_found",
+        "not_in_series",
+        "not_pending",
+        "special_episode",
+        "target_mismatch",
+        "uncertain_type",
+        "words_hidden",
+    }
+)
 
 
 @dataclass
@@ -251,10 +267,12 @@ class Call:
     """A call with a code holds the preview's turn, so no earlier call with it sent anything."""
     approved: bool = False
     """Whether a person's yes was taken in this call."""
-    asked_out: bool = False
-    """Whether a question about this call's change was recorded, to go out."""
     at_once: bool = False
     """The change goes out in this call without a question, as the owner set."""
+    together: object | None = None
+    """Where the call named several items for an action that the owner lets run without a
+    question, and no refusal about one of them (:data:`ABOUT_ONE_ITEM`) has come:
+    :meth:`Limits.together`'s mark."""
     journaled: bool = False
     """The journal has the row for this call's use of its code."""
     so_far: str | None = field(default=None, repr=False)
@@ -486,6 +504,10 @@ def _one_form(item: Any) -> Any:
     return item
 
 
+async def _nothing(_: Gate) -> None:
+    return None
+
+
 def may_delegate(action: ActionSpec, plan: Plan | None) -> bool:
     """Whether a refusal may say that the owner can give this change to the assistant. Never
     where the plan gives a reason: no setting lifts one."""
@@ -535,6 +557,8 @@ class Previews:
         self.kept: dict[str, Kept] = {}
         self.plan_seconds = PLAN_SECONDS
         self.monotonic: Callable[[], float] = time.monotonic
+        # Ends the parked questions that no answer can send, set by whoever asks them.
+        self.end_voided: Callable[[Gate], Awaitable[None]] = _nothing
         self.pool = anyio.CapacityLimiter(THREADS)
         self._quiet: dict[str, deque[float]] = {}
         # Keys the digest of an instance's address and credential that a preview is bound to.
@@ -566,7 +590,14 @@ class Previews:
 
     async def _answer(self, call: Call) -> Reply | ToAsk:
         arguments = self.typed(call)
-        gate = await self.gate(call, arguments)
+        try:
+            gate = await self.gate(call, arguments)
+        except Exception:
+            # A refusal of the gate about the app holds the items too. Before it knows the
+            # app there is nothing to name them by.
+            if call.instance is not None and call.token_id is not None:
+                self._together(call, self._service.runtime, call.token_id, call.instance, arguments)
+            raise
         subject = Subject(
             token_id=gate.token_id,
             tool=call.action.name,
@@ -574,6 +605,8 @@ class Previews:
             action_class=call.action.cls,
             sends=1 if call.action.sends_each is None else call.action.sends_each.wanted(arguments),
         )
+        # First of all, so that no refusal of this call from here on comes before it.
+        self._together(call, gate.runtime, gate.token_id, gate.instance, arguments)
         # Before the guard: a refusal of the guard is a yes or a no about a guessed value, so it
         # uses up this budget like any preview.
         await self.limit(call, gate, self._limits.preview, subject)
@@ -616,6 +649,9 @@ class Previews:
         if confirmer is Confirmer.PERSON:
             self._askable(call, gate, dry_run=dry_run, plan=plan)
         identity = plan.target.identity
+        if at_once and not dry_run:
+            # A question that no answer can send any more does not stand in the way.
+            await self.end_voided(gate)
         for one in each_of(call.action, plan):
             await self._guard_request(call, gate, one, state)
         await self.limit(
@@ -630,6 +666,8 @@ class Previews:
                 identity=identity,
                 parts=plan.parts,
                 sends=len(each_of(call.action, plan)),
+                unasked=at_once and not dry_run,
+                asked=self._asked(call, gate.instance, arguments),
             ),
             plan=plan,
             state=state,
@@ -835,7 +873,17 @@ class Previews:
         limits let it now."""
         return action.at_once and runtime.writes.confirmer(action) is Confirmer.MODEL
 
-    def subject_of(self, call: Call, gate: Gate, plan: Plan, *, attempt: str = "") -> Subject:
+    def subject_of(
+        self,
+        call: Call,
+        gate: Gate,
+        plan: Plan,
+        *,
+        attempt: str = "",
+        unasked: bool | None = None,
+    ) -> Subject:
+        """What the limits judge. ``unasked`` is whether it is about a send without a question,
+        where the call does not say so yet."""
         return Subject(
             token_id=gate.token_id,
             tool=call.action.name,
@@ -845,6 +893,48 @@ class Previews:
             identity=plan.target.identity,
             parts=plan.parts,
             sends=len(each_of(call.action, plan)),
+            unasked=call.at_once if unasked is None else unasked,
+            asked=self._asked(call, gate.instance, self.typed(call)),
+        )
+
+    def _together(
+        self, call: Call, runtime: Runtime, token_id: str, instance: str, arguments: ToolInput
+    ) -> None:
+        """Where ``call`` names several items of an action that the owner lets run without a
+        question, none of them is sent without one from now on: see :meth:`Limits.together`.
+        A dry run holds nothing."""
+        asked = self._asked(call, instance, arguments)
+        if (
+            len(asked) > 1
+            and not arguments.model_dump()["dry_run"]
+            and self.could_run_unasked(call.action, runtime)
+        ):
+            call.together = self._limits.together(
+                Subject(
+                    token_id=token_id,
+                    tool=call.action.name,
+                    instance=instance,
+                    action_class=call.action.cls,
+                    asked=asked,
+                )
+            )
+
+    def end_together(self, call: Call, *, held: bool) -> None:
+        """:meth:`Limits.together_over` for this call, once."""
+        mark, call.together = call.together, None
+        if mark is not None:
+            self._limits.together_over(mark, held=held)
+
+    def _asked(self, call: Call, instance: str, arguments: ToolInput) -> tuple[str, ...]:
+        """Each item of the action's list as it was named, in one form; none for an action
+        whose list is not of the things it changes."""
+        if not (call.action.at_once and call.action.items_capped):
+            return ()
+        return tuple(
+            f"{call.action.name} {instance} {_one_form(item)!r}"
+            for value in arguments.model_dump(mode="json").values()
+            if isinstance(value, list)
+            for item in value
         )
 
     # --- limits and the journal ------------------------------------------------------------------
@@ -1125,6 +1215,8 @@ class Previews:
                 await self.limit(call, gate, lambda _: self._limits.bulk(count), subject, plan=plan)
             return plan
         except PlanRefused as found:
+            if found.code in ABOUT_ONE_ITEM:
+                self.end_together(call, held=False)
             declare_for_call(found.declared)
             await self.build_maskers(call)
             with holding(self._service.held_since(call.began)):

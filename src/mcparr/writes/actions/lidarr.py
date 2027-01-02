@@ -315,8 +315,7 @@ async def plan_search(context: PlanContext, arguments: SearchAlbumsInput) -> Pla
                 parent=item.title,
                 folder=arr.folder(item.record.get("path")),
                 monitored=monitored and item.monitored,
-                # One that does not say is taken to have a file.
-                has_file=not (type(files) is int and files == 0),
+                has_file=files > 0 if type(files) is int and files >= 0 else None,
                 out=arr_search.released(record.get("releaseDate")),
             )
         )

@@ -2138,11 +2138,14 @@ class McpService:
 
     def _changes_withheld(
         self, ctx: ServerRequestContext[Any], over_http: bool
-    ) -> ChangesWithheld | None:
-        """Why the caller is offered no change tool although changes are switched on for an
-        enabled instance, for ``stack_health`` (#680); None where its level allows one, or where
-        nothing is switched on. It reads the settings and ``shipped.ACTIONS``, so that a stdio
-        process, which has no action of its own, can say it too."""
+    ) -> tuple[ChangesWithheld, bool] | None:
+        """Why the caller is not offered a change tool for anything that is switched on for an
+        enabled instance, or none for a search or approval that is on, for ``stack_health``
+        (#680). None otherwise: a level that allows some of the rest and not all of it is not
+        reported, and neither is anything where nothing is on. The second of the two says that a
+        search or an approval is what the level does not allow. It reads
+        the settings, ``shipped.ACTIONS`` and this caller's own token, so that a stdio process,
+        which has no action of its own, can say it too."""
         try:
             runtime = self.runtime
             on = [
@@ -2153,11 +2156,16 @@ class McpService:
             if not on:
                 return None
             if not over_http:
-                return "stdio"
+                return "stdio", False
             tier = caller_tier(ctx.request)
+            searches = [action for action in on if action.cls is ActionClass.INDEXER]
+            no_search = bool(searches) and not allows(tier, ActionClass.INDEXER)
             if any(allows(tier, action.cls) for action in on):
-                return None
-            return "default_token" if _call_token(ctx)[0] == DEFAULT_NAME else "token_level"
+                return ("token_level", True) if no_search else None
+            if _call_token(ctx)[0] == DEFAULT_NAME:
+                return "default_token", False
+            # Where only searches and approvals are on, the level they need is named.
+            return "token_level", no_search and len(searches) == len(on)
         except Exception as error:  # noqa: BLE001 - a note must not cost the answer
             _log_action_failure("the note on changes was left out", error)
             return None

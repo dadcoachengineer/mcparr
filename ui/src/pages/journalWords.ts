@@ -27,7 +27,10 @@ const NOTES: Record<string, string> = {
   "the last question about it ended in a no": "The last question about it ended in a no.",
   "the last question about it was cancelled": "The last question about it was cancelled.",
   "the last question about it was not answered": "The last question about it was not answered.",
+  "a question about it is still open": "A question about it was still open.",
   "the last try was refused": "The last try was refused.",
+  "nobody could be asked about it": "Nobody could be asked about it.",
+  "it was asked for together with others": "It was asked for together with others.",
   // How a question or a change ended.
   "the server stopped": "MCParr stopped.",
   "the call was cut off": "The assistant's call was cut off.",
