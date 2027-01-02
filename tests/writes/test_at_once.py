@@ -46,7 +46,13 @@ from mcparr.writes.elicit import (
     OWNER_MAY_LET_RUN,
 )
 from mcparr.writes.limits import held_back
-from mcparr.writes.preview import NEXT_NO_CHANGE_PERSON, TOO_MANY_ITEMS, Call, Previews
+from mcparr.writes.preview import (
+    NEXT_NO_CHANGE_PERSON,
+    NOTHING,
+    TOO_MANY_ITEMS,
+    Call,
+    Previews,
+)
 from mcparr.writes.settings import resolve
 from mcparr.writes.spec import ActionSpec, ActionSpecError, ExpectedRequest, Plan, person_reasons
 from mcparr.writes.token import fingerprint
@@ -1089,3 +1095,97 @@ async def test_the_pages_are_told_which_change_runs_at_once(tmp_path: Path) -> N
         page = (await c.get("/api/v1/settings/writes")).json()
     assert journal["actions"][NAME]["at_once"] is True
     assert page["instances"][0]["actions"][0]["at_once"] is True
+
+
+@pytest.mark.parametrize("sent_already", [False, True], ids=["before the send", "after it left"])
+@pytest.mark.parametrize("stopping", [False, True], ids=["deadline", "stop"])
+async def test_an_unasked_call_that_is_cut_off_says_what_may_have_happened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopping: bool, sent_already: bool
+) -> None:
+    reading = anyio.Event()
+
+    async def never(_: httpx.Request) -> httpx.Response:
+        reading.set()
+        await anyio.sleep_forever()
+        raise AssertionError("not reached")
+
+    async with served(tmp_path, monkeypatch) as (s, client, _):
+
+        def cut_it_off() -> None:
+            if stopping:
+                s.rig.service.interrupt_calls()
+            else:
+                # The one scope of a call under way is the one its deadline cancels.
+                [scope] = s.rig.service._in_flight
+                scope.cancel()
+
+        if sent_already:
+            # No path of today cancels a call whose request has left, which is shielded from
+            # there on: this one is cut off between the send and the answer.
+            harness = s.harness
+            answered = harness.answer
+
+            async def and_then_cut_off(made: Call) -> Any:
+                await answered(made)
+                cut_it_off()
+                await anyio.lowlevel.checkpoint()
+                raise AssertionError("not cut off")
+
+            monkeypatch.setattr(harness, "answer", and_then_cut_off)
+        else:
+            # The second read is the look before the send.
+            s.rig.sonarr.faults[("GET", SERIES_PATH, 2)] = never
+        results: list[Any] = []
+
+        async def call() -> None:
+            results.append(await s.ask(client))
+
+        async with anyio.create_task_group() as group:
+            group.start_soon(call)
+            if not sent_already:
+                await reading.wait()
+                cut_it_off()
+        s.rig.service._stopping = False
+        cause = "interrupted: MCParr is stopping" if stopping else "timed out"
+        after = confirm.UNASKED_UNCERTAIN.format(app="Sonarr")
+        assert asked_said(results[0]) == f"{NAME}: {cause}. {after if sent_already else NOTHING}"
+        assert sent(s) == (1 if sent_already else 0)
+
+
+async def test_only_the_token_that_left_a_hold_is_told_of_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = several()
+    async with served(tmp_path, monkeypatch, found, can_ask=False) as (s, client, _):
+        set_token_tier(s.rig.data_dir, "second", Tier.INDEXER)
+        await s.ask(client)
+        found.parts = ()
+        async with s.client(Person(), who="second") as other:
+            told = asked_said(await s.ask(other))
+        assert told.endswith("Refused by a limit: a pause for this target. Nothing was sent.")
+        own = asked_said(await s.ask(client))
+        assert "ends in about" in own
+        assert NOBODY_COULD_BE_ASKED in own
+        assert sent(s) == 0
+
+
+async def test_a_held_change_is_refused_before_a_preview_of_it_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The look before the send refuses it too, and says and records the same: what tells the two
+    apart is that no preview is made for a change the limits already refuse."""
+    found = several()
+    async with served(tmp_path, monkeypatch, found, can_ask=False) as (s, client, _):
+        await s.ask(client)
+        found.parts = ()
+        issue = Previews.issue
+        made: list[str] = []
+
+        def counted(previews: Previews, *args: Any, **kwargs: Any) -> Any:
+            made.append("preview")
+            return issue(previews, *args, **kwargs)
+
+        monkeypatch.setattr(Previews, "issue", counted)
+        await s.ask(client)
+        assert row(s)["detail"] == "limit; a pause for this target; nobody could be asked about it"
+        assert made == []
