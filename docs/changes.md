@@ -284,9 +284,13 @@ here it is Sonarr.
 - `answered, but not as expected`
 - `The change was sent and Sonarr accepted it, but`
 - `reading it back shows something else`
+- `started the search`
+- `says it did not finish`
+- `but MCParr could not read how it went`
 
 Where the app's answer was lost, MCParr reads again (after a restart, up to five times) and adds
-what it found, if it could read it. That does not show whether your change did it.
+what it found, if it could read it. That does not show whether your change did it. A search is
+not read again.
 
 A change that was made and read back says what was done. Where the reading did not show every
 part as asked for, such as a quality profile renamed in the meantime, the answer says

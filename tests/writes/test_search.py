@@ -1011,6 +1011,11 @@ async def test_a_command_that_cannot_be_read_is_not_verified(
     clean(rig, result, caplog)
 
 
+@pytest.mark.parametrize("value", ["2019-05-01T00:00:00", "2019-05-01"])
+def test_a_release_date_without_a_time_zone_is_no_date(value: str) -> None:
+    assert arr_search.released(value) is None
+
+
 def test_true_is_not_the_id_1_in_the_answer_of_a_command() -> None:
     body = {"id": 40, "name": "EpisodeSearch", "body": {"episodeIds": [True]}}
     with pytest.raises(ValueError, match="not the command"):
