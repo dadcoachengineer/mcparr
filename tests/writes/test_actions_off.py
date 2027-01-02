@@ -55,18 +55,21 @@ SHIPPED_IMPORTS = [
     "from mcparr.writes.actions.lidarr import "
     "CHANGE_ARTIST_TAGS, "
     "CREATE_LIDARR_TAG, "
+    "SEARCH_ALBUM, "
     "SET_ALBUMS_MONITORED, "
     "SET_ARTIST_PROFILE",
     "from mcparr.writes.actions.qbittorrent import CHANGE_TAGS, SET_CATEGORY",
     "from mcparr.writes.actions.radarr import "
     "CHANGE_MOVIE_TAGS, "
     "CREATE_RADARR_TAG, "
+    "SEARCH_MOVIE, "
     "SET_MOVIE_MONITORED, "
     "SET_MOVIE_PROFILE",
     "from mcparr.writes.actions.seerr import DECLINE_REQUEST",
     "from mcparr.writes.actions.sonarr import "
     "CHANGE_SERIES_TAGS, "
     "CREATE_SONARR_TAG, "
+    "SEARCH_EPISODE, "
     "SET_EPISODES_MONITORED, "
     "SET_MONITORED, "
     "SET_SERIES_PROFILE",
@@ -90,6 +93,9 @@ SHIPPED_ACTIONS = [
     "SET_ARTIST_PROFILE",
     "CHANGE_ARTIST_TAGS",
     "CREATE_LIDARR_TAG",
+    "SEARCH_EPISODE",
+    "SEARCH_MOVIE",
+    "SEARCH_ALBUM",
 ]
 
 

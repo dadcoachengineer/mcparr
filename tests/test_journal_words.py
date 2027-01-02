@@ -8,12 +8,17 @@ from pathlib import Path
 import pytest
 
 from mcparr.writes import confirm, guard, journal, limits, person, settings
+from mcparr.writes.actions import arr_search
 
 ROOT = Path(__file__).resolve().parents[1]
 WRITES = ROOT / "src/mcparr/writes"
 PAGE = (ROOT / "ui/src/pages/journalWords.ts").read_text(encoding="utf-8")
 JOURNAL_PAGE = (ROOT / "ui/src/pages/Journal.tsx").read_text(encoding="utf-8")
 NOT_SENT = "not sent: "
+
+
+def test_the_page_has_words_for_a_search_that_the_app_says_did_not_finish() -> None:
+    assert arr_search.outcome_words().drift_detail in table(PAGE, "NOTES")
 
 
 def table(source: str, name: str) -> set[str]:
@@ -217,15 +222,11 @@ def causes() -> set[str]:
     return found
 
 
-# The page shows this one as MCParr writes it: it has no sentence for it yet.
-WITHOUT_WORDS = {"nobody could be asked about it"}
-
-
 def test_every_cause_of_a_pause_has_words() -> None:
     found = causes()
     assert {"a question about it is still open", "the last try was refused"} <= found
     # Equal, so that a cause leaves the list when the page gets its words.
-    assert found - table(PAGE, "NOTES") == WITHOUT_WORDS
+    assert found <= table(PAGE, "NOTES")
 
 
 def test_why_a_target_was_paused_has_words() -> None:

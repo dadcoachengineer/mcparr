@@ -92,15 +92,17 @@ async def test_with_no_action_no_token_is_raised(
     assert site.rows() == []
 
 
-async def test_what_ships_offers_one_level_above_read(tmp_path: Path) -> None:
+async def test_what_ships_offers_the_levels_for_changes_and_searches(tmp_path: Path) -> None:
     site = Site(tmp_path)
     tokens.make_token(tmp_path, "laptop")
-    assert (await listed(site))["levels"] == [
-        {"tier": "read", "actions": []},
-        {"tier": "local", "actions": [action.title for action in shipped.ACTIONS]},
-    ]
+    levels = {level["tier"]: level["actions"] for level in (await listed(site))["levels"]}
+    assert levels == {
+        "read": [],
+        "local": [a.title for a in shipped.ACTIONS if a.cls is ActionClass.LOCAL],
+        "indexer": [a.title for a in shipped.ACTIONS],
+    }
     assert tier_of(site, "laptop") is Tier.READ
-    assert (await put(site, "laptop", "external")).status_code == 400
+    assert (await put(site, "laptop", "destructive")).status_code == 400
     assert tier_of(site, "laptop") is Tier.READ
     assert site.rows() == []
 

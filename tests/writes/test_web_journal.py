@@ -271,7 +271,7 @@ async def test_the_page_gets_each_changes_title_and_each_instances_name(
             "title": one.title,
             "app": one.service.upper(),
             "class": one.cls.value,
-            "at_once": False,
+            "at_once": one.at_once,
         }
         for name, one in actions.items()
     }

@@ -210,6 +210,37 @@ What these changes show of the app, rated as `AGENTS.md` asks:
 
 No masking setting hides either.
 
+## Sonarr, Radarr and Lidarr: search
+
+[Changes](changes.md#searching-for-episodes-movies-and-albums) says what it does. Sources were read
+at Sonarr `v4.0.20.3014`, Radarr `v7.1.2.11103` and Lidarr `v3.1.6.5079` (GPL-3.0, facts only).
+Nothing was run against a live app.
+
+| Change | The write | Source |
+|---|---|---|
+| Episodes | `POST /api/v3/command`, `{"name": "EpisodeSearch", "episodeIds": [..]}` | [`CommandController.cs`](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/Sonarr.Api.V3/Commands/CommandController.cs), [`EpisodeSearchService.cs`](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/IndexerSearch/EpisodeSearchService.cs) |
+| Movies | `POST /api/v3/command`, `{"name": "MoviesSearch", "movieIds": [..]}` | [`CommandController.cs`](https://github.com/Radarr/Radarr/blob/v7.1.2.11103/src/Radarr.Api.V3/Commands/CommandController.cs), [`MoviesSearchService.cs`](https://github.com/Radarr/Radarr/blob/v7.1.2.11103/src/NzbDrone.Core/IndexerSearch/MoviesSearchService.cs) |
+| Albums | `POST /api/v1/command`, `{"name": "AlbumSearch", "albumIds": [..]}` | [`CommandController.cs`](https://github.com/Lidarr/Lidarr/blob/v3.1.6.5079/src/Lidarr.Api.V1/Commands/CommandController.cs), [`AlbumSearchService.cs`](https://github.com/Lidarr/Lidarr/blob/v3.1.6.5079/src/NzbDrone.Core/IndexerSearch/AlbumSearchService.cs) |
+
+- **The reads:** the status, the item by both its ids, the queue (`/queue` with `seriesIds`,
+  `movieIds` or `artistIds`) and, after the send, `GET /api/{v}/command/{id}` for about 15 seconds.
+- **When an item counts as out:** an episode's `airDateUtc`, an album's `releaseDate`, and for a
+  movie `digitalRelease` or `physicalRelease`
+  ([`MovieResource.cs`](https://github.com/Radarr/Radarr/blob/v7.1.2.11103/src/Radarr.Api.V3/Movies/MovieResource.cs)).
+  Not `isAvailable`, which follows the movie's minimum availability and can be true before any
+  release ([`Movie.cs`](https://github.com/Radarr/Radarr/blob/v7.1.2.11103/src/NzbDrone.Core/Movies/Movie.cs)).
+- **Whether there is a file:** `hasFile` (Sonarr, Radarr) and `statistics.trackFileCount`
+  (Lidarr). Where the app does not give it, MCParr says that it can't tell.
+- **The command's answer:** MCParr keeps its `status`, and the number in `message` where the whole
+  message is "Episode search completed. N reports downloaded.", "Completed search for M movies. N
+  reports downloaded." (Radarr `v5.2.6.8376`: "Movie search completed. N reports downloaded.") or
+  "Album search completed. N reports downloaded.". Sonarr and Lidarr write it once for each id, so
+  a number for several is not told. No other text of the command is returned, logged or recorded.
+- **A completed search with 0 releases does not say why:** errors of an indexer are logged by the
+  app and not reported
+  ([`ReleaseSearchService.cs`](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/IndexerSearch/ReleaseSearchService.cs)).
+- **Credential:** the same API key as for the reads.
+
 ## What `sonarr_series` filters by
 
 No request beyond the series list. Sonarr's source was read at tag `v4.0.20.3014` (GPL-3.0, facts

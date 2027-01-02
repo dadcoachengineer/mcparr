@@ -106,6 +106,12 @@ OWNER_SENTENCES: Final[Mapping[str, str]] = {
     "upgrades or other releases.",
     "sonarr_change_tags": "Adds or removes a series' tags, only those allowed in "
     "Settings, Changes (or config.yaml); tags steer downloads, so this can start or drop one.",
+    "sonarr_search_episode": "Searches your indexers for episodes you name; Sonarr can download "
+    "what it picks, also replacing a file.",
+    "radarr_search_movie": "Searches your indexers for movies you name; Radarr can download "
+    "what it picks, also replacing a file.",
+    "lidarr_search_album": "Searches your indexers for albums you name; Lidarr can download "
+    "what it picks, also replacing files.",
     "sonarr_create_tag": "Creates one tag in Sonarr, on nothing, only one allowed in "
     "Settings, Changes (or config.yaml).",
     "radarr_set_monitored": "Monitors or unmonitors one movie; Radarr's automatic checks can "

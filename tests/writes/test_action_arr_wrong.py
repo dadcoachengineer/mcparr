@@ -953,6 +953,9 @@ CAPPED = {
     "lidarr_set_quality_profile": False,
     "lidarr_change_tags": False,
     "lidarr_create_tag": False,
+    "sonarr_search_episode": True,
+    "radarr_search_movie": True,
+    "lidarr_search_album": True,
 }
 
 

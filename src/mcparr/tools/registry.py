@@ -679,6 +679,13 @@ def check_input_schema(
             if most > MAX_ITEMS:
                 raise RegistryError(f"{tool}.{name}: a list takes at most {MAX_ITEMS} items")
             resolved = _resolve(resolved.get("items", {}), schema)
+            if resolved.get("type") == "object":
+                if resolved.get("additionalProperties") is not False:
+                    raise RegistryError(f"{tool}.{name}: an object has no additional properties")
+                for inner, field_schema in resolved.get("properties", {}).items():
+                    one = _resolve(field_schema, schema)
+                    _check_property(tool, inner, one, allowed, False)
+                continue
         _check_property(tool, name, resolved, allowed, name in acted)
 
 
@@ -880,21 +887,50 @@ def _list_option(
     where: str, annotation: Any, constraints: list[object], marked: bool
 ) -> dict[str, Any]:
     """The schema of a list an action takes: from 1 to at most :data:`MAX_ITEMS` whole numbers,
-    or texts an app acts on. Nothing else is taken in a list."""
+    texts an app acts on, or small objects of ids (:func:`_object_option`). Nothing else is
+    taken in a list."""
     if len(get_args(annotation)) != 1:
         raise RegistryError(f"{where}: a list says what it holds")
     (item,) = get_args(annotation)
     base, inner = _unpacked(where, item, [])
-    option = _option(where, base, inner, False)
-    said = [one for one in inner if type(one) is ArgKind]
-    if not (base is int or (base is str and said == [ArgKind.ACTED])):
-        raise RegistryError(f"{where}: a list holds whole numbers or ArgKind.ACTED texts")
+    if isinstance(base, type) and issubclass(base, ToolInput) and not inner:
+        option = _object_option(where, base)
+    else:
+        option = _option(where, base, inner, False)
+        said = [one for one in inner if type(one) is ArgKind]
+        if not (base is int or (base is str and said == [ArgKind.ACTED])):
+            raise RegistryError(f"{where}: a list holds whole numbers or ArgKind.ACTED texts")
     found: dict[type, Any] = {type(one): one for one in constraints}
     if marked or len(found) != len(constraints) or set(found) != {_MIN_LENGTH, _MAX_LENGTH}:
         raise RegistryError(f"{where}: a list has a min_length and a max_length, and no more")
     # The bounds themselves are judged in the published schema, by check_input_schema.
     least, most = found[_MIN_LENGTH].min_length, found[_MAX_LENGTH].max_length
     return {"type": "array", "items": option, "minItems": least, "maxItems": most}
+
+
+def _object_option(where: str, model: type[ToolInput]) -> dict[str, Any]:
+    """The schema of one object of a list: ids alone. Each field is required, and is a whole
+    number or a string with a pattern."""
+    _check_action_model(where, model)
+    properties: dict[str, Any] = {}
+    for name, info in model.model_fields.items():
+        if not info.is_required() or info.json_schema_extra is not None:
+            raise RegistryError(f"{where}.{name}: a field of a list's object is a required id")
+        if not _ACTION_ARGUMENT_NAME.fullmatch(name):
+            raise RegistryError(f"{where}.{name}: an argument of an action is named in lower case")
+        base, constraints = _unpacked(f"{where}.{name}", info.annotation, info.metadata)
+        option = _option(f"{where}.{name}", base, constraints, False)
+        if not (base is int or (base is str and "pattern" in option)):
+            raise RegistryError(f"{where}.{name}: a field of a list's object is an id")
+        properties[name] = option
+    if not properties:
+        raise RegistryError(f"{where}: a list's object has fields")
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": properties,
+        "required": list(properties),
+    }
 
 
 def _argument_options(where: str, info: FieldInfo) -> list[dict[str, Any]]:
@@ -963,6 +999,10 @@ def _check_action_argument(spec: ActionSpec, name: str, info: FieldInfo) -> None
         if listed and not info.is_required() and info.default is not None:
             raise RegistryError(f"{where}: a list has no default but None")
         one = option["items"] if listed else option
+        if one.get("type") == "object":
+            for inner, prop in one["properties"].items():
+                _check_property(spec.name, inner, prop, frozenset(), False)
+            continue
         _check_property(spec.name, name, one, frozenset(), said is ArgKind.ACTED)
     # What the guard cannot judge when it is called is not registered.
     if said is None and any(o.get("type") == "string" or "enum" in o for o in options):

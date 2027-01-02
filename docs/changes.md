@@ -6,9 +6,9 @@ Restarting a download client does interrupt its downloads while it restarts.
 
 | App | What can change |
 | --- | --- |
-| Sonarr | Whether a series is monitored (`sonarr_set_monitored`); [episodes, profiles and tags](#sonarr-radarr-and-lidarr). |
-| Radarr | [Whether a movie is monitored, its quality profile and tags](#sonarr-radarr-and-lidarr). |
-| Lidarr | [Whether albums are monitored, an artist's quality profile and tags](#sonarr-radarr-and-lidarr). |
+| Sonarr | Whether a series is monitored (`sonarr_set_monitored`); [episodes, profiles and tags](#sonarr-radarr-and-lidarr); [a search for episodes](#searching-for-episodes-movies-and-albums). |
+| Radarr | [Whether a movie is monitored, its quality profile and tags](#sonarr-radarr-and-lidarr); [a search for movies](#searching-for-episodes-movies-and-albums). |
+| Lidarr | [Whether albums are monitored, an artist's quality profile and tags](#sonarr-radarr-and-lidarr); [a search for albums](#searching-for-episodes-movies-and-albums). |
 | qBittorrent | [The category and the tags of a torrent](#a-torrents-category-and-tags). |
 | Docker | [A restart of a container you list](#restarting-a-container). |
 | Seerr | [A decline of a pending request](#declining-a-request). |
@@ -38,7 +38,8 @@ can't, no change is made.
    can only read.
 
 A token made without choosing a level is read-only. Its session shows no tool for making changes,
-and `stack_health` says that changes are on but its level allows none of them.
+and `stack_health` says that changes are on but its level allows none of them or, where only
+searches are on, that it allows no search or approval.
 
 After a few seconds, **Refresh** on the Changes page lists the change at the top, as offered, and
 your assistant has its tool (`sonarr_set_monitored` for the one above). If not, check the steps
@@ -228,6 +229,51 @@ nothing may stop to ask you.
 | `Sonarr refused the change` | The app said no, and the answer names it. Look there. |
 | `Refused by a limit:` | Usually wait, then try again. The answer names the [limit](#limits). If it names the journal or free space, look at **Home**. |
 
+## Searching for episodes, movies and albums
+
+`sonarr_search_episode`, `radarr_search_movie` and `lidarr_search_album` make the app search your
+indexers for up to 25 items you name. Episodes of several series, or albums of several artists, can
+go in one call. There is no season, series, artist or library search, and no search for specials
+(season 0), since one search for a special can fetch a whole season of them. The token needs the
+level **Read, write and search**, set under **Settings, Access**. An upgrade raises no token.
+
+- **The app can download what it picks, on its own**, and its notifications may go out.
+- **A file you have can be replaced** by a better version. Where the app has no recycle bin, the old
+  file is deleted.
+- **The app searches also for an item that is not monitored**, ignores the delay profile, and in
+  Radarr searches for a movie that is not out. A fake or early release can then be picked.
+- **A release can hold other episodes too**, and replace their files.
+- An item that is already in the queue is refused. Where MCParr can't read the whole queue, it says
+  so and goes on.
+- The answer says that the app took the search, and what the app's own message proves: how many
+  releases it sent to its download client, where it says so for all you asked. **0 does not show
+  why**: an indexer may have failed, or none may be enabled, or every release may have been
+  rejected. Sent is not downloaded. Where the answer to the request is lost, or is not what MCParr
+  expects, it says that it cannot tell, and does not send it again.
+
+**No one.** On the Changes page, under **Who confirms**, you can change **Me** to **No one** for a
+search. A call for one item then runs without a question, up to the [limit](#limits) of 20 an hour
+and 100 a day. Its answer says what a question would have, such as that you already had a file,
+or that MCParr can't tell where the app does not say. A movie counts as out once Radarr's digital
+or disc release date has passed, whatever its minimum availability.
+More than one item still asks you, and so does every search where the hourly limit or the wait
+between repeats is off or can't be read. The limit counts calls: an assistant that sends four calls
+of one item is not asked.
+
+A call for several items that is refused also keeps each of them from being searched for without
+a question for as long as the wait between repeats. That holds for a limit, a program that can't
+show the question, a question still waiting, an app whose answer can't be used and most other
+refusals. The others can be searched for at once where one item is the reason: one already in the
+queue, a special, an id the app does not have or that does not match, or two whose names read
+alike. Nothing is kept back by a dry run, or by a call refused before MCParr knows which app it is
+for: arguments it can't read, a token without the level, changes that have ended or are off in
+this process, or no such app named. Past 1,000 items kept back for one token, each of its searches
+without a question waits.
+
+An assistant that was connected before you chose **No one** may still hold the old tool description
+and expect a question: its next call for one item runs at once. MCParr tells it that the tools
+changed; reconnect it if it does not read them again.
+
 ## When something goes wrong
 
 If an answer says one of these, **look in the app** before you ask again. The answer names the app;
@@ -235,11 +281,16 @@ here it is Sonarr.
 
 - `The change may have been made.`
 - `MCParr cannot tell whether Sonarr made the change`
+- `answered, but not as expected`
 - `The change was sent and Sonarr accepted it, but`
 - `reading it back shows something else`
+- `started the search`
+- `says it did not finish`
+- `but MCParr could not read how it went`
 
 Where the app's answer was lost, MCParr reads again (after a restart, up to five times) and adds
-what it found, if it could read it. That does not show whether your change did it.
+what it found, if it could read it. That does not show whether your change did it. A search is
+not read again.
 
 A change that was made and read back says what was done. Where the reading did not show every
 part as asked for, such as a quality profile renamed in the meantime, the answer says
@@ -297,9 +348,10 @@ server, read MCParr's data folder or use your signed-in browser can get around a
 
 - Each token can make 60 changes an hour and 300 a day, and can ask you 6 questions an hour. A
   change of several items counts as one.
+- Searches have their own numbers: 20 an hour and 100 a day for each token.
 - After a change, or a question that did not end in a yes, that series waits 10 minutes, even to
   undo the change. A torrent and a container wait the same way, for any change to them, and so do a
-  Seerr request, a movie, an artist and a new tag.
+  Seerr request, a movie, an artist and a new tag. For a search, each item it named waits by itself.
 - One change takes up to 25 episodes or albums. `writes.limits.bulk_max` in `config.yaml` lowers
   that.
 - Within an hour, three failures, three noes or three cancelled or unanswered questions pause changes
@@ -470,8 +522,8 @@ user name `alex`, the tag `alex-picks` is left out and `alexpicks` is listed.
 
 Each has its own switch, as [above](#switching-it-on): whether up to 25 episodes, a movie or up to
 25 albums of one artist are monitored; the quality profile of a series, movie or artist; its tags;
-and a new tag, which a person always confirms. MCParr starts no search, but the app can download
-things because of a change:
+and a new tag, which a person always confirms. These changes start no search, but the app can
+download things because of one:
 
 - **Monitoring** lets release checks grab the item (an episode or album only if its series or artist
   is monitored too).

@@ -68,7 +68,7 @@ def test_the_shipped_actions_are_registered_only_where_writes_are_enabled() -> N
     for kinds in (KINDS, FAKE_SERVICE_KINDS):
         on = build_action_registry(kinds, frozenset(), writes_enabled=True)
         assert on.names == {spec.name for spec in shipped.ACTIONS}
-        assert len(on.names) == 17
+        assert len(on.names) == 20
         off = build_action_registry(kinds, frozenset(), writes_enabled=False)
         assert off.names == frozenset()
 
@@ -380,10 +380,16 @@ class Nested(ToolInput):
     move: bool = Field(alias="moveFiles")
 
 
-@pytest.mark.parametrize("annotation", [Nested, Nested | None, list[Nested]])
+@pytest.mark.parametrize("annotation", [Nested, Nested | None])
 def test_an_input_holds_no_model(annotation: Any) -> None:
     with pytest.raises(RegistryError, match="a text or a Literal"):
         build(action(input_model=model("value", annotation)))
+
+
+def test_a_lists_object_is_held_to_what_an_input_is() -> None:
+    """A list's object of ids is the one model an input holds (tests/writes/test_search.py)."""
+    with pytest.raises(RegistryError, match="an argument of an action has no alias"):
+        build(action(input_model=model("value", list[Nested])))
 
 
 def add_options(self: ToolInput) -> bool:

@@ -43,6 +43,23 @@ The changes of episodes and of new tags, from the same source:
 - ``Sonarr.Api.V3/Tags/TagController.cs``: ``POST /api/v3/tag`` takes ``{"label"}``, which Sonarr
   does not validate, and answers 201 with the id and the label.
 
+The search of episodes (``sonarr_search_episode``), from the same source:
+
+- ``Sonarr.Api.V3/Commands/CommandController.cs``: ``POST /api/v3/command`` with ``name`` and the
+  command's own keys answers 201 with the command (``id``, ``name``, ``body``, ``status``,
+  ``message``), started as a manual one. ``GET /api/v3/command/{id}`` gives it again.
+- ``NzbDrone.Core/IndexerSearch/EpisodeSearchCommand.cs`` and ``EpisodeSearchService.cs``:
+  ``EpisodeSearch`` with ``episodeIds`` searches for each id in turn, and for each sets the
+  message "Episode search completed. N reports downloaded.", so of several only the last one's
+  number is left. An empty list does nothing and an unknown id fails the command.
+- ``NzbDrone.Core/IndexerSearch/ReleaseSearchService.cs``: an episode of season 0 is searched as
+  a special, which ``DecisionEngine/Specifications/Search/`` holds to no one episode, so a season
+  pack passes. MCParr searches for none. For others, a release of several episodes that holds the
+  asked one passes. A search asks for no monitored episodes only, and errors of an indexer are
+  logged and not reported.
+- ``NzbDrone.Core/Messaging/Commands/CommandQueueManager.cs``, ``Push``: a command with the same
+  name and ids that is queued or started is answered as it is, and none is added.
+
 A full ``PUT /api/v3/series/{id}`` is not used: it stores the whole object the body holds, and
 its seasons without their images (``Sonarr.Api.V3/Series/SeasonResource.cs``, ``ToModel``).
 
@@ -53,6 +70,7 @@ between the second plan and the send is found by the read back (``tvdbId``), not
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Annotated, Any, Final, Literal
 
@@ -62,9 +80,9 @@ from mcparr.kinds.common import InstanceName
 from mcparr.outbound.client import ServiceError
 from mcparr.outbound.rules import BodyKind
 from mcparr.tools.registry import ToolInput
-from mcparr.writes.actions import arr, arr_editor
+from mcparr.writes.actions import arr, arr_editor, arr_search
 from mcparr.writes.actions.arr import ArrApp, Seen
-from mcparr.writes.classes import ActionClass, Confirmer
+from mcparr.writes.classes import ActionClass, Confirmer, Effect, PersonReason
 from mcparr.writes.spec import (
     ActionSpec,
     ApplyContext,
@@ -464,6 +482,144 @@ SET_EPISODES_MONITORED: Final = ActionSpec(
     confirmer=Confirmer.PERSON,
     owner_may_delegate=True,
     idempotent=True,
+)
+
+
+# --- the search -----------------------------------------------------------------------------------
+
+SEARCH: Final = arr_search.command_rule(KIND, "v3", "EpisodeSearch", "episodeIds")
+SEARCHED: Final = arr_search.Kind(
+    app=APP,
+    singular="episode",
+    plural="episodes",
+    joined=", of ",
+    rule=SEARCH,
+    command="EpisodeSearch",
+    key="episodeIds",
+    finished=(
+        re.compile(r"Episode search completed\. (?P<count>[0-9]{1,6}) reports downloaded\."),
+    ),
+    always=(arr_search.OTHER_EPISODES,),
+)
+
+
+class EpisodeWanted(ToolInput):
+    series_id: arr_editor.Id = Field(description="Sonarr's id of the series (sonarr_item: id)")
+    tvdb_id: arr_editor.Id = Field(description="Its TheTVDB id (sonarr_item: tvdb_id)")
+    episode_id: arr_editor.Id = Field(
+        description="Sonarr's id of the episode, as sonarr_item gives it for a season"
+    )
+
+
+class SearchEpisodesInput(ToolInput):
+    instance: arr_editor.Instance = None
+    episodes: Annotated[list[EpisodeWanted], Field(min_length=1, max_length=25)] = Field(
+        description="The episodes to search for, each with its own series' two ids"
+    )
+    dry_run: arr_editor.DryRun = False
+    confirm_token: arr_editor.ConfirmToken = None
+
+
+async def plan_search(context: PlanContext, arguments: SearchEpisodesInput) -> Plan:
+    instance = arr.instance_of(context, APP, arguments.instance)
+    started, app_name = await arr.read_status(context, APP, instance)
+    series: dict[tuple[int, int], arr.Item] = {}
+    records: dict[int, dict[int, dict[str, Any]]] = {}
+    for one in arguments.episodes:
+        pair = (one.series_id, one.tvdb_id)
+        if pair not in series:
+            series[pair] = await arr.plan_item(context, APP, instance, *pair)
+    queued: set[int] = set()
+    queue_read = True
+    for series_id in {one.series_id for one in arguments.episodes}:
+        asked = frozenset(e.episode_id for e in arguments.episodes if e.series_id == series_id)
+        records[series_id] = await arr.read_children(
+            context, APP, instance, "episodes", "seriesId", series_id, asked
+        )
+        if set(records[series_id]) != asked:
+            raise PlanRefused(
+                "not_in_series",
+                "At least one episode_id is not an episode of the series named with it. Look the "
+                "episodes up with sonarr_item.",
+            )
+    wanted = []
+    for one in arguments.episodes:
+        item = series[(one.series_id, one.tvdb_id)]
+        record = records[one.series_id][one.episode_id]
+        season, _, name, monitored = _episode(record)
+        arr_search.refuse_special(season)
+        aired = record.get("airDateUtc")
+        has_file = record.get("hasFile")
+        wanted.append(
+            arr_search.Wanted(
+                id=one.episode_id,
+                identity=f"episode:{one.episode_id}:tvdb:{item.public}",
+                name=name,
+                parent=item.title,
+                folder=arr.folder(item.record.get("path")),
+                monitored=monitored and item.monitored,
+                has_file=has_file if type(has_file) is bool else None,
+                cutoff=arr_search.cutoff_of(record.get("episodeFile")),
+                out=arr_search.released(aired),
+            )
+        )
+    for series_id, children in records.items():
+        found, whole = await arr_search.queued(
+            context, APP, instance, "seriesIds", series_id, "episodeId", frozenset(children)
+        )
+        queued |= found
+        queue_read = queue_read and whole
+    return arr_search.search_plan(
+        SEARCHED,
+        wanted,
+        in_queue=frozenset(queued),
+        queue_read=queue_read,
+        started=started,
+        app_name=app_name,
+    )
+
+
+def expected_search(plan: Plan) -> ExpectedRequest:
+    return arr_search.expected(SEARCHED, plan)
+
+
+async def apply_search(context: ApplyContext, plan: Plan) -> ApplyResult:
+    return await arr_search.send_search(context, SEARCHED, plan)
+
+
+def meaning_search(plan: Plan) -> str:
+    return arr_search.meaning(SEARCHED)
+
+
+SEARCH_EPISODE: Final = ActionSpec(
+    name="sonarr_search_episode",
+    title="Search for episodes",
+    description=(
+        "Makes Sonarr search your indexers for the episodes you name, 25 at most; it can download "
+        "what it picks, also in place of a file you have. For several, of one series or more, put "
+        "them all in one call. Specials (season 0) are refused, and there is no season or series "
+        "search."
+    ),
+    service=KIND,
+    cls=ActionClass.INDEXER,
+    effects=frozenset({Effect.SEARCH}),
+    input_model=SearchEpisodesInput,
+    plan=plan_search,
+    apply=apply_search,
+    expected=expected_search,
+    meaning=meaning_search,
+    phrase=arr_search.phrase,
+    outcome_words=arr_search.outcome_words(),
+    own_words=True,
+    plan_reads=("status", "series", "episodes", "queue", "command"),
+    write_rules=(SEARCH,),
+    targets_torrent=False,
+    confirmer=Confirmer.PERSON,
+    owner_may_delegate=True,
+    at_once=True,
+    plan_reasons=frozenset({PersonReason.MANY}),
+    items_capped=True,
+    items_word="episodes",
 )
 
 

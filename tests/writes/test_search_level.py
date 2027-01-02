@@ -11,8 +11,9 @@ from typing import Any
 
 import pytest
 
-from mcparr import tokens
+from mcparr import service, tokens
 from mcparr.credentials import new_mcp_token, open_credential_file, save_credential_file
+from mcparr.safety.redact import HeldSecrets
 from mcparr.tokens import make_token, replace_default, set_token_tier
 from mcparr.writes.classes import ActionClass, Confirmer, Effect, Tier
 from writes.action_fixtures import action, register
@@ -161,9 +162,15 @@ async def health(server: Server, who: str) -> dict[str, Any]:
 
 
 def withheld(result: dict[str, Any]) -> str | None:
+    """``changes_withheld``, or "search" where it is ``token_level`` and the note is the one on
+    searches and approvals."""
     why: str | None = result["structuredContent"].get("changes_withheld")
-    assert (TOO_LOW in result["content"][0]["text"]) == (why == "search_level")
-    assert (TOO_LOW in result["structuredContent"].get("notes", [])) == (why == "search_level")
+    said = TOO_LOW in result["content"][0]["text"]
+    assert (TOO_LOW in result["structuredContent"].get("notes", [])) == said
+    assert "searches_withheld" not in result["structuredContent"]
+    if said:
+        assert why == "token_level"
+        return "search"
     return why
 
 
@@ -171,12 +178,12 @@ def withheld(result: dict[str, Any]) -> str | None:
     ("on", "who", "why"),
     [
         ((LOCAL, SEARCH), "read", "token_level"),
-        ((LOCAL, SEARCH), "local", "search_level"),
-        ((LOCAL, SEARCH), "external", "search_level"),
+        ((LOCAL, SEARCH), "local", "search"),
+        ((LOCAL, SEARCH), "external", "search"),
         ((LOCAL, SEARCH), "indexer", None),
         ((LOCAL, SEARCH), "destructive", None),
-        ((SEARCH,), "read", "search_level"),
-        ((SEARCH,), "local", "search_level"),
+        ((SEARCH,), "read", "search"),
+        ((SEARCH,), "local", "search"),
         ((SEARCH,), "indexer", None),
         ((LOCAL,), "read", "token_level"),
         ((LOCAL,), "local", None),
@@ -194,7 +201,7 @@ async def test_stack_health_says_where_a_search_needs_a_higher_level(
         ((LOCAL, SEARCH), Tier.READ, "default_token"),
         ((SEARCH,), Tier.READ, "default_token"),
         # A level written by hand, which the interface does not give it.
-        ((LOCAL, SEARCH), Tier.LOCAL, "search_level"),
+        ((LOCAL, SEARCH), Tier.LOCAL, "search"),
     ],
 )
 async def test_the_default_token_and_a_search(
@@ -204,6 +211,27 @@ async def test_the_default_token_and_a_search(
     server.values["default"] = replace_default(tmp_path)
     set_token_tier(tmp_path, "default", tier)
     assert withheld(await health(server, "default")) == why
+
+
+async def test_the_note_on_searches_stays_where_a_held_value_is_cleaned_from_the_result(
+    tmp_path: Path, actions: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The result is then built again from what was dumped, which has to keep which note applies.
+    cleaned: list[bool] = []
+    real = service._cleaned_output
+
+    def counted(*args: Any) -> Any:
+        found = real(*args)
+        cleaned.append(found.own_notes()[-1] == TOO_LOW)
+        return found
+
+    monkeypatch.setattr(service, "_cleaned_output", counted)
+    monkeypatch.setattr(HeldSecrets, "appears_in", lambda *_: True)
+    monkeypatch.setattr(HeldSecrets, "__bool__", lambda _: True)
+    result = await health(Started(tmp_path, config(LOCAL, SEARCH)), "local")
+    assert withheld(result) == "search"
+    # Also a sentence built from the cleaned result, as a cut builds its own, is the same one.
+    assert cleaned == [True]
 
 
 async def test_a_caller_is_told_nothing_of_another_token(tmp_path: Path, actions: None) -> None:
@@ -219,7 +247,7 @@ async def test_a_caller_is_told_nothing_of_another_token(tmp_path: Path, actions
             set_token_tier(tmp_path, "indexer", Tier.READ)
             set_token_tier(tmp_path, "destructive", Tier.READ)
     assert said[0] == said[1]
-    assert said[0][0] == "search_level"
+    assert said[0][0] == "search"
 
 
 # --- the Changes page ------------------------------------------------------------------------
@@ -242,6 +270,9 @@ async def test_the_page_says_when_no_token_can_search(tmp_path: Path, actions: N
     make_token(tmp_path, "laptop")
     set_token_tier(tmp_path, "laptop", Tier.LOCAL)
     assert await missing(site) is True
+    async with site.client() as c:
+        page = (await c.get("/api/v1/settings/writes")).json()
+    assert page["tokens_allowed"] == 1
     for tier in (Tier.INDEXER, Tier.DESTRUCTIVE):
         set_token_tier(tmp_path, "laptop", tier)
         assert await missing(site) is False, tier

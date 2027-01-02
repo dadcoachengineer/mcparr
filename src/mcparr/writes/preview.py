@@ -32,7 +32,7 @@ import secrets
 import time
 import unicodedata
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Collection, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final, Literal
 from urllib.parse import parse_qsl
@@ -102,6 +102,8 @@ from mcparr.writes.settings import (
 )
 from mcparr.writes.spec import (
     FIELD_NAME,
+    MAX_ITEM_CHARS,
+    MAX_PARENT_CHARS,
     ActionSpec,
     ExpectedRequest,
     MediaServer,
@@ -227,6 +229,18 @@ NEXT_DRY_RUN_AT_ONCE: Final = (
 )
 NEXT_NO_CHANGE: Final = "It is already as asked: there is no code and nothing to send."
 NEXT_NO_CHANGE_PERSON: Final = "It is already as asked: there is nothing to send."
+# The refusals of a plan that are about one item of the call, so that the others of it are as
+# free as they were. A closed list: any other refusal, and one added later, holds them all.
+ABOUT_ONE_ITEM: Final = frozenset(
+    {
+        "already_queued",
+        "not_by_artist",
+        "not_found",
+        "not_in_series",
+        "special_episode",
+        "target_mismatch",
+    }
+)
 
 
 @dataclass
@@ -251,6 +265,10 @@ class Call:
     """Whether a person's yes was taken in this call."""
     at_once: bool = False
     """The change goes out in this call without a question, as the owner set."""
+    together: object | None = None
+    """Where the call named several items for an action that the owner lets run without a
+    question, and no refusal about one of them (:data:`ABOUT_ONE_ITEM`) has come:
+    :meth:`Limits.together`'s mark."""
     journaled: bool = False
     """The journal has the row for this call's use of its code."""
     journal_busy: bool = False
@@ -455,11 +473,20 @@ class PlanContext:
 def _twice(items: list[Any]) -> bool:
     """Whether two items of a list are one: texts that differ in letter case, in the form of a
     character or in the space around them alone count as one, as an app may read them."""
-    found = {
-        unicodedata.normalize("NFKC", item).strip().casefold() if isinstance(item, str) else item
-        for item in items
-    }
-    return len(found) != len(items)
+    return len({_one_form(item) for item in items}) != len(items)
+
+
+def _one_form(item: Any) -> Any:
+    """A list's item as it is compared: an object by what each of its fields holds."""
+    if isinstance(item, str):
+        return unicodedata.normalize("NFKC", item).strip().casefold()
+    if isinstance(item, dict):
+        return tuple((name, _one_form(value)) for name, value in sorted(item.items()))
+    return item
+
+
+async def _nothing(_: Gate) -> None:
+    return None
 
 
 def may_delegate(action: ActionSpec, plan: Plan | None) -> bool:
@@ -511,6 +538,8 @@ class Previews:
         self.kept: dict[str, Kept] = {}
         self.plan_seconds = PLAN_SECONDS
         self.monotonic: Callable[[], float] = time.monotonic
+        # Ends the parked questions that no answer can send, set by whoever asks them.
+        self.end_voided: Callable[[Gate], Awaitable[None]] = _nothing
         self.pool = anyio.CapacityLimiter(THREADS)
         self._quiet: dict[str, deque[float]] = {}
         # Keys the digest of an instance's address and credential that a preview is bound to.
@@ -542,13 +571,22 @@ class Previews:
 
     async def _answer(self, call: Call) -> Reply | ToAsk:
         arguments = self.typed(call)
-        gate = await self.gate(call, arguments)
+        try:
+            gate = await self.gate(call, arguments)
+        except Exception:
+            # A refusal of the gate about the app holds the items too. Before it knows the
+            # app there is nothing to name them by.
+            if call.instance is not None and call.token_id is not None:
+                self._together(call, self._service.runtime, call.token_id, call.instance, arguments)
+            raise
         subject = Subject(
             token_id=gate.token_id,
             tool=call.action.name,
             instance=gate.instance,
             action_class=call.action.cls,
         )
+        # First of all, so that no refusal of this call from here on comes before it.
+        self._together(call, gate.runtime, gate.token_id, gate.instance, arguments)
         # Before the guard: a refusal of the guard is a yes or a no about a guessed value, so it
         # uses up this budget like any preview.
         await self.limit(call, gate, self._limits.preview, subject)
@@ -591,6 +629,9 @@ class Previews:
         if confirmer is Confirmer.PERSON:
             self._askable(call, gate, dry_run=dry_run, plan=plan)
         identity = plan.target.identity
+        if at_once and not dry_run:
+            # A question that no answer can send any more does not stand in the way.
+            await self.end_voided(gate)
         await self._guard_request(call, gate, plan, state)
         await self.limit(
             call,
@@ -604,6 +645,7 @@ class Previews:
                 identity=identity,
                 parts=plan.parts,
                 unasked=at_once and not dry_run,
+                asked=self._asked(call, gate.instance, arguments),
             ),
             plan=plan,
             state=state,
@@ -829,6 +871,47 @@ class Previews:
             identity=plan.target.identity,
             parts=plan.parts,
             unasked=call.at_once if unasked is None else unasked,
+            asked=self._asked(call, gate.instance, self.typed(call)),
+        )
+
+    def _together(
+        self, call: Call, runtime: Runtime, token_id: str, instance: str, arguments: ToolInput
+    ) -> None:
+        """Where ``call`` names several items of an action that the owner lets run without a
+        question, none of them is sent without one from now on: see :meth:`Limits.together`.
+        A dry run holds nothing."""
+        asked = self._asked(call, instance, arguments)
+        if (
+            len(asked) > 1
+            and not arguments.model_dump()["dry_run"]
+            and self.could_run_unasked(call.action, runtime)
+        ):
+            call.together = self._limits.together(
+                Subject(
+                    token_id=token_id,
+                    tool=call.action.name,
+                    instance=instance,
+                    action_class=call.action.cls,
+                    asked=asked,
+                )
+            )
+
+    def end_together(self, call: Call, *, held: bool) -> None:
+        """:meth:`Limits.together_over` for this call, once."""
+        mark, call.together = call.together, None
+        if mark is not None:
+            self._limits.together_over(mark, held=held)
+
+    def _asked(self, call: Call, instance: str, arguments: ToolInput) -> tuple[str, ...]:
+        """Each item of the action's list as it was named, in one form; none for an action
+        whose list is not of the things it changes."""
+        if not (call.action.at_once and call.action.items_capped):
+            return ()
+        return tuple(
+            f"{call.action.name} {instance} {_one_form(item)!r}"
+            for value in arguments.model_dump(mode="json").values()
+            if isinstance(value, list)
+            for item in value
         )
 
     # --- limits and the journal ------------------------------------------------------------------
@@ -1108,6 +1191,8 @@ class Previews:
                 await self.limit(call, gate, lambda _: self._limits.bulk(count), subject, plan=plan)
             return plan
         except PlanRefused as found:
+            if found.code in ABOUT_ONE_ITEM:
+                self.end_together(call, held=False)
             declare_for_call(found.declared)
             await self.build_maskers(call)
             with holding(self._service.held_since(call.began)):
@@ -1253,6 +1338,23 @@ class Previews:
         if len(canonical(kept)) + room > MAX_ANSWER_BYTES:
             raise unmade(TOO_MANY_ITEMS)
 
+    def _items(self, service: str, plan: Plan) -> list[str]:
+        """The items as a preview and an answer show them: whole, and one that would not fit
+        refuses the change; or, where the plan names each one's two parts apart, each part masked
+        and then cut by itself."""
+
+        def shown(part: str, value: str, most: int) -> str:
+            return app_text(service, part, value, max_length=most) or "(no title)"
+
+        if len(plan.named) != len(plan.items):
+            return [shown("item", item, MAX_ANSWER_BYTES) for item in plan.items]
+        return [
+            shown("item", name, MAX_ITEM_CHARS)
+            + between
+            + (shown("parent", parent, MAX_PARENT_CHARS) if parent else "")
+            for name, between, parent in plan.named
+        ]
+
     def _words(self, action: ActionSpec, sentence: str) -> str:
         """A sentence of the action's (its meaning, one of ``before_send``), masked: without the
         values the call declared where the action says that the sentence is MCParr's own."""
@@ -1285,11 +1387,7 @@ class Previews:
                 }
                 for change in plan.changes
             ]
-            # Whole: an item is never cut. One that would not fit refuses the change.
-            items = [
-                app_text(action.service, "item", item, max_length=MAX_ANSWER_BYTES) or "(no title)"
-                for item in plan.items
-            ]
+            items = self._items(action.service, plan)
             means = (
                 self._words(action, action.meaning(plan))
                 if meaning and action.meaning is not None and changes
@@ -1413,7 +1511,7 @@ def plan_words(plan: Plan) -> str:
 
 def _planned(name: str, old: object, new: object) -> str:
     if bare(name, old, new):
-        return asked(made=False)
+        return asked(name, made=False)
     if alone(name, old, new):
         return f"{field_words(name, old)}: {_plain(new)}"
     return f"{field_words(name, old)}: {_plain(old)} to {_plain(new)}"
@@ -1428,6 +1526,8 @@ def _plain(value: object) -> str:
         return "yes" if value else "no"
     if isinstance(value, tuple):
         return ", ".join(_plain(item) for item in value) or "(nothing)"
+    if isinstance(value, dict):
+        return " ".join(f"{name} {_plain(item)}" for name, item in value.items())
     return str(value)
 
 

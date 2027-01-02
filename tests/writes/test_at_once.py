@@ -1,6 +1,6 @@
 """A change that the owner lets run without a question: what an action has to be for that, when it
 runs unasked and when a person is asked all the same, and what MCParr says of each. The action is
-made up (:func:`writes.action_fixtures.at_once`): no shipped one runs without a question."""
+made up (:func:`writes.action_fixtures.at_once`); the shipped searches are in ``test_search.py``."""
 
 from __future__ import annotations
 
@@ -130,7 +130,11 @@ def row(s: Any) -> dict[str, Any]:
 
 def test_no_shipped_action_runs_without_a_question() -> None:
     """Adding one is a change to the PRD, made on purpose: this list changes with it."""
-    assert [one.name for one in shipped.ACTIONS if one.at_once] == []
+    assert [one.name for one in shipped.ACTIONS if one.at_once] == [
+        "sonarr_search_episode",
+        "radarr_search_movie",
+        "lidarr_search_album",
+    ]
 
 
 def test_the_made_up_action_is_taken() -> None:

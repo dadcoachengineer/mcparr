@@ -97,7 +97,7 @@ async def test_an_install_that_switched_nothing_on_has_what_ships_off(tmp_path: 
     assert offered(answer)["name"] == "sonarr_set_monitored"
     assert (offered(answer)["on"], offered(answer)["in_force"]) == (False, False)
     assert offered(answer)["asks_a_person"] is True
-    assert answer["instances"][0]["classes"] == {"local": False}
+    assert answer["instances"][0]["classes"] == {"local": False, "indexer": False}
     assert (answer["offered"], answer["enabled"], answer["tokens_allowed"]) == ([], False, 0)
     assert (tmp_path / "config.yaml").read_bytes() == before
     assert not {KEY_FILE, HEAD_FILE} & site.files()

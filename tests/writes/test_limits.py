@@ -1410,3 +1410,48 @@ def test_the_note_of_a_restore_ends_with_its_last_refusal(
     assert refusing()
     server.tick(2)
     assert not refusing()
+
+
+# --- what is held of several that were refused ----------------------------------------------------
+
+
+def refused_together(server: Server, subject: Subject, *items: str) -> None:
+    """A call without a question for ``items`` that was refused for none of them in particular."""
+    mark = server.limits.together(dataclasses.replace(subject, asked=items))
+    server.limits.together_over(mark, held=True)
+
+
+def held(server: Server, subject: Subject, item: str) -> bool:
+    """Whether ``item`` by itself waits where it would be sent without a question."""
+    one = dataclasses.replace(subject, identity=item, asked=(item,), unasked=True)
+    found = server.limits.confirm(one)
+    assert limit(found) in (None, Limit.COOLDOWN)
+    return found is not None
+
+
+@pytest.mark.parametrize(
+    "second",
+    [other(token_id="t_other"), other(action_class=ActionClass.EXTERNAL)],
+    ids=["another token", "another class"],
+)
+def test_the_cap_on_what_is_held_is_by_token_and_by_class(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, second: Subject
+) -> None:
+    monkeypatch.setattr(limits_module, "HELD_MOST", 3)
+    server = Server(tmp_path, settings(cooldown_minutes=10))
+    refused_together(server, SUBJECT, "a", "b", "c", "d")
+    assert held(server, SUBJECT, "e")
+    assert not held(server, second, "e")
+    refused_together(server, second, "f", "g")
+    assert held(server, second, "f")
+    assert held(server, second, "g")
+    assert not held(server, second, "h")
+
+
+def test_a_hold_older_than_the_wait_is_dropped_and_can_be_made_again(tmp_path: Path) -> None:
+    server = Server(tmp_path, settings(cooldown_minutes=10))
+    refused_together(server, SUBJECT, "a", "b")
+    server.tick(601)
+    assert not held(server, SUBJECT, "a")
+    refused_together(server, SUBJECT, "a", "b")
+    assert held(server, SUBJECT, "a")

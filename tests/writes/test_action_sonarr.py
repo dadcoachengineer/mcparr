@@ -261,6 +261,7 @@ def test_the_shipped_list_has_this_action_alone_for_sonarr() -> None:
         "sonarr_set_quality_profile",
         "sonarr_change_tags",
         "sonarr_create_tag",
+        "sonarr_search_episode",
     ]
     assert shipped.ACTIONS[0] is SET_MONITORED
 

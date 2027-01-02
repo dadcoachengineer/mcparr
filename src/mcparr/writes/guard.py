@@ -41,7 +41,7 @@ from __future__ import annotations
 import binascii
 import html
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from enum import Enum
 from itertools import permutations
 from typing import Final
@@ -49,6 +49,7 @@ from urllib.parse import unquote, unquote_plus
 
 import anyio
 import anyio.to_thread
+from pydantic import BaseModel
 
 from mcparr.safety.fence import clean_text, strip_invisible
 from mcparr.safety.redact import HeldSecrets, written_forms
@@ -255,6 +256,19 @@ def _joins(arguments: Sequence[Sequence[tuple[str, bool]]]) -> list[str]:
     return [text for text in dict.fromkeys(every) if text]
 
 
+def _leaves(
+    model: type[BaseModel], name: str, items: Sequence[object]
+) -> Iterator[tuple[type[BaseModel], str, object]]:
+    """Each value of the argument ``name``, with the model and the field it belongs to: an object
+    of a list gives its fields."""
+    for item in items:
+        if isinstance(item, BaseModel):
+            for field in type(item).model_fields:
+                yield type(item), field, getattr(item, field)
+        else:
+            yield model, name, item
+
+
 def _check_arguments(arguments: ToolInput, held: HeldSecrets, caller: _Caller) -> str | None:
     model = type(arguments)
     units: list[_Unit] = []
@@ -264,28 +278,29 @@ def _check_arguments(arguments: ToolInput, held: HeldSecrets, caller: _Caller) -
         value = getattr(arguments, name)
         where = f"the argument {name}"
         items = value if isinstance(value, (list, tuple)) else (value,)
-        for item in items:
+        for owner, field, item in _leaves(model, name, items):
+            key = field if owner is model else f"{name}.{field}"
             values += 1
             if values > MAX_ARGUMENT_VALUES:
                 return where
             if item is None or isinstance(item, bool):
                 continue
             choice = isinstance(item, Enum)
-            if choice:
+            if isinstance(item, Enum):
                 item = item.value
             if isinstance(item, (int, float)):
                 text = repr(item)
                 if not choice:
-                    joined.setdefault(name, []).append((text, True))
+                    joined.setdefault(key, []).append((text, True))
             elif isinstance(item, str):
-                kind = ArgKind.CHOICE if choice else kind_of(model, name)
+                kind = ArgKind.CHOICE if choice else kind_of(owner, field)
                 if kind is None or clean_text(item) != item:
                     return where
                 if name == "reason" and len(item) > MAX_REASON:
                     return where
                 text = item
                 if kind is not ArgKind.CHOICE:
-                    joined.setdefault(name, []).append((text, False))
+                    joined.setdefault(key, []).append((text, False))
             else:
                 return where
             chars += len(text)

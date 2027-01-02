@@ -19,7 +19,7 @@ from urllib.parse import quote
 import anyio
 import anyio.to_thread
 import pytest
-from pydantic import Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from mcparr.safety import encoded
 from mcparr.safety.redact import HeldSecrets
@@ -808,6 +808,42 @@ class Declared(ToolInput):
 )
 def test_the_kind_of_an_argument(name: str, kind: ArgKind | None) -> None:
     assert kind_of(Declared, name) is kind
+
+
+class _Ids(BaseModel):
+    number: int = 0
+    one: Annotated[str, Field(pattern="^[a-z]+$")] = "a"
+    other: Annotated[str, Field(pattern="^[0-9]+$")] | None = None
+
+
+class _Free(BaseModel):
+    one: Annotated[str, Field(pattern="^[a-z]+$")] = "a"
+    note: str = ""
+
+
+class _Numbers(BaseModel):
+    number: int = 0
+
+
+class _Outer(BaseModel):
+    ids: _Ids
+
+
+class _OfObjects(ToolInput):
+    ids: list[_Ids]
+    free: list[_Free]
+    nested: list[_Outer]
+    numbers: list[_Numbers]
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [("ids", ArgKind.ID), ("free", None), ("nested", ArgKind.ID), ("numbers", None)],
+)
+def test_the_kind_of_a_list_of_objects_is_that_of_the_strings_in_them(
+    name: str, kind: ArgKind | None
+) -> None:
+    assert kind_of(_OfObjects, name) is kind
 
 
 @pytest.mark.parametrize(

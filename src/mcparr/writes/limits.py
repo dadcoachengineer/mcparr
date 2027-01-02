@@ -378,6 +378,8 @@ class Subject:
     """The identity of each thing the change takes, as :attr:`~mcparr.writes.spec.Plan.parts`."""
     unasked: bool = False
     """Whether this is about sending the change without a question to anyone."""
+    asked: tuple[str, ...] = ()
+    """Each item of the list as the caller named it, for :meth:`Limits.together`."""
 
     @property
     def references(self) -> frozenset[str]:
@@ -443,6 +445,20 @@ def _free_in(ages: list[float], cap: int, window: float) -> float | None:
     if cap < 1:
         return None
     return window - sorted(ages)[cap - 1]
+
+
+# The most things one token has held at once, of one class. Past it, everything that token sends
+# without a question waits.
+HELD_MOST: Final = 1000
+
+
+class _Coming(NamedTuple):
+    """What a call of several holds while it goes on: see :meth:`Limits.together`."""
+
+    cls: str
+    token_id: str
+    asked: tuple[str, ...]
+    why: str
 
 
 class _Unknown(Exception):
@@ -534,8 +550,12 @@ class Limits:
         # The questions that are open, by attempt: whose, and what each is about.
         self._questions: dict[str, tuple[str, frozenset[str]]] = {}
         # What a change held that needed a person where its client could not be asked, which has
-        # no row: by class, token and reference, when.
-        self._held: dict[tuple[str, str, str], float] = {}
+        # no row: by class, token and reference, when and why.
+        self._held: dict[tuple[str, str, str], tuple[float, str]] = {}
+        # Where that was full (:data:`HELD_MOST`): by class and token, when and why.
+        self._full: dict[tuple[str, str], tuple[float, str]] = {}
+        # What the calls of several that are going on hold, by the mark each was given.
+        self._coming: dict[object, _Coming] = {}
         # The newest row read, by id and mac, and the restores seen acknowledged.
         self._top: tuple[int, str] | None = None
         self._restores: set[str] = set()
@@ -624,15 +644,52 @@ class Limits:
         as long as after a question, so that the things of one call are not sent one by one at
         once. It stops nothing else: no question, and no change that a person or a code confirms.
         A call that is refused again while it lasts does not make it last longer."""
+        self._hold(
+            subject.action_class.value,
+            subject.token_id,
+            subject.references,
+            why="nobody could be asked about it",
+        )
+
+    def together(self, subject: Subject) -> object:
+        """A call names several items of an action that the owner lets run without a question:
+        from now, before anything can refuse it, none of :attr:`Subject.asked` is sent without
+        one. The mark that comes back is for :meth:`together_over`."""
+        mark = object()
+        coming = _Coming(
+            cls=subject.action_class.value,
+            token_id=subject.token_id,
+            asked=subject.asked,
+            why="it was asked for together with others",
+        )
+        with self._memory:
+            self._coming[mark] = coming
+        return mark
+
+    def together_over(self, mark: object, *, held: bool) -> None:
+        """The call that :meth:`together` gave ``mark`` is over. With ``held`` its items wait as
+        after :meth:`unasked`; without, which is for a refusal about an item itself, the others
+        are as free as they were."""
+        with self._memory:
+            coming = self._coming.pop(mark, None)
+        if coming is not None and held:
+            self._hold(coming.cls, coming.token_id, coming.asked, why=coming.why)
+
+    def _hold(self, cls: str, token_id: str, references: Collection[str], *, why: str) -> None:
         window = _cooldown_hold(self._read_settings()) or DAY
         now = self._monotonic()
         with self._memory:
-            self._held = {key: at for key, at in self._held.items() if now - at < DAY}
-            for reference in subject.references:
-                key = (subject.action_class.value, subject.token_id, reference)
-                at = self._held.get(key)
-                if at is None or now - at >= window:
-                    self._held[key] = now
+            self._held = {key: one for key, one in self._held.items() if now - one[0] < window}
+            mine = sum(key[:2] == (cls, token_id) for key in self._held)
+            for reference in references:
+                key = (cls, token_id, reference)
+                if key in self._held:
+                    continue
+                if mine >= HELD_MOST:
+                    self._full[(cls, token_id)] = (now, why)
+                    break
+                self._held[key] = (now, why)
+                mine += 1
 
     def _open_question(self, subject: Subject) -> Refusal | None:
         """Why a change is not sent without a question beside one that is open about it. Another
@@ -959,15 +1016,29 @@ class Limits:
     def _held_for(
         self, subject: Subject, mine: set[str], window: float
     ) -> list[tuple[float, object, str | None]]:
-        """The holds of :meth:`unasked` on any of ``mine``, as the rows of a pause are told."""
+        """The holds of :meth:`unasked` and :meth:`together` on any of ``mine`` or of the items
+        asked for, as the rows of a pause are told."""
         now = self._monotonic()
         with self._memory:
             held = list(self._held.items())
-        return [
-            (now - at, token_id, "nobody could be asked about it")
-            for (cls, token_id, reference), at in held
-            if now - at < window and cls == subject.action_class.value and reference in mine
+            # One that is going on counts in full.
+            held += [
+                ((one.cls, one.token_id, reference), (now, one.why))
+                for one in self._coming.values()
+                for reference in one.asked
+            ]
+        found: list[tuple[float, object, str | None]] = [
+            (now - at, token_id, why)
+            for (cls, token_id, reference), (at, why) in held
+            if now - at < window
+            and cls == subject.action_class.value
+            and (reference in mine or reference in subject.asked)
         ]
+        with self._memory:
+            full = self._full.get((subject.action_class.value, subject.token_id))
+        if full is not None and now - full[0] < window:
+            found.append((now - full[0], subject.token_id, full[1]))
+        return found
 
     def _breaker(
         self, rows: list[_Aged], settings: LimitSettings, subject: Subject

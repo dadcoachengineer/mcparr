@@ -94,6 +94,13 @@ def test_the_limits_in_the_text_are_the_codes() -> None:
     found = limits.LimitSettings()
     caps = limits.DEFAULT_CAPS[ActionClass.LOCAL]
     assert f"can make {caps.per_hour} changes an hour and {caps.per_day} a day" in FLAT
+    searches = limits.DEFAULT_CAPS[ActionClass.INDEXER]
+    numbers = f"{searches.per_hour} an hour and {searches.per_day} a day"
+    assert f"Searches have their own numbers: {numbers} for each token." in FLAT
+    assert (
+        f"up to the [limit](#limits) of {searches.per_hour} an hour and {searches.per_day} a"
+        in FLAT
+    )
     assert f"can ask you {found.prompt_per_hour} questions an hour" in FLAT
     assert f"that series waits {found.cooldown_minutes} minutes" in FLAT
     words = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five"}

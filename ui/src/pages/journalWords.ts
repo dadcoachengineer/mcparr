@@ -28,6 +28,8 @@ const NOTES: Record<string, string> = {
   "the last question about it was not answered": "The last question about it was not answered.",
   "a question about it is still open": "A question about it was still open.",
   "the last try was refused": "The last try was refused.",
+  "nobody could be asked about it": "Nobody could be asked about it.",
+  "it was asked for together with others": "It was asked for together with others.",
   // How a question or a change ended.
   "the server stopped": "MCParr stopped.",
   "the call was cut off": "The assistant's call was cut off.",
@@ -69,6 +71,7 @@ const NOTES: Record<string, string> = {
     "The app answered with an error, and reading it again shows something else.",
   "the app did not answer, and the read back differs":
     "The app did not answer, and reading it again shows something else.",
+  "the app says the search did not finish": "The app says the search did not finish.",
   "the read back differs": "Reading it again shows something else than planned.",
   "the read back could not tell": "Reading it again could not tell what happened.",
   "the read back failed": "The check after it failed.",
