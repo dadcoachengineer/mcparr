@@ -239,21 +239,22 @@
 
       <section class="band band-grey" id="new" aria-labelledby="new-title">
         <div class="wrap">
-          <h2 id="new-title">New in 0.9</h2>
+          <h2 id="new-title">New in 0.10</h2>
           <ul class="new-list">
-            <li>A simpler page for changes, with what is on now at the top.</li>
-            <li>Changes can turn themselves off after 1, 4 or 24 hours.</li>
-            <li>Choose <b>Read only</b> or <b>Read and write</b> when you make a token.</li>
+            <li>Search for episodes, movies and albums you name.</li>
+            <li>Approve requests in Seerr.</li>
+            <li>Both need a token with the level <b>Read, write and search</b>.</li>
+            <li>No restart while your media server plays, for a container you tie to it.</li>
           </ul>
           <h3>What MCParr can change</h3>
           <ul class="new-list">
-            <li>Sonarr, Radarr and Lidarr: change what is monitored, the quality profile and the tags.</li>
+            <li>Sonarr, Radarr and Lidarr: change what is monitored, the quality profile and the tags, and search for what you name.</li>
             <li>qBittorrent: set a torrent&rsquo;s category, or add and remove its tags.</li>
             <li>Docker: restart a container from a list you make.</li>
-            <li>Seerr: decline a request. MCParr always asks you first.</li>
+            <li>Seerr: approve or decline a request. MCParr always asks before a decline.</li>
             <li>Each change is off until you switch it on.</li>
-            <li>MCParr asks you in the conversation before each change, unless you let the assistant confirm. Some changes always need you.</li>
-            <li>Your apps may download something because of a change, such as an episode you monitor.</li>
+            <li>MCParr asks you in the conversation before a change, unless you choose otherwise. Some changes always need you.</li>
+            <li>Your apps may download something because of a change, such as a search or an approval.</li>
           </ul>
           <p class="note">
             <a href="https://github.com/dadcoachengineer/mcparr/blob/main/docs/changes.md">What can change, and how to switch it on</a>.
@@ -490,7 +491,7 @@
               <p>Then this <code>compose.yaml</code>, and <code>docker compose up -d</code>:</p>
 <pre><code>services:
   mcparr:
-    image: ghcr.io/dadcoachengineer/mcparr:0.9
+    image: ghcr.io/dadcoachengineer/mcparr:0.10
     container_name: mcparr
     restart: unless-stopped
     ports:

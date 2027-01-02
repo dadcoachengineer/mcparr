@@ -1,5 +1,5 @@
 """What 0.9.0 does with the lines about searches and approvals that this release writes to
-``config.yaml``: ``docs/install.md``, "Going back from 0.10.0"."""
+``config.yaml``: ``docs/install.md``, "Upgrading to 0.10.0, and going back"."""
 
 from __future__ import annotations
 
