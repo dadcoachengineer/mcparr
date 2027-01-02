@@ -23,8 +23,9 @@ off until you switch it on. It can also refuse to restart a container while its 
 **Added:**
 
 - **Search for episodes, movies and albums** in Sonarr, Radarr and Lidarr, up to 25 you name. Never
-  a season, series or library search. The app may download what it finds. MCParr asks you first.
-  Where you choose **No one**, one item runs without a question, up to 20 an hour and 100 a day
+  a season, series or library search. The app may download what it finds, and may replace a file
+  you have. MCParr asks you first. Where you choose **No one**, one item runs without a question, up
+  to 20 an hour and 100 a day
   ([changes](https://github.com/dadcoachengineer/mcparr/blob/v0.10.0/docs/changes.md#searching-for-episodes-movies-and-albums)).
 - **Approve requests** in Seerr, Overseerr and Jellyseerr. Radarr or Sonarr may then search and
   download, and MCParr can't undo it. One question covers up to 20 requests at the default limits,
