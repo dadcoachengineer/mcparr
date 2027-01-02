@@ -703,7 +703,7 @@ def view(rig: Rig) -> dict[str, Any]:
         rig.service.change_log,
         journal=rig.service.journal,
         running=None,
-        tokens_allowed=None,
+        token_levels=None,
     )
 
 

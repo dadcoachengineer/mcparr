@@ -212,6 +212,9 @@ other changes work. To keep restarts, remove `media_servers` before you go back:
 the names out of every **Container that runs …**, press **Clear** for each container under **Tied
 to a missing server**, and save. 0.9.0 does not check for streams.
 
+A token you set to **Read, write and search** keeps that level in 0.9.0, which calls it **Indexer
+changes**. It can still make 0.9.0's changes, and has its level again after you upgrade.
+
 ## Upgrading to 0.9.0, and going back
 
 **Upgrading** from 0.8.1 is a change of the tag from `0.8` to `0.9`, or an upgrade of the PyPI

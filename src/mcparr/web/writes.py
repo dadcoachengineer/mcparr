@@ -43,6 +43,8 @@ from mcparr.writes.classes import (
     ActionClass,
     Confirmer,
     PersonReason,
+    Tier,
+    allows,
     may_ask_clauses,
     may_ask_words,
 )
@@ -658,6 +660,22 @@ def _main_switch(section: Mapping[Any, Any], settings: WriteSettings) -> dict[st
     }
 
 
+def _search_token_missing(
+    ws: Workspace,
+    actions: Mapping[str, ActionSpec],
+    settings: WriteSettings,
+    token_levels: Collection[Tier] | None,
+) -> bool:
+    """Whether a search or an approval is switched on and no token in use has a level that
+    allows it. False where the tokens cannot be read: that is not known."""
+    if token_levels is None or any(allows(t, ActionClass.INDEXER) for t in token_levels):
+        return False
+    return any(
+        action.cls is ActionClass.INDEXER and settings.instances_on(action, ws.config.instances)
+        for action in actions.values()
+    )
+
+
 def page_view(
     ws: Workspace,
     actions: Mapping[str, ActionSpec],
@@ -665,7 +683,7 @@ def page_view(
     *,
     journal: Journal | None,
     running: Running | None,
-    tokens_allowed: int | None,
+    token_levels: Collection[Tier] | None,
 ) -> dict[str, Any]:
     """:func:`writes_view` as the page is given it: the switches as the file has them, what the
     running server offers, and the numbers this build counts. The section itself is not in it."""
@@ -730,7 +748,8 @@ def page_view(
         "all_person": settings.all_person,
         "limits": limits,
         "problems": view["problems"] + _unmarked_limits(section.get("limits"), limits),
-        "tokens_allowed": tokens_allowed,
+        "tokens_allowed": None if token_levels is None else len(token_levels),
+        "search_token_missing": _search_token_missing(ws, actions, settings, token_levels),
         **running_view(ws, actions, changes, journal, running),
     }
 

@@ -76,7 +76,7 @@ const delegateKey = (action: string): string => `delegate ${action}`;
 const CLASS_WORDS: Record<string, readonly [string, string]> = {
   local: ["Local changes", "Changes to the app's own records."],
   external: ["External changes", "Changes that reach a service outside your stack."],
-  indexer: ["Indexer changes", "Changes that can make an app search your indexers."],
+  indexer: ["Searches and approvals", "Changes that can make an app search your indexers."],
   destructive: ["Destructive changes", "Changes that can remove things, which may not come back."],
 };
 
@@ -347,7 +347,8 @@ function timeOnly(old: ChangeSettings, read: ChangeSettings): Reading {
   if (read.revision === null) {
     return { ...kept, ...running, error: read.error ?? "config.yaml cannot be used" };
   }
-  const { enabled, enabled_until, seconds_left, time_limit_ended, tokens_allowed, problems } = read;
+  const { enabled, enabled_until, seconds_left, time_limit_ended, problems } = read;
+  const { tokens_allowed, search_token_missing } = read;
   const instances = old.instances.map((instance) => {
     const found = read.instances.find((one) => one.name === instance.name);
     return { ...instance, enabled: found?.enabled ?? instance.enabled };
@@ -364,6 +365,7 @@ function timeOnly(old: ChangeSettings, read: ChangeSettings): Reading {
     seconds_left,
     time_limit_ended,
     tokens_allowed,
+    search_token_missing,
     problems,
     instances,
     limits,
@@ -1253,9 +1255,12 @@ function TopBox(props: {
           MCParr can&apos;t read the tokens, so it can&apos;t say whether one may make changes.
         </p>
       )}
-      {settings.tokens_allowed === 0 && (
+      {(settings.search_token_missing || settings.tokens_allowed === 0) && (
         <p className="hint">
-          No token may make changes yet. Set one under <a href="#/settings/access">Access</a>.
+          {settings.search_token_missing
+            ? "No token can search or approve yet."
+            : "No token may make changes yet."}{" "}
+          Set one under <a href="#/settings/access">Access</a>.
         </p>
       )}
     </section>

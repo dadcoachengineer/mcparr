@@ -1256,6 +1256,8 @@ export interface ChangeSettings extends ChangeRunning {
   fold?: Record<string, string>;
   // Tokens with a level above read; null where the tokens cannot be read.
   tokens_allowed: number | null;
+  // A search or an approval is switched on and no token in use has a level that allows it.
+  search_token_missing: boolean;
   applied?: boolean;
 }
 

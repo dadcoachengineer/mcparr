@@ -34,8 +34,15 @@ export function LevelField({
   const actions = levels.find((level) => level.tier === value)?.actions ?? [];
   const usable = levels.some((level) => level.actions.length > 0);
 
+  // The level for searches and approvals is listed only where this version has one.
+  const search = levels.some((level) => level.tier === "indexer");
   let about = "Can't change anything.";
-  if (value !== "read") {
+  if (value !== "read" && search) {
+    about =
+      TIERS.indexOf(value) < TIERS.indexOf("indexer")
+        ? "Can't search or approve."
+        : "Can make the changes you've switched on, including search and approve.";
+  } else if (value !== "read") {
     about =
       actions.length > 0
         ? "Can make the changes you've switched on under Changes."
