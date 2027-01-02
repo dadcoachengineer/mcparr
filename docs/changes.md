@@ -182,7 +182,9 @@ request** for your Seerr, as [above](#switching-it-on). The token needs the leve
   end is unclear, the next for that show and size is refused for 5 minutes, for all your Seerrs
   together. Movies, other shows and the other size go as before.
 - **Separate requests for seasons of one show, in one size, each need their own yes,** at least 5
-  minutes apart. One request that covers several seasons needs one yes.
+  minutes apart. One request that covers several seasons needs one yes. A show Seerr already lists
+  as available is the exception: Seerr sends it to no app, so its requests can go in one call, with
+  no wait.
 - **MCParr waits 5 minutes; a slow Sonarr can need longer.** Neither app shows when it is done. For
   several seasons of one show you can also approve them in Seerr, where the same care applies.
 - **A change found as soon as you answer,** before anything is sent, refuses the whole call.
