@@ -271,7 +271,7 @@ class PersonConfirms:
         )
         async with self._previews.recording(call, ask.gate, ask.arguments):
             prompt = self._question(call, ask)
-        await self._end_voided(ask.gate.principal, ask.gate.tier)
+        await self.end_voided(ask.gate.principal, ask.gate.tier)
         async with self._previews.recording(call, ask.gate, ask.arguments):
             issued, binding, kept = self._previews.issue(
                 call, ask.gate, ask.arguments, ask.plan, Confirmer.PERSON
@@ -475,7 +475,7 @@ class PersonConfirms:
         except PreviewInvalid:
             return None
 
-    async def _end_voided(self, principal: str, level: Tier) -> None:
+    async def end_voided(self, principal: str, level: Tier) -> None:
         """End the parked questions of the token of ``principal`` that a reload or a change of its
         level voided: no answer to one can send, and it would keep the next question from being
         asked until its preview ran out."""
@@ -678,6 +678,8 @@ class PersonConfirms:
             self._limits.prompt, subject, limiter=self._confirms.pool
         )
         if refusal is not None:
+            # Nobody is asked, so no question may be left behind.
+            self._limits.question_over(preview_id)
             self._confirms.tell_owner(refusal)
             await self._previews.record(
                 call,

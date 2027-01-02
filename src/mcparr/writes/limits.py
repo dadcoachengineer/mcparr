@@ -378,6 +378,8 @@ class Subject:
     """The identity of each thing the change takes, as :attr:`~mcparr.writes.spec.Plan.parts`."""
     unasked: bool = False
     """Whether this is about sending the change without a question to anyone."""
+    asked: tuple[str, ...] = ()
+    """Each item of the list as the caller named it, for :meth:`Limits.together`."""
 
     @property
     def references(self) -> frozenset[str]:
@@ -534,8 +536,8 @@ class Limits:
         # The questions that are open, by attempt: whose, and what each is about.
         self._questions: dict[str, tuple[str, frozenset[str]]] = {}
         # What a change held that needed a person where its client could not be asked, which has
-        # no row: by class, token and reference, when.
-        self._held: dict[tuple[str, str, str], float] = {}
+        # no row: by class, token and reference, when and why.
+        self._held: dict[tuple[str, str, str], tuple[float, str]] = {}
         # The newest row read, by id and mac, and the restores seen acknowledged.
         self._top: tuple[int, str] | None = None
         self._restores: set[str] = set()
@@ -624,15 +626,24 @@ class Limits:
         as long as after a question, so that the things of one call are not sent one by one at
         once. It stops nothing else: no question, and no change that a person or a code confirms.
         A call that is refused again while it lasts does not make it last longer."""
+        self._hold(subject, subject.references, why="nobody could be asked about it")
+
+    def together(self, subject: Subject) -> None:
+        """A call named several items, and the owner lets its action run without a question:
+        each of :attr:`Subject.asked` waits as after :meth:`unasked`, however the call ends.
+        It is kept from the arguments, before a plan, so that no refusal comes before it."""
+        self._hold(subject, subject.asked, why="it was asked for together with others")
+
+    def _hold(self, subject: Subject, references: Collection[str], *, why: str) -> None:
         window = _cooldown_hold(self._read_settings()) or DAY
         now = self._monotonic()
         with self._memory:
-            self._held = {key: at for key, at in self._held.items() if now - at < DAY}
-            for reference in subject.references:
+            self._held = {key: one for key, one in self._held.items() if now - one[0] < DAY}
+            for reference in references:
                 key = (subject.action_class.value, subject.token_id, reference)
-                at = self._held.get(key)
-                if at is None or now - at >= window:
-                    self._held[key] = now
+                found = self._held.get(key)
+                if found is None or now - found[0] >= window:
+                    self._held[key] = (now, why)
 
     def _open_question(self, subject: Subject) -> Refusal | None:
         """Why a change is not sent without a question beside one that is open about it. Another
@@ -959,14 +970,17 @@ class Limits:
     def _held_for(
         self, subject: Subject, mine: set[str], window: float
     ) -> list[tuple[float, object, str | None]]:
-        """The holds of :meth:`unasked` on any of ``mine``, as the rows of a pause are told."""
+        """The holds of :meth:`unasked` and :meth:`together` on any of ``mine`` or of the items
+        asked for, as the rows of a pause are told."""
         now = self._monotonic()
         with self._memory:
             held = list(self._held.items())
         return [
-            (now - at, token_id, "nobody could be asked about it")
-            for (cls, token_id, reference), at in held
-            if now - at < window and cls == subject.action_class.value and reference in mine
+            (now - at, token_id, why)
+            for (cls, token_id, reference), (at, why) in held
+            if now - at < window
+            and cls == subject.action_class.value
+            and (reference in mine or reference in subject.asked)
         ]
 
     def _breaker(

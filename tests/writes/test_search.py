@@ -12,9 +12,12 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Annotated, Any, Final
 
+import anyio
 import httpx
 import pytest
+import yaml
 from mcp import Client
+from mcp.types import InputRequiredResult
 from pydantic import Field
 
 from mcparr.outbound.rules import RequestNotAllowed
@@ -23,8 +26,9 @@ from mcparr.tokens import set_token_tier
 from mcparr.tools.registry import ActionRegistry, RegistryError, ToolInput
 from mcparr.writes.actions import arr_editor, arr_search, lidarr, radarr, sonarr
 from mcparr.writes.classes import Audience, Effect, Tier
-from mcparr.writes.elicit import build_prompt
+from mcparr.writes.elicit import ONE_AT_A_TIME, PromptTooLong, build_prompt
 from mcparr.writes.guard import GuardRefused, check_arguments
+from mcparr.writes.limits import Limit, Refusal
 from mcparr.writes.spec import ActionSpec, Change, Plan, Target
 from mcparr.writes.token import MAX_PROMPT_CHARS
 from mcparr.writes.wrules import WriteList, WriteRule, build_write_request
@@ -1226,3 +1230,250 @@ def test_a_lists_object_holds_required_ids_alone(item: type[ToolInput]) -> None:
 
 def test_the_client_name_is_the_rigs() -> None:
     assert CLIENT_NAME == "scripted"
+
+
+# --- a call of several that is refused holds its items --------------------------------------------
+
+TOGETHER: Final = "because it was asked for together with others."
+
+
+def alone(tool: str, which: int = 0) -> dict[str, Any]:
+    """A call for one of the two items of ``TWO[tool]``."""
+    (name, items) = next((k, v) for k, v in TWO[tool].items() if isinstance(v, list))
+    return {name: [items[which]]}
+
+
+async def refused_then_alone(
+    rig: ArrRig, tool: str, app: SearchArr, person: Person | None = None, *, can_ask: bool = True
+) -> str:
+    """The two of ``TWO[tool]``, which is refused, and each of them by itself after it: what the
+    first call was told."""
+    async with served(rig, person, can_ask=can_ask) as (client, _, _):
+        first = await client.call_tool(tool, dict(TWO[tool]))
+        assert first.is_error, said(first)
+        for which in (0, 1):
+            second = await client.call_tool(tool, alone(tool, which))
+            assert second.is_error, said(second)
+            assert TOGETHER in said(second), said(second)
+    assert app.posted() == []
+    return said(first)
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+@pytest.mark.parametrize(
+    "limits",
+    [{"bulk_max": 1}, {"prompt_per_hour": 0}],
+    ids=["too many items", "no question left"],
+)
+async def test_several_refused_by_a_limit_do_not_go_one_by_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, limits: dict[str, Any]
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model", limits=limits)
+    told = await refused_then_alone(rig, tool, apps[KIND[tool]])
+    assert told.endswith(ONE_AT_A_TIME)
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_several_whose_question_is_too_long_do_not_go_one_by_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    def too_long(**_: Any) -> str:
+        raise PromptTooLong("Too long to ask about. Nothing was sent.")
+
+    monkeypatch.setattr("mcparr.writes.person.build_prompt", too_long)
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    told = await refused_then_alone(rig, tool, apps[KIND[tool]])
+    assert told.endswith(ONE_AT_A_TIME)
+
+
+async def test_several_beside_a_question_that_waits_do_not_go_one_by_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    app = apps["sonarr"]
+    waiting = Hanging()
+    other = {"episodes": [child("sonarr", 102), child("sonarr", 111, 8)]}
+    async with (
+        serving(rig) as s,  # type: ignore[arg-type]
+        s.client(waiting) as client,
+        anyio.create_task_group() as group,
+    ):
+
+        async def first() -> None:
+            await client.call_tool(EPISODES, dict(TWO[EPISODES]))
+
+        group.start_soon(first)
+        await waiting.arrived.wait()
+        async with s.client(Person()) as second:
+            beside = await second.call_tool(EPISODES, other)
+            assert beside.is_error, said(beside)
+            assert said(beside).endswith(ONE_AT_A_TIME)
+            for item in other["episodes"]:
+                one = await second.call_tool(EPISODES, {"episodes": [item]})
+                assert TOGETHER in said(one), said(one)
+        assert app.posted() == []
+        waiting.answer()
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_several_that_the_plan_refuses_do_not_go_one_by_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    app = apps[KIND[tool]]
+    # The second is in the app's queue already, which the plan refuses for the whole call.
+    row = {EPISODES: "episodeId", MOVIES: "movieId", ALBUMS: "albumId"}[tool]
+    app.waiting = [{row: {EPISODES: 112, MOVIES: 8, ALBUMS: 112}[tool]}]
+    app.unseen = 3
+    async with served(rig) as (client, _, _):
+        first = await client.call_tool(tool, dict(TWO[tool]))
+        assert "already in" in said(first)
+        assert said(first).endswith(ONE_AT_A_TIME)
+        second = await client.call_tool(tool, alone(tool, 0))
+        assert TOGETHER in said(second), said(second)
+    assert app.posted() == []
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_a_call_over_the_preview_budget_holds_its_items(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    async with served(rig) as (client, _, s):
+        real = s.harness.limits.preview
+        monkeypatch.setattr(s.harness.limits, "preview", lambda _: Refusal(Limit.PREVIEWS, 60.0))
+        first = await client.call_tool(tool, dict(TWO[tool]))
+        assert said(first).endswith(ONE_AT_A_TIME)
+        monkeypatch.setattr(s.harness.limits, "preview", real)
+        second = await client.call_tool(tool, alone(tool))
+        assert TOGETHER in said(second), said(second)
+    assert apps[KIND[tool]].posted() == []
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_what_is_held_costs_no_dry_run_no_question_and_no_yes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    def too_long(**_: Any) -> str:
+        raise PromptTooLong("Too long to ask about. Nothing was sent.")
+
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    app = apps[KIND[tool]]
+    async with served(rig) as (client, person, _):
+        with monkeypatch.context() as patched:
+            patched.setattr("mcparr.writes.person.build_prompt", too_long)
+            assert (await client.call_tool(tool, dict(TWO[tool]))).is_error
+        for arguments in (alone(tool), TWO[tool]):
+            dry = await client.call_tool(tool, {**arguments, "dry_run": True})
+            assert not dry.is_error, said(dry)
+        assert app.posted() == []
+        # The same two, asked about as ever, and sent on the yes.
+        again = await client.call_tool(tool, dict(TWO[tool]))
+        assert not again.is_error, said(again)
+        assert len(person.asked) == 1
+    assert len(app.posted()) == 1
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_a_dry_run_of_several_holds_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model", limits={"bulk_max": 2})
+    async with served(rig) as (client, _, _):
+        await client.call_tool(tool, {**TWO[tool], "dry_run": True})
+        one = await client.call_tool(tool, alone(tool))
+        assert not one.is_error, said(one)
+    assert apps[KIND[tool]].posted() == [BODY[tool]]
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_where_a_person_confirms_nothing_is_held_and_nothing_is_added(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, limits={"bulk_max": 1})
+    async with served(rig) as (client, person, _):
+        first = await client.call_tool(tool, dict(TWO[tool]))
+        assert ONE_AT_A_TIME not in said(first)
+        one = await client.call_tool(tool, alone(tool))
+        assert not one.is_error, said(one)
+        assert len(person.asked) == 1
+    assert apps[KIND[tool]].posted() == [BODY[tool]]
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_one_item_refused_holds_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    async with served(rig) as (client, _, s):
+        real = s.harness.limits.preview
+        monkeypatch.setattr(s.harness.limits, "preview", lambda _: Refusal(Limit.PREVIEWS, 60.0))
+        first = await client.call_tool(tool, alone(tool))
+        assert ONE_AT_A_TIME not in said(first)
+        monkeypatch.setattr(s.harness.limits, "preview", real)
+        assert not (await client.call_tool(tool, alone(tool))).is_error
+    assert apps[KIND[tool]].posted() == [BODY[tool]]
+
+
+def choose_no_one(rig: ArrRig) -> None:
+    """The owner chooses "No one" for the searches, and the server reloads."""
+    path = rig.data_dir / "config.yaml"
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    config["writes"]["confirmers"] = {name: "model" for name in SEARCHES}
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    rig.service.use(rig.load())
+    assert rig.service.change_log is not None
+    assert rig.service.change_log.record(rig.service.runtime.writes)
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_a_question_voided_by_choosing_no_one_does_not_stand_in_the_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch)
+    async with serving(rig) as s, s.client(Person(), mode="auto") as client:  # type: ignore[arg-type]
+        parked = await client.session.call_tool(tool, dict(ONE[tool]), allow_input_required=True)
+        assert isinstance(parked, InputRequiredResult)
+        choose_no_one(rig)
+        result = await client.call_tool(tool, dict(ONE[tool]))
+        assert not result.is_error, said(result)
+    assert [row["event"] for row in rig.rows()] == ["asked", "refused", "sending", "settled"]
+    assert apps[KIND[tool]].posted() == [BODY[tool]]
+
+
+async def test_a_question_the_limits_registered_and_then_refused_is_not_left_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch)
+    async with served(rig) as (client, person, s):
+        real = s.harness.limits.prompt
+
+        def refused_after(subject: Any) -> Refusal:
+            assert real(subject) is None
+            assert s.harness.limits._questions
+            return Refusal(Limit.UNREADABLE)
+
+        monkeypatch.setattr(s.harness.limits, "prompt", refused_after)
+        result = await client.call_tool(EPISODES, dict(ONE[EPISODES]))
+        assert result.is_error, said(result)
+        assert s.harness.limits._questions == {}
+    assert (person.asked, apps["sonarr"].posted()) == ([], [])
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_several_refused_while_one_of_them_is_on_its_way_stop_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    async with served(rig) as (client, _, s):
+        real = s.harness.limits.check
+
+        def beside(subject: Any) -> Any:
+            # What a call of several would record between this one's preview and its send.
+            s.harness.limits.together(subject)
+            return real(subject)
+
+        monkeypatch.setattr(s.harness.limits, "check", beside)
+        result = await client.call_tool(tool, alone(tool))
+        assert TOGETHER in said(result), said(result)
+    assert apps[KIND[tool]].posted() == []

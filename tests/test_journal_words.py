@@ -217,15 +217,11 @@ def causes() -> set[str]:
     return found
 
 
-# The page shows this one as MCParr writes it: it has no sentence for it yet.
-WITHOUT_WORDS = {"nobody could be asked about it"}
-
-
 def test_every_cause_of_a_pause_has_words() -> None:
     found = causes()
     assert {"a question about it is still open", "the last try was refused"} <= found
     # Equal, so that a cause leaves the list when the page gets its words.
-    assert found - table(PAGE, "NOTES") == WITHOUT_WORDS
+    assert found <= table(PAGE, "NOTES")
 
 
 def test_why_a_target_was_paused_has_words() -> None:

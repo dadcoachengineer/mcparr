@@ -1,6 +1,6 @@
 """A change that the owner lets run without a question: what an action has to be for that, when it
 runs unasked and when a person is asked all the same, and what MCParr says of each. The action is
-made up (:func:`writes.action_fixtures.at_once`): no shipped one runs without a question."""
+made up (:func:`writes.action_fixtures.at_once`); the shipped searches are in ``test_search.py``."""
 
 from __future__ import annotations
 

@@ -177,7 +177,11 @@ TOOK_TOO_LONG: Final = f"This call took too long; call again. {NOTHING}"
 UNASKED_BUSY: Final = f"MCParr is busy; call again. {NOTHING}"
 UNASKED_UNSENDABLE: Final = f"This change cannot be sent safely. {NOTHING}"
 NOT_ONE: Final = f"This change holds more than one item, so it is not sent unasked. {NOTHING}"
-QUESTION_OPEN: Final = f"A question about this is still open: answer that one. {NOTHING}"
+# It may be one that a change of settings voided, whose answer only closes it.
+QUESTION_OPEN: Final = (
+    "A question about this is still open. Answer it first; if the settings changed since, its "
+    f"answer sends nothing. {NOTHING}"
+)
 UNASKED_UNCERTAIN: Final = (
     "The change may have been made. Look in {app} and in the journal before doing anything else."
 )

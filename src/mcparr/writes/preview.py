@@ -32,7 +32,7 @@ import secrets
 import time
 import unicodedata
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Collection, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final, Literal
 from urllib.parse import parse_qsl
@@ -253,6 +253,8 @@ class Call:
     """Whether a person's yes was taken in this call."""
     at_once: bool = False
     """The change goes out in this call without a question, as the owner set."""
+    several: bool = False
+    """The call named several items for an action that the owner lets run without a question."""
     journaled: bool = False
     """The journal has the row for this call's use of its code."""
     journal_busy: bool = False
@@ -469,6 +471,10 @@ def _one_form(item: Any) -> Any:
     return item
 
 
+async def _nothing(_: Gate) -> None:
+    return None
+
+
 def may_delegate(action: ActionSpec, plan: Plan | None) -> bool:
     """Whether a refusal may say that the owner can give this change to the assistant. Never
     where the plan gives a reason: no setting lifts one."""
@@ -518,6 +524,8 @@ class Previews:
         self.kept: dict[str, Kept] = {}
         self.plan_seconds = PLAN_SECONDS
         self.monotonic: Callable[[], float] = time.monotonic
+        # Ends the parked questions that no answer can send, set by whoever asks them.
+        self.end_voided: Callable[[Gate], Awaitable[None]] = _nothing
         self.pool = anyio.CapacityLimiter(THREADS)
         self._quiet: dict[str, deque[float]] = {}
         # Keys the digest of an instance's address and credential that a preview is bound to.
@@ -556,6 +564,15 @@ class Previews:
             instance=gate.instance,
             action_class=call.action.cls,
         )
+        # First of all, so that no refusal of this call comes before it. A dry run holds nothing.
+        asked = self._asked(call, gate.instance, arguments)
+        if (
+            len(asked) > 1
+            and not arguments.model_dump()["dry_run"]
+            and self.could_run_unasked(call.action, gate.runtime)
+        ):
+            call.several = True
+            self._limits.together(replace(subject, asked=asked))
         # Before the guard: a refusal of the guard is a yes or a no about a guessed value, so it
         # uses up this budget like any preview.
         await self.limit(call, gate, self._limits.preview, subject)
@@ -598,6 +615,9 @@ class Previews:
         if confirmer is Confirmer.PERSON:
             self._askable(call, gate, dry_run=dry_run, plan=plan)
         identity = plan.target.identity
+        if at_once and not dry_run:
+            # A question that no answer can send any more does not stand in the way.
+            await self.end_voided(gate)
         await self._guard_request(call, gate, plan, state)
         await self.limit(
             call,
@@ -611,6 +631,7 @@ class Previews:
                 identity=identity,
                 parts=plan.parts,
                 unasked=at_once and not dry_run,
+                asked=self._asked(call, gate.instance, arguments),
             ),
             plan=plan,
             state=state,
@@ -836,6 +857,19 @@ class Previews:
             identity=plan.target.identity,
             parts=plan.parts,
             unasked=call.at_once if unasked is None else unasked,
+            asked=self._asked(call, gate.instance, self.typed(call)),
+        )
+
+    def _asked(self, call: Call, instance: str, arguments: ToolInput) -> tuple[str, ...]:
+        """Each item of the action's list as it was named, in one form; none for an action
+        whose list is not of the things it changes."""
+        if not (call.action.at_once and call.action.items_capped):
+            return ()
+        return tuple(
+            f"{call.action.name} {instance} {_one_form(item)!r}"
+            for value in arguments.model_dump(mode="json").values()
+            if isinstance(value, list)
+            for item in value
         )
 
     # --- limits and the journal ------------------------------------------------------------------
