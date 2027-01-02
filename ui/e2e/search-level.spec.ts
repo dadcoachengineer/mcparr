@@ -111,6 +111,17 @@ for (const [size, width] of WIDTHS) {
 }
 
 test("with no search among the actions, the level choice is as it was", async ({ page }) => {
+  // The shipped actions hold searches, so a server without one is made up too.
+  await page.route(/\/api\/v1\/settings\/tokens$/, async (route) => {
+    if (route.request().method() !== "GET") {
+      await route.fallback();
+      return;
+    }
+    const real = await route.fetch();
+    const body = (await real.json()) as { levels: { tier: string }[] };
+    body.levels = body.levels.filter((one) => one.tier === "read" || one.tier === "local");
+    await route.fulfill({ response: real, json: body });
+  });
   await logIn(page);
   await page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: "Access" }).click();
   await page.getByRole("button", { name: "Make a token" }).first().click();

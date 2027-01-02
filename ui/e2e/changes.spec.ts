@@ -105,9 +105,7 @@ test("a token can be made with its level, and read only is the default", async (
   );
   await expect(dialog.locator(".warn")).toHaveCount(0);
   await level.selectOption({ label: "Read and write" });
-  await expect(level).toHaveAccessibleDescription(
-    "Can make the changes you've switched on under Changes.",
-  );
+  await expect(level).toHaveAccessibleDescription("Can't search or approve.");
   await expect(dialog.locator(".warn")).toHaveText(
     "For changes the assistant confirms, keep your program asking before it runs a tool.",
   );
