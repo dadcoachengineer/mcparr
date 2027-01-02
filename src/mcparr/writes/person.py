@@ -71,6 +71,7 @@ from mcparr.writes.elicit import (
     Pending,
     PersonAsker,
     PersonSettings,
+    PromptAlike,
     PromptTooLong,
     Refused,
     Veto,
@@ -556,6 +557,8 @@ class PersonConfirms:
                     own=lambda text: plain_markers(self._service.mask_own(text)),
                 )
             except PromptTooLong as error:
+                if isinstance(error, PromptAlike):
+                    self._previews.end_together(call, held=False)
                 raise unmade(str(error)) from None
 
     async def _turn(self, call: Call, question: _Question, turn: Turn, prompt: str) -> Reply:

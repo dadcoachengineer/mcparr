@@ -253,8 +253,9 @@ class Call:
     """Whether a person's yes was taken in this call."""
     at_once: bool = False
     """The change goes out in this call without a question, as the owner set."""
-    several: bool = False
-    """The call named several items for an action that the owner lets run without a question."""
+    together: object | None = None
+    """Where the call named several items for an action that the owner lets run without a
+    question, and no refusal about an item itself has come: :meth:`Limits.together`'s mark."""
     journaled: bool = False
     """The journal has the row for this call's use of its code."""
     journal_busy: bool = False
@@ -571,8 +572,7 @@ class Previews:
             and not arguments.model_dump()["dry_run"]
             and self.could_run_unasked(call.action, gate.runtime)
         ):
-            call.several = True
-            self._limits.together(replace(subject, asked=asked))
+            call.together = self._limits.together(replace(subject, asked=asked))
         # Before the guard: a refusal of the guard is a yes or a no about a guessed value, so it
         # uses up this budget like any preview.
         await self.limit(call, gate, self._limits.preview, subject)
@@ -859,6 +859,12 @@ class Previews:
             unasked=call.at_once if unasked is None else unasked,
             asked=self._asked(call, gate.instance, self.typed(call)),
         )
+
+    def end_together(self, call: Call, *, held: bool) -> None:
+        """:meth:`Limits.together_over` for this call, once."""
+        mark, call.together = call.together, None
+        if mark is not None:
+            self._limits.together_over(mark, held=held)
 
     def _asked(self, call: Call, instance: str, arguments: ToolInput) -> tuple[str, ...]:
         """Each item of the action's list as it was named, in one form; none for an action
@@ -1149,6 +1155,7 @@ class Previews:
                 await self.limit(call, gate, lambda _: self._limits.bulk(count), subject, plan=plan)
             return plan
         except PlanRefused as found:
+            self.end_together(call, held=False)
             declare_for_call(found.declared)
             await self.build_maskers(call)
             with holding(self._service.held_since(call.began)):

@@ -312,6 +312,10 @@ class PromptTooLong(Exception):
         )
 
 
+class PromptAlike(PromptTooLong):
+    """Two different things in the change would read alike: it is about those, not the length."""
+
+
 @dataclass(frozen=True)
 class _Shown:
     """One value from outside MCParr, as the question shows it."""
@@ -359,7 +363,7 @@ def _check_apart(values: Collection[_Shown]) -> None:
             if _alike(one.text) == _alike(other.text) or (
                 cut and _alike(other.whole).startswith(start)
             ):
-                raise PromptTooLong
+                raise PromptAlike
 
 
 def build_prompt(
@@ -461,7 +465,7 @@ def build_prompt(
         if len(plan.named) == len(plan.items):
             each = [both(*one) for one in plan.named]
             if len({_alike(one) for one in each}) != len(each):
-                raise PromptTooLong
+                raise PromptAlike
             items = ", ".join(each)
         else:
             items = ", ".join(shown("item", item) for item in plan.items)
@@ -470,7 +474,7 @@ def build_prompt(
         old, new = shown("old", change.old), shown("new", change.new)
         # By type too: 5 and "5" are a change, and would read as none.
         if repr(change.old) != repr(change.new) and _alike(old) == _alike(new):
-            raise PromptTooLong
+            raise PromptAlike
         if bare(change.field, change.old, change.new):
             continue  # the question's first sentence has said it
         words = _IS if alone(change.field, change.old, change.new) else _GOES

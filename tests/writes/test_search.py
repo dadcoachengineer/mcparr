@@ -1312,22 +1312,118 @@ async def test_several_beside_a_question_that_waits_do_not_go_one_by_one(
         waiting.answer()
 
 
+def queued_second(app: SearchArr, tool: str) -> None:
+    row = {EPISODES: "episodeId", MOVIES: "movieId", ALBUMS: "albumId"}[tool]
+    app.waiting = [{row: {EPISODES: 112, MOVIES: 8, ALBUMS: 112}[tool]}]
+    app.unseen = 3
+
+
+def wrong_second(app: SearchArr, tool: str) -> dict[str, Any]:
+    """The two of ``TWO[tool]``, the second with an id that is not its parent's or its own."""
+    arguments = copy.deepcopy(TWO[tool])
+    second = arguments[KEY[tool]][1]
+    second[{EPISODES: "tvdb_id", MOVIES: "tmdb_id", ALBUMS: "artist_id"}[tool]] += 1
+    return arguments
+
+
+async def then_the_other_runs(
+    rig: ArrRig, tool: str, app: SearchArr, arguments: dict[str, Any]
+) -> str:
+    """``arguments`` of two, refused for its second, and then its first by itself, which runs
+    at once: what the first call was told."""
+    async with served(rig) as (client, person, _):
+        first = await client.call_tool(tool, dict(arguments))
+        assert first.is_error, said(first)
+        assert ONE_AT_A_TIME not in said(first)
+        second = await client.call_tool(tool, alone(tool, 0))
+        assert not second.is_error, said(second)
+        assert person.asked == []
+    assert app.posted() == [BODY[tool]]
+    return said(first)
+
+
 @pytest.mark.parametrize("tool", SEARCHES)
-async def test_several_that_the_plan_refuses_do_not_go_one_by_one(
+async def test_one_item_in_the_queue_does_not_hold_the_other(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
 ) -> None:
     rig, apps = build(tmp_path, monkeypatch, owner="model")
     app = apps[KIND[tool]]
-    # The second is in the app's queue already, which the plan refuses for the whole call.
-    row = {EPISODES: "episodeId", MOVIES: "movieId", ALBUMS: "albumId"}[tool]
-    app.waiting = [{row: {EPISODES: 112, MOVIES: 8, ALBUMS: 112}[tool]}]
-    app.unseen = 3
+    queued_second(app, tool)
+    assert "already in" in await then_the_other_runs(rig, tool, app, TWO[tool])
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_one_wrong_id_does_not_hold_the_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    app = apps[KIND[tool]]
+    await then_the_other_runs(rig, tool, app, wrong_second(app, tool))
+
+
+async def test_a_special_does_not_hold_the_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    app = apps["sonarr"]
+    next(e for e in app.lists[8] if e["id"] == 112)["seasonNumber"] = 0
+    told = await then_the_other_runs(rig, EPISODES, app, TWO[EPISODES])
+    assert "special" in told
+
+
+async def test_two_that_would_read_alike_do_not_hold_each_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    apps["radarr"].items[7]["title"] = "203.0.113.5 the made-up film"
+    apps["radarr"].items[8]["title"] = "203.0.113.6 the made-up film"
+    told = await then_the_other_runs(rig, MOVIES, apps["radarr"], TWO[MOVIES])
+    assert "cannot be shown to a person clearly" in told
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_several_that_the_app_cannot_be_read_for_do_not_go_one_by_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    app = apps[KIND[tool]]
+
+    async def down(_: SearchArr, request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503)
+
     async with served(rig) as (client, _, _):
-        first = await client.call_tool(tool, dict(TWO[tool]))
-        assert "already in" in said(first)
+        with monkeypatch.context() as patched:
+            patched.setattr(type(app), "__call__", down)
+            first = await client.call_tool(tool, dict(TWO[tool]))
+        assert first.is_error, said(first)
         assert said(first).endswith(ONE_AT_A_TIME)
-        second = await client.call_tool(tool, alone(tool, 0))
+        second = await client.call_tool(tool, alone(tool))
         assert TOGETHER in said(second), said(second)
+    assert app.posted() == []
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_several_from_a_client_that_cannot_be_asked_do_not_go_one_by_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    await refused_then_alone(rig, tool, apps[KIND[tool]], can_ask=False)
+
+
+@pytest.mark.parametrize("tool", SEARCHES)
+async def test_an_item_refusal_leaves_an_earlier_hold_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch, owner="model")
+    app = apps[KIND[tool]]
+    async with served(rig) as (client, _, s):
+        with monkeypatch.context() as patched:
+            patched.setattr(s.harness.limits, "preview", lambda _: Refusal(Limit.PREVIEWS, 60.0))
+            await client.call_tool(tool, dict(TWO[tool]))
+        queued_second(app, tool)
+        await client.call_tool(tool, dict(TWO[tool]))
+        one = await client.call_tool(tool, alone(tool))
+        assert TOGETHER in said(one), said(one)
     assert app.posted() == []
 
 
@@ -1467,7 +1563,7 @@ async def test_several_refused_while_one_of_them_is_on_its_way_stop_it(
         real = s.harness.limits.check
 
         def beside(subject: Any) -> Any:
-            # What a call of several would record between this one's preview and its send.
+            # What a call of several holds, between this one's preview and its send.
             s.harness.limits.together(subject)
             return real(subject)
 

@@ -220,14 +220,24 @@ class Harness:
             return await self.confirms.answer(call)
         if call.answers:
             return await self.person.resume(call)
+        try:
+            found = await self._previewed(call)
+            # Refused, and not about an item: its items are not to be sent one by one either.
+            several = call.together is not None and found.outcome != "ok"
+        finally:
+            # However the call ends, a cancel too.
+            self.previews.end_together(call, held=True)
+        if several and ONE_AT_A_TIME not in found.text:
+            return replace(found, text=f"{found.text} {ONE_AT_A_TIME}")
+        return found
+
+    async def _previewed(self, call: Call) -> Reply:
+        """The answer to a call that has no code and brings no answer to a question."""
         found = await self.previews.answer(call)
         if isinstance(found, ToSend):  # before ToAsk, which it is a kind of
             return await self.confirms.at_once(call, found)
         if isinstance(found, ToAsk):
-            found = await self.person.answer(call, found)
-        # Refused for whatever reason: its items are not to be sent one by one either.
-        if call.several and found.outcome != "ok" and ONE_AT_A_TIME not in found.text:
-            return replace(found, text=f"{found.text} {ONE_AT_A_TIME}")
+            return await self.person.answer(call, found)
         return found
 
     # --- changes being made --------------------------------------------------------------------

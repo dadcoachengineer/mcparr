@@ -13,6 +13,7 @@ from typing import Any, Final, Literal, Self
 
 import anyio
 from pydantic import Field
+from pydantic.json_schema import SkipJsonSchema
 
 from mcparr import __version__, reasons
 from mcparr.config import Instance, Tools
@@ -81,18 +82,18 @@ CALL_TRANSPORT: Final[ContextVar[Literal["http", "stdio"] | None]] = ContextVar(
     "mcparr_call_transport", default=None
 )
 # Why the caller of a call of ``stack_health`` is not offered a change tool for some or all of the
-# changes that are switched on (#680): its token's level, that its level allows no search or
-# approval, the default token, or stdio. The service sets it for each call; None where there is
-# nothing to say.
-type ChangesWithheld = Literal["token_level", "search_level", "default_token", "stdio"]
-CALL_CHANGES: Final[ContextVar[ChangesWithheld | None]] = ContextVar(
+# changes that are switched on (#680): its token's level, the default token, or stdio, and whether
+# what the level does not allow is a search or an approval, which is said in its own words. The
+# service sets it for each call; None where there is nothing to say.
+type ChangesWithheld = Literal["token_level", "default_token", "stdio"]
+CALL_CHANGES: Final[ContextVar[tuple[ChangesWithheld, bool] | None]] = ContextVar(
     "mcparr_call_changes", default=None
 )
+_SEARCH_WITHHELD: Final = "Searching or approving needs a token at Read, write and search."
 _WITHHELD: Final[Mapping[ChangesWithheld, str]] = {
     "token_level": "Changes are switched on, but this token's level allows none of them, so no "
     "tool for making changes is offered. To use one, set the token's Level under Settings, "
     "Access in MCParr, then reconnect.",
-    "search_level": "Searching or approving needs a token at Read, write and search.",
     "default_token": "Changes are switched on, but this token always stays read-only, so no tool "
     "for making changes is offered. To make changes, connect with another token and set its "
     "Level under Settings, Access in MCParr.",
@@ -204,16 +205,16 @@ class StackHealth(ToolOutput):
         "counted. Counted over every instance, also when the call asked for one",
     )
     # Spelled out, so that the schema holds the values in place, as for ``transport``.
-    changes_withheld: Literal["token_level", "search_level", "default_token", "stdio"] | None = (
-        Field(
-            default=None,
-            exclude_if=lambda value: value is None,
-            description="Set when this caller is offered no tool for any change switched on, or "
-            "none for a search or approval that is on: token_level (the token's level allows "
-            "none), search_level (it allows no search or approval), default_token (that token "
-            "always stays read-only) or stdio (no change is made over stdio)",
-        )
+    changes_withheld: Literal["token_level", "default_token", "stdio"] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Set when this caller is offered no tool for any change switched on, or none "
+        "for a search or approval that is on: token_level (the token's level allows none, or no "
+        "search or approval), default_token (that token always stays read-only) or stdio (no "
+        "change is made over stdio)",
     )
+    # Which of the two notes on ``token_level`` applies: not a field of the answer.
+    searches_withheld: SkipJsonSchema[bool] = Field(default=False, exclude=True)
     instances: list[InstanceHealth]
     messages: list[Message]
     only: str | None = Field(
@@ -304,7 +305,8 @@ class StackHealth(ToolOutput):
                 f"switched off in the settings, so {they} not offered."
             )
         if self.changes_withheld is not None:
-            said.append(_WITHHELD[self.changes_withheld])
+            searches = self.searches_withheld
+            said.append(_SEARCH_WITHHELD if searches else _WITHHELD[self.changes_withheld])
         return said
 
     def text(self) -> str:
@@ -961,12 +963,14 @@ def stack_health_tool(sources: StackSources) -> ToolSpec:
             for spec in kind.tools
             if not allowed.is_enabled(spec.name)
         )
+        withheld, searches = CALL_CHANGES.get() or (None, False)
         return StackHealth(
             mcparr_version=__version__,
             installed_version=installed,
             transport=CALL_TRANSPORT.get(),
             tools_switched_off=switched_off,
-            changes_withheld=CALL_CHANGES.get(),
+            changes_withheld=withheld,
+            searches_withheld=searches,
             instances=[r for r in named if r is not None],
             messages=messages,
             only=only,

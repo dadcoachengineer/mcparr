@@ -189,14 +189,14 @@ _UNCLEAR: Final = ("(no size, date or flag)", "(no size, date, flag, status or e
 # ``stack_health`` says why a caller is offered no change tool (#680).
 _SWITCHED_OFF: Final = '"title":"Tools Switched Off","type":"integer"},'
 _WITHHELD: Final = (
-    '"changes_withheld":{"anyOf":[{"enum":["token_level","search_level","default_token","stdio"],'
+    '"changes_withheld":{"anyOf":[{"enum":["token_level","default_token","stdio"],'
     '"type":"string"},{"type":"null"}],"default":null,"description":"Set when this caller is '
     "offered no tool for any change switched on, or none for a search or approval that is on: "
-    "token_level (the token's level allows none), search_level (it allows no search or "
-    "approval), default_token (that token always stays read-only) or stdio (no change is made "
-    'over stdio)","title":"Changes Withheld"},'
+    "token_level (the token's level allows none, or no search or approval), default_token (that "
+    'token always stays read-only) or stdio (no change is made over stdio)","title":"Changes '
+    'Withheld"},'
 )
-# As 0.9.0 sent it: no ``search_level``, which came with the searches.
+# As 0.9.0 sent it, before the searches: the same values, said otherwise.
 _WITHHELD_0_9_0: Final = (
     '"changes_withheld":{"anyOf":[{"enum":["token_level","default_token","stdio"],'
     '"type":"string"},{"type":"null"}],"default":null,"description":"Set when changes are '
@@ -219,7 +219,8 @@ def as_now(text: str) -> str:
     and ``sonarr_series`` got three filters and a field (#646), and the library lists' note on
     what could not be answered names two more, and ``stack_health`` got ``changes_withheld`` (#680)
     and says that ``not_shown_well`` names disabled instances too (#696).
-    From 0.9.0, which has all of that but the last, ``changes_withheld`` got ``search_level``.
+    From 0.9.0, which has all of that but the last, the description of ``changes_withheld`` says
+    of searches too.
     Nothing else of the list may differ."""
     if _WITHHELD_0_9_0 in text:
         return text.replace(_WITHHELD_0_9_0, _WITHHELD).replace(*_WELL)

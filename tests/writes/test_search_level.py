@@ -161,9 +161,15 @@ async def health(server: Server, who: str) -> dict[str, Any]:
 
 
 def withheld(result: dict[str, Any]) -> str | None:
+    """``changes_withheld``, or "search" where it is ``token_level`` and the note is the one on
+    searches and approvals."""
     why: str | None = result["structuredContent"].get("changes_withheld")
-    assert (TOO_LOW in result["content"][0]["text"]) == (why == "search_level")
-    assert (TOO_LOW in result["structuredContent"].get("notes", [])) == (why == "search_level")
+    said = TOO_LOW in result["content"][0]["text"]
+    assert (TOO_LOW in result["structuredContent"].get("notes", [])) == said
+    assert "searches_withheld" not in result["structuredContent"]
+    if said:
+        assert why == "token_level"
+        return "search"
     return why
 
 
@@ -171,12 +177,12 @@ def withheld(result: dict[str, Any]) -> str | None:
     ("on", "who", "why"),
     [
         ((LOCAL, SEARCH), "read", "token_level"),
-        ((LOCAL, SEARCH), "local", "search_level"),
-        ((LOCAL, SEARCH), "external", "search_level"),
+        ((LOCAL, SEARCH), "local", "search"),
+        ((LOCAL, SEARCH), "external", "search"),
         ((LOCAL, SEARCH), "indexer", None),
         ((LOCAL, SEARCH), "destructive", None),
-        ((SEARCH,), "read", "search_level"),
-        ((SEARCH,), "local", "search_level"),
+        ((SEARCH,), "read", "search"),
+        ((SEARCH,), "local", "search"),
         ((SEARCH,), "indexer", None),
         ((LOCAL,), "read", "token_level"),
         ((LOCAL,), "local", None),
@@ -194,7 +200,7 @@ async def test_stack_health_says_where_a_search_needs_a_higher_level(
         ((LOCAL, SEARCH), Tier.READ, "default_token"),
         ((SEARCH,), Tier.READ, "default_token"),
         # A level written by hand, which the interface does not give it.
-        ((LOCAL, SEARCH), Tier.LOCAL, "search_level"),
+        ((LOCAL, SEARCH), Tier.LOCAL, "search"),
     ],
 )
 async def test_the_default_token_and_a_search(
@@ -219,7 +225,7 @@ async def test_a_caller_is_told_nothing_of_another_token(tmp_path: Path, actions
             set_token_tier(tmp_path, "indexer", Tier.READ)
             set_token_tier(tmp_path, "destructive", Tier.READ)
     assert said[0] == said[1]
-    assert said[0][0] == "search_level"
+    assert said[0][0] == "search"
 
 
 # --- the Changes page ------------------------------------------------------------------------

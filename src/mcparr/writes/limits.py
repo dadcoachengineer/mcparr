@@ -447,6 +447,15 @@ def _free_in(ages: list[float], cap: int, window: float) -> float | None:
     return window - sorted(ages)[cap - 1]
 
 
+class _Coming(NamedTuple):
+    """What a call of several holds while it goes on: see :meth:`Limits.together`."""
+
+    cls: str
+    token_id: str
+    asked: tuple[str, ...]
+    why: str
+
+
 class _Unknown(Exception):
     """The rows that count cannot be told."""
 
@@ -538,6 +547,8 @@ class Limits:
         # What a change held that needed a person where its client could not be asked, which has
         # no row: by class, token and reference, when and why.
         self._held: dict[tuple[str, str, str], tuple[float, str]] = {}
+        # What the calls of several that are going on hold, by the mark each was given.
+        self._coming: dict[object, _Coming] = {}
         # The newest row read, by id and mac, and the restores seen acknowledged.
         self._top: tuple[int, str] | None = None
         self._restores: set[str] = set()
@@ -626,21 +637,44 @@ class Limits:
         as long as after a question, so that the things of one call are not sent one by one at
         once. It stops nothing else: no question, and no change that a person or a code confirms.
         A call that is refused again while it lasts does not make it last longer."""
-        self._hold(subject, subject.references, why="nobody could be asked about it")
+        self._hold(
+            subject.action_class.value,
+            subject.token_id,
+            subject.references,
+            why="nobody could be asked about it",
+        )
 
-    def together(self, subject: Subject) -> None:
-        """A call named several items, and the owner lets its action run without a question:
-        each of :attr:`Subject.asked` waits as after :meth:`unasked`, however the call ends.
-        It is kept from the arguments, before a plan, so that no refusal comes before it."""
-        self._hold(subject, subject.asked, why="it was asked for together with others")
+    def together(self, subject: Subject) -> object:
+        """A call names several items of an action that the owner lets run without a question:
+        from now, before anything can refuse it, none of :attr:`Subject.asked` is sent without
+        one. The mark that comes back is for :meth:`together_over`."""
+        mark = object()
+        coming = _Coming(
+            cls=subject.action_class.value,
+            token_id=subject.token_id,
+            asked=subject.asked,
+            why="it was asked for together with others",
+        )
+        with self._memory:
+            self._coming[mark] = coming
+        return mark
 
-    def _hold(self, subject: Subject, references: Collection[str], *, why: str) -> None:
+    def together_over(self, mark: object, *, held: bool) -> None:
+        """The call that :meth:`together` gave ``mark`` is over. With ``held`` its items wait as
+        after :meth:`unasked`; without, which is for a refusal about an item itself, the others
+        are as free as they were."""
+        with self._memory:
+            coming = self._coming.pop(mark, None)
+        if coming is not None and held:
+            self._hold(coming.cls, coming.token_id, coming.asked, why=coming.why)
+
+    def _hold(self, cls: str, token_id: str, references: Collection[str], *, why: str) -> None:
         window = _cooldown_hold(self._read_settings()) or DAY
         now = self._monotonic()
         with self._memory:
             self._held = {key: one for key, one in self._held.items() if now - one[0] < DAY}
             for reference in references:
-                key = (subject.action_class.value, subject.token_id, reference)
+                key = (cls, token_id, reference)
                 found = self._held.get(key)
                 if found is None or now - found[0] >= window:
                     self._held[key] = (now, why)
@@ -975,6 +1009,12 @@ class Limits:
         now = self._monotonic()
         with self._memory:
             held = list(self._held.items())
+            # One that is going on counts in full.
+            held += [
+                ((one.cls, one.token_id, reference), (now, one.why))
+                for one in self._coming.values()
+                for reference in one.asked
+            ]
         return [
             (now - at, token_id, why)
             for (cls, token_id, reference), (at, why) in held

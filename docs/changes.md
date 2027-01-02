@@ -258,8 +258,11 @@ More than one item still asks you, and so does every search where the hourly lim
 between repeats is off or can't be read. The limit counts calls: an assistant that sends four calls
 of one item is not asked.
 
-A call for several items that sends nothing, whatever the reason, also keeps each of them from being
-searched for without a question for as long as the wait between repeats. A dry run does not.
+A call for several items that is refused for something other than one of the items, such as a
+limit, a program that can't show the question, a question still waiting or an app that can't be
+read, also keeps each of them from being searched for without a question for as long as the wait
+between repeats. Where one item is the reason, such as one already in the queue, a special or a
+wrong id, the others can be searched for at once. A dry run keeps nothing back.
 An assistant that was connected before you chose **No one** may still hold the old tool description
 and expect a question: its next call for one item runs at once. MCParr tells it that the tools
 changed; reconnect it if it does not read them again.
