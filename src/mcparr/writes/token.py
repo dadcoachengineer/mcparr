@@ -202,6 +202,7 @@ def _plan_bytes(plan: Plan) -> bytes:
             "reasons": sorted(reason.name for reason in plan.person_reasons),
             "privacy": None if plan.privacy is None else plan.privacy.name,
             "items": plan.items,
+            "parts": plan.parts,
         }
     )
 

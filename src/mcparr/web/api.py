@@ -1691,6 +1691,8 @@ async def _journal(request: Request, state: WebState) -> Response:
                     "title": action.title,
                     "app": masking_page.title_of(action.service),
                     "class": action.cls.value,
+                    # Who confirms it is then said as "No one", not as the assistant.
+                    "at_once": action.at_once,
                 }
                 for name, action in state.actions.items()
             },

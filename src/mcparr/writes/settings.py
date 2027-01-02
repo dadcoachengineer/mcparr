@@ -5,7 +5,8 @@ and fails to the strict side: a value that cannot be read, or a key this build d
 never switches anything on, and is named in :attr:`WriteSettings.problems`. Where it restricts
 (who confirms, protected tags, containers that may be restarted) the stricter choice is taken
 instead. The one setting that loosens is ``model`` under ``confirmers``, and only for an action
-whose spec lets the owner delegate it.
+whose spec lets the owner delegate it. For an action marked ``at_once`` it means that nobody is
+asked, which the limits can still take back (:func:`~mcparr.writes.limits.held_back`).
 
 An action is on for an instance only if every one of these says so: ``writes.enabled``, the
 instance's switch for the action's class, and the instance's switch for the action by its own
@@ -41,7 +42,7 @@ from mcparr.config import Instance, is_name, proxy_hosts
 from mcparr.safety.masker import ignorable
 from mcparr.writes.classes import PERSON_EFFECTS, ActionClass, Confirmer
 from mcparr.writes.journal import MAX_RETENTION_DAYS, MIN_RETENTION_DAYS, RETENTION_DAYS
-from mcparr.writes.spec import ActionSpec, Plan, PlanRefused, person_reasons
+from mcparr.writes.spec import ActionSpec, Plan, PlanRefused, person_effects, person_reasons
 
 # The person settings and a preview's life. writes/elicit.py and writes/token.py hold the same
 # bounds and refuse a value outside them, so only a value inside them is handed on.
@@ -317,7 +318,7 @@ class WriteSettings:
         change of the action that gives no reason."""
         if plan is not None and person_reasons(action, plan):
             return Confirmer.PERSON
-        if action.effects & PERSON_EFFECTS or self.all_person or action.name in self.person_actions:
+        if person_effects(action) or self.all_person or action.name in self.person_actions:
             return Confirmer.PERSON
         if action.owner_may_delegate and action.name in self.model_actions:
             return Confirmer.MODEL

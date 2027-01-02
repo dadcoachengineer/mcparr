@@ -267,7 +267,12 @@ async def test_the_page_gets_each_changes_title_and_each_instances_name(
     actions = site.state.actions
     assert actions
     assert answer["actions"] == {
-        name: {"title": one.title, "app": one.service.upper(), "class": one.cls.value}
+        name: {
+            "title": one.title,
+            "app": one.service.upper(),
+            "class": one.cls.value,
+            "at_once": False,
+        }
         for name, one in actions.items()
     }
     assert answer["names"] == {

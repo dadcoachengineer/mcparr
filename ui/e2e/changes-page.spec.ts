@@ -73,6 +73,7 @@ function instanceWith(cls: boolean, own: Two, other: boolean): ChangeInstance {
     class: kind,
     asks_a_person: true,
     asks_anyway: null,
+    at_once: false,
     on,
     in_force: false,
   });

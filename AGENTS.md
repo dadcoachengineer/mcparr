@@ -8,7 +8,12 @@ rather than repeating it.
 
 - **No requests to private trackers or indexers.** Never send a request to a tracker or an indexer, directly
   or by making another app do it: no indexer search or test in Prowlarr, no filter or indexer test in
-  autobrr, no search command in Sonarr or Radarr. This is why PRD rule R1 exists.
+  autobrr, no search command in Sonarr or Radarr. This is why PRD rule R1 exists. One exception: on the
+  project's test server, a search in Sonarr, Radarr or Lidarr may be run once that app has been read to
+  have 0 indexers and 0 import lists. Never on any other installation.
+- **Confirmation.** A deletion or a change of more than one item is confirmed by a person. Only an action
+  marked `at_once` may run without a question; adding one is a PRD change. Words to the assistant must
+  never lead to two confirmations of one change.
 - **Fixtures only.** Build and test against hand-built or recorded fixtures. No test, script or CI job
   calls a live service.
 - **Torrents.** Never remove, change or mark as failed any torrent or download, anywhere.

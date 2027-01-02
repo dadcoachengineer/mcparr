@@ -443,7 +443,7 @@ DECLINE_REQUEST: Final = ActionSpec(
         "Declines one pending request in Seerr, Overseerr or Jellyseerr. The person who asked "
         "and Seerr's notification channels can be told, without a reason. MCParr can't undo it, "
         "and a watchlist may request the title again. The preview has no title: get it from "
-        "seerr_requests where it has one, and tell the user first. Seerr refuses this with CSRF "
+        "seerr_requests where it has one, and name it in your reply. Seerr refuses this with CSRF "
         "protection on."
     ),
     service=KIND,

@@ -1,6 +1,11 @@
 """What a call with a preview's code does: the change that was previewed is sent once, and what
 came of it is recorded and answered.
 
+A change that the owner lets run without a question (:meth:`Confirms.at_once`) takes the very
+same steps in the call that previewed it: the preview is kept and its code taken by MCParr itself,
+so the gate, the fresh plan, the limits, the row, the one send and the read back are the same
+ones. Its row says that nobody was asked.
+
 In order: the arguments are typed and the preview of this very call is looked up. A code that was
 used gets the answer its first call got, and nothing else runs: the gate is not asked, so that
 answer is given while the action is switched off or MCParr is stopping. Otherwise this call holds
@@ -70,18 +75,20 @@ from mcparr.writes.preview import (
     Previews,
     Reply,
     Stop,
+    ToSend,
     Unmade,
     authorization_of,
     declared_now,
-    may_delegate,
     plan_words,
     refusal_words,
     row_words,
+    way_out,
 )
 from mcparr.writes.settings import NOT_SENT_AT_LIMIT, WriteSettings
 from mcparr.writes.spec import (
     ApplyResult,
     Change,
+    ExpectedRequest,
     Outcome,
     OwnerSetting,
     Plan,
@@ -113,6 +120,10 @@ _log = logging.getLogger("mcparr.writes.confirm")
 # How long the action may take once its change is recorded: the send and the read back.
 APPLY_SECONDS: Final = 60.0
 CONFIRMED_BY: Final = "model-token"
+# What the row says where a person answered the question (writes/person.py).
+BY_A_PERSON: Final = "person-elicitation"
+# And where nobody was asked and nobody sent a code: the owner lets the action run.
+BY_NOBODY: Final = "not-asked"
 # How long the look before the send waits for the journal's lock. It is on the event loop, and a
 # call that another process's lock holds up has waited for it already. Rows get the full wait.
 LOCK_LOOK_SECONDS: Final = 0.5
@@ -157,6 +168,19 @@ LOOK_IF_ANSWERED: Final = (
 )
 PERSON_SENT_BEFORE: Final = f"This call sent nothing. {LOOK_IF_ANSWERED}"
 ANSWER_ENDED: Final = f"This question has ended; call again. {PERSON_SENT_BEFORE}"
+# Every end of a change that goes without a question has words of its own: nobody holds a code
+# or saw a preview, and the same call again is a new one.
+UNASKED_CHANGED: Final = f"The target changed while MCParr read it. {NOTHING}"
+NOW_ASK: Final = "Now a person has to confirm this."
+_CALL_AND_ASK: Final = "Call again and MCParr asks."
+TOOK_TOO_LONG: Final = f"This call took too long; call again. {NOTHING}"
+UNASKED_BUSY: Final = f"MCParr is busy; call again. {NOTHING}"
+UNASKED_UNSENDABLE: Final = f"This change cannot be sent safely. {NOTHING}"
+NOT_ONE: Final = f"This change holds more than one item, so it is not sent unasked. {NOTHING}"
+QUESTION_OPEN: Final = f"A question about this is still open: answer that one. {NOTHING}"
+UNASKED_UNCERTAIN: Final = (
+    "The change may have been made. Look in {app} and in the journal before doing anything else."
+)
 UNCERTAIN: Final = (
     "The change may have been made. Ask again with the same code, or look in the journal."
 )
@@ -383,10 +407,51 @@ class Confirms:
                 text = f"internal error. {MAY_HAVE_SENT_BEFORE}"
             return Reply("error", reasons.INTERNAL, text)
 
+    async def at_once(self, call: Call, ready: ToSend) -> Reply:
+        """Send a change that the owner lets run without a question. It raises only where the
+        call is cancelled."""
+        call.at_once = True
+        try:
+            with anyio.move_on_after(self.prepare_seconds) as patience:
+                return await self._unasked(call, ready, patience)
+            return Reply("error", reasons.TIMED_OUT, UNASKED_BUSY)
+        except Stop as stop:
+            return stop.reply
+        except Exception as error:  # noqa: BLE001 - no exception text reaches a client or the log
+            _log.error(
+                "%s: a change without a question failed (%s at %s)",
+                call.action.name,
+                type(error).__name__,
+                where(error),
+            )
+            text = INTERNAL
+            if call.may_have_sent():
+                text = UNASKED_UNCERTAIN.format(app=call.action.app)
+            return Reply("error", reasons.INTERNAL, text)
+
+    async def _unasked(self, call: Call, ready: ToSend, patience: anyio.CancelScope) -> Reply:
+        """Keep the preview of ``ready`` and take its turn at once, as a call with its code
+        would: nobody is given the code."""
+        arguments = ready.arguments
+        async with self._previews.recording(call, ready.gate, arguments):
+            issued, binding, kept = self._previews.issue(
+                call, ready.gate, arguments, ready.plan, Confirmer.MODEL
+            )
+        async with self._store.confirming(issued.token, binding) as turn:
+            assert isinstance(turn, Turn)  # noqa: S101 - a new code has no earlier answer
+            call.in_turn = True
+            return await self._turn(
+                call, arguments, binding, turn, patience, kept=kept, confirmed_by=BY_NOBODY
+            )
+
     def cut_off(self, call: Call, *, stopping: bool) -> Reply:
         """The answer to a call whose deadline or a stop cancelled it."""
         cause = STOPPING if stopping else "timed out"
-        if call.may_have_sent():
+        if call.at_once:
+            said = NOTHING
+            if call.may_have_sent():
+                said = UNASKED_UNCERTAIN.format(app=call.action.app)
+        elif call.may_have_sent():
             said = UNCERTAIN
             if call.person:
                 said = PERSON_UNCERTAIN.format(app=call.action.app)
@@ -522,13 +587,31 @@ class Confirms:
         binding: Binding,
         turn: Turn,
         patience: anyio.CancelScope,
+        *,
+        kept: Kept | None = None,
+        confirmed_by: str = CONFIRMED_BY,
     ) -> Reply:
-        """The call that holds the preview. It sent nothing yet, and no earlier one did."""
+        """The call that holds the preview. It sent nothing yet, and no earlier one did.
+        ``kept`` is given by a call that made the preview itself."""
         started = time.monotonic()
         gate = await self._first_gate(call, arguments, binding, turn)
         # From here a refusal uses the code up.
         async with self.recording_cut_off(call, gate, turn):
-            return await self._used_up(call, arguments, binding, gate, turn, started, patience)
+            if kept is None:
+                kept = self._previews.kept.get(turn.preview_id)
+            kept = await self.checked(call, arguments, gate, turn, kept, person=False)
+            return await self.send_previewed(
+                call,
+                arguments,
+                binding,
+                gate,
+                turn,
+                kept,
+                started,
+                patience,
+                confirmed_by=confirmed_by,
+                latency_ms=None,
+            )
 
     @asynccontextmanager
     async def recording_cut_off(self, call: Call, gate: Gate, turn: Turn) -> AsyncIterator[None]:
@@ -553,31 +636,6 @@ class Confirms:
                         attempt=turn.preview_id,
                     )
             raise
-
-    async def _used_up(
-        self,
-        call: Call,
-        arguments: ToolInput,
-        binding: Binding,
-        gate: Gate,
-        turn: Turn,
-        started: float,
-        patience: anyio.CancelScope,
-    ) -> Reply:
-        kept = self._previews.kept.get(turn.preview_id)
-        kept = await self.checked(call, arguments, gate, turn, kept, person=False)
-        return await self.send_previewed(
-            call,
-            arguments,
-            binding,
-            gate,
-            turn,
-            kept,
-            started,
-            patience,
-            confirmed_by=CONFIRMED_BY,
-            latency_ms=None,
-        )
 
     async def checked(
         self,
@@ -604,17 +662,21 @@ class Confirms:
             )
         await self._guard(call, gate, arguments, turn)
         if kept is None or _expired(gate, kept, person=person):
-            await self._end(call, gate, turn, QUESTION_ENDED if person else ENDED)
+            ended = TOOK_TOO_LONG if call.at_once else ENDED
+            await self._end(call, gate, turn, QUESTION_ENDED if person else ended)
         confirmer = self._previews.confirmer_of(call.action, gate.runtime, plan=turn.plan)
         if not person and (turn.needs_person or confirmer is Confirmer.PERSON):
             why = self._previews.why_not_asked(call, gate)
             said = NOW_A_PERSON
             if why is not None:
-                why = with_way_out(why, may_delegate(call.action, turn.plan))
+                why = with_way_out(why, way_out(call.action, turn.plan, gate.runtime.writes))
                 said = f"{_CODE_IS_OVER} {why} {NOTHING}"
+            if call.at_once:
+                if why is not None:
+                    self._limits.unasked(self._subject(call, gate, turn, turn.plan))
+                said = f"{NOW_ASK} {why or _CALL_AND_ASK} {NOTHING}"
             await self._end(call, gate, turn, said)
-        identity = turn.plan.target.identity
-        subject = self._subject(call, gate, turn, identity)
+        subject = self._subject(call, gate, turn, turn.plan)
         refusal = await self._thread(self._limits.confirm, subject)
         if refusal is not None:
             self.tell_owner(refusal)
@@ -765,6 +827,10 @@ class Confirms:
         if needs and not turn.needs_person:
             why = self._previews.why_not_asked(call, gate)
             said = [*reason_sentences(needs), _CODE_IS_NOT_ENOUGH, why or _ASK_AGAIN, NOTHING]
+            if call.at_once:
+                if why is not None:
+                    self._limits.unasked(self._subject(call, gate, turn, fresh))
+                said = [*reason_sentences(needs), why or _CALL_AND_ASK, NOTHING]
             await self._end(
                 call, gate, turn, " ".join(said), plan=turn.plan, confirmed_by=confirmed_by
             )
@@ -773,9 +839,8 @@ class Confirms:
         except PreviewError:
             same = False
         if not same:
-            await self._end(
-                call, gate, turn, TARGET_CHANGED, plan=turn.plan, confirmed_by=confirmed_by
-            )
+            changed = UNASKED_CHANGED if call.at_once else TARGET_CHANGED
+            await self._end(call, gate, turn, changed, plan=turn.plan, confirmed_by=confirmed_by)
         change = _Change(call, gate, turn, fresh, kept, started, confirmed_by, latency_ms)
         try:
             expected, writes, read = await self._previews.request_of(call, gate, fresh)
@@ -783,6 +848,8 @@ class Confirms:
             await self._end(call, gate, turn, str(found))
         except Stop as stop:
             await self._end(call, gate, turn, stop.reply.text, outcome="error")
+        if call.at_once and not _one_item(expected):
+            await self._end(call, gate, turn, NOT_ONE, plan=fresh, confirmed_by=confirmed_by)
         look = _Look(lambda: self._why_not(change))
         try:
             client = self._client(gate, writes, expected, read, look)
@@ -792,7 +859,8 @@ class Confirms:
                 call.action.name,
                 type(error).__name__,
             )
-            await self._end(call, gate, turn, UNSENDABLE, outcome="error")
+            unsendable = UNASKED_UNSENDABLE if call.at_once else UNSENDABLE
+            await self._end(call, gate, turn, unsendable, outcome="error")
         call.may_have_sent = lambda: client.state not in (SendState.UNUSED, SendState.NOT_SENT)
         try:
             return await self._send(change, client, look, patience)
@@ -865,10 +933,12 @@ class Confirms:
         if tier is not gate.tier:
             return "this caller's level changed, so preview again"
         # It may have run out while the call waited for its turn.
-        person = change.confirmed_by != CONFIRMED_BY
+        person = change.confirmed_by == BY_A_PERSON
         if _expired(gate, change.kept, person=person):
             if person:
                 return "this question has ended, so call again"
+            if change.call.at_once:
+                return "this call took too long, so call again"
             return "this preview ended, so preview again"
         if not self._lease.held:
             return "this server no longer holds the write lease"
@@ -896,8 +966,7 @@ class Confirms:
     ) -> Reply:
         """Record the change as ``sending``, run the action, and record how it ended."""
         call, gate, turn = change.call, change.gate, change.turn
-        identity = change.plan.target.identity
-        check = self._limits.check(self._subject(call, gate, turn, identity))
+        check = self._limits.check(self._subject(call, gate, turn, change.plan))
         latency_ms = change.latency_ms
         if latency_ms is None:
             latency_ms = round((time.monotonic() - change.started) * 1000)
@@ -1000,7 +1069,7 @@ class Confirms:
         refusal = check.refusal
         if refusal is not None:
             self.tell_owner(refusal)
-            text = refusal.message
+            text = QUESTION_OPEN if refusal.own_question else refusal.message
         else:
             text = f"{why[:1].upper()}{why[1:].rstrip('.')}. {NOTHING}"
         reply = Reply("refused", reasons.REFUSED, text)
@@ -1201,7 +1270,7 @@ class Confirms:
             first = f"{first} {note}"
         left = not (ended.detail or "").startswith("not sent")
         # A change that was asked about left only after a Run. A code's change had no question.
-        if left and change.confirmed_by != CONFIRMED_BY:
+        if left and change.confirmed_by == BY_A_PERSON:
             first = f"{first} {ANSWERED_RUN}"
         lines = [first, said.heading, said.target, *said.lines]
         # What the change means holds only where it was read back.
@@ -1214,6 +1283,12 @@ class Confirms:
             if result is not None and left
             else ()
         )
+        # Nobody saw a preview, so the answer says what one would have. Not where the app refused
+        # the change: then nothing follows from it.
+        if change.call.at_once and left and ended.detail != "the app refused the change":
+            plan = change.plan
+            told = (self._previews._words(action, one) for one in plan.unasked_notes)
+            notes = (*told, *notes)
         lines += notes
         if not written:
             lines.append(PENDING)
@@ -1360,15 +1435,8 @@ class Confirms:
             else:
                 self._locks[key] = (lock, users - 1)
 
-    def _subject(self, call: Call, gate: Gate, turn: Turn, identity: str) -> Subject:
-        return Subject(
-            token_id=gate.token_id,
-            tool=call.action.name,
-            instance=gate.instance,
-            action_class=call.action.cls,
-            attempt=turn.preview_id,
-            identity=identity,
-        )
+    def _subject(self, call: Call, gate: Gate, turn: Turn, plan: Plan) -> Subject:
+        return self._previews.subject_of(call, gate, plan, attempt=turn.preview_id)
 
     def tell_owner(self, refusal: Refusal) -> None:
         if not refusal.tell_owner:
@@ -1453,6 +1521,21 @@ def _expired(gate: Gate, kept: Kept, *, person: bool) -> bool:
     if person:
         lifetime = max(lifetime, MIN_PERSON_SECONDS)
     return time.time() - kept.issued > lifetime
+
+
+def _one_item(expected: ExpectedRequest) -> bool:
+    """Whether each list in the request's path, query and body has one entry, which catches a
+    plan that did not say it takes more. It sees lists alone: several things written into one
+    text or number of an app's field it does not see."""
+
+    def one(value: object) -> bool:
+        if isinstance(value, Mapping):
+            return all(one(item) for item in value.values())
+        if isinstance(value, list | tuple):
+            return len(value) == 1 and one(value[0])
+        return True
+
+    return one(expected.path) and one(expected.query) and one(expected.body)
 
 
 def _early(why: str, reason: str = reasons.REFUSED) -> Stop:

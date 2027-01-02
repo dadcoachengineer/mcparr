@@ -105,7 +105,7 @@ test("a token can be made with its level, and read only is the default", async (
     "Can make the changes you've switched on under Changes.",
   );
   await expect(dialog.locator(".warn")).toHaveText(
-    "Keep your assistant asking before it runs a tool. Don't set it to always allow.",
+    "For changes the assistant confirms, keep your program asking before it runs a tool.",
   );
   const name = tokenName("rw");
   await dialog.getByLabel("Name").fill(name);
@@ -185,6 +185,7 @@ const choiceOf = (confirmer: string) => ({
       app: "Sonarr",
       confirmer,
       asks_anyway: null as string | null,
+      at_once: null,
     },
   ],
 });
@@ -249,6 +250,97 @@ test("a saved choice of the assistant stays warned of, and can be taken back", a
   expect(saves.map((save) => save.changes)).toEqual([
     { confirmers: { sonarr_set_monitored: "person" } },
   ]);
+});
+
+// A made-up change that can run without a question. No build has one yet.
+const SEARCH = "Search for an episode";
+const searching = (confirmer: string, line: string, asks = false) => ({
+  ...CHANGES,
+  instances: CHANGES.instances.map((instance) => ({
+    ...instance,
+    actions: instance.actions.map((action) =>
+      action.name === "sonarr_set_monitored"
+        ? { ...action, title: SEARCH, at_once: true }
+        : action,
+    ),
+  })),
+  confirmers: [
+    {
+      ...PERSON.confirmers[0]!,
+      title: SEARCH,
+      confirmer,
+      at_once: { asks, line },
+    },
+  ],
+});
+const LINE = "No question, up to 20 an hour, 100 a day. Asks me for more than one.";
+
+for (const [size, width, height] of [
+  ["wide", 1280, 900],
+  ["phone", 390, 844],
+] as const) {
+  test(`a change that can run unasked offers No one, and says its numbers, ${size}`, async ({
+    page,
+  }) => {
+    const saves = await fakeChanges(page, searching("person", LINE));
+    await page.setViewportSize({ width, height });
+    await logIn(page, "/settings/changes");
+    await openAll(page);
+    const row = app(page, /second copy/);
+    const choice = row.getByRole("combobox", { name: `Who confirms: ${SEARCH} (Sonarr)` });
+    await expect(choice.locator("option")).toHaveText(["Me", "No one"]);
+    await expect(row.locator(".change-notes .warn")).toHaveCount(0);
+    await choice.selectOption("model");
+    await expect(row.locator(".change-notes .warn")).toHaveText(LINE);
+    await expect(row.locator(":scope > summary")).toContainText("runs without asking");
+    await expect(row.locator(":scope > summary")).not.toContainText("assistant confirms");
+    expect(await overflow(page)).toBe(0);
+    const shot = process.env["MCPARR_E2E_SHOTS"];
+    if (shot !== undefined) {
+      await page.screenshot({ path: `${shot}/confirm-${size}.png`, fullPage: true });
+    }
+    await page.getByRole("button", { name: "Save" }).click();
+    expect(saves.map((save) => save.changes)).toEqual([
+      { confirmers: { sonarr_set_monitored: "model" } },
+    ]);
+  });
+}
+
+test("where the limits make it ask, the row says so and claims nothing else", async ({ page }) => {
+  await fakeChanges(page, searching("model", "No hourly limit, so it asks me.", true));
+  await logIn(page, "/settings/changes");
+  await openAll(page);
+  const row = app(page, /second copy/);
+  await expect(row.locator(".change-notes .warn")).toHaveText("No hourly limit, so it asks me.");
+  await expect(row.locator(":scope > summary")).not.toContainText("runs without asking");
+  await expect(row.locator(":scope > summary")).not.toContainText("assistant confirms");
+});
+
+test("the journal says that nobody was asked, and who No one is", async ({ page }) => {
+  const config = ENTRIES[2]!;
+  const plan = "writes.confirmers.sonarr_set_monitored: not set -> model";
+  const saved = { ...config, steps: [{ ...config.steps[0]!, plan }] };
+  const ran = ENTRIES[1]!;
+  const unasked = {
+    ...ran,
+    steps: ran.steps.map((one) => ({ ...one, confirmed_by: "not-asked" })),
+  };
+  await fakeJournal(page, {
+    ...JOURNAL,
+    entries: [saved, unasked],
+    actions: {
+      ...JOURNAL.actions,
+      sonarr_set_monitored: { ...JOURNAL.actions.sonarr_set_monitored, at_once: true },
+    },
+  });
+  await logIn(page, "/journal");
+  const rows = page.locator(".drawer");
+  await rows.first().locator("summary").click();
+  await expect(rows.first().locator(".drawer-body dd > div")).toHaveText([
+    "Who confirms, Monitor or unmonitor a series (Sonarr): Me -> No one",
+  ]);
+  await rows.nth(1).locator("summary").click();
+  await expect(rows.nth(1).getByText("no one: you let it run")).toBeVisible();
 });
 
 // The longest there is: an action whose plan can give every reason.
@@ -1336,7 +1428,7 @@ test("a list that changed while the dialog was open is what the dialog shows", a
   await expect(dialog.getByLabel("Level")).toHaveValue("read");
   await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
   await dialog.getByLabel("Level").selectOption("local");
-  await expect(dialog.locator(".warn")).toContainText("always allow");
+  await expect(dialog.locator(".warn")).toContainText("before it runs a tool");
   // And then it is gone.
   listed = false;
   await dialog.getByRole("button", { name: "Save" }).click();
@@ -1426,7 +1518,7 @@ test("raising a level warns, lowering does not, and default stays read-only", as
 
   await page.getByRole("button", { name: "Edit laptop" }).click();
   await dialog.getByLabel("Level").selectOption("local");
-  await expect(dialog.locator(".warn")).toContainText("always allow");
+  await expect(dialog.locator(".warn")).toContainText("before it runs a tool");
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toBeHidden();
   expect(puts).toEqual([{ tier: "local", revision: "r1" }]);

@@ -19,7 +19,7 @@ from writes.arr_rig import CLIENT_NAME, ArrRig, FakeArr, answer, switches
 from writes.person_rig import Person, serving
 from writes.person_rig import said as person_said
 from writes.preview_rig import code_of, said
-from writes.test_action_arr_whole import CASES, MOVIE, SERIES, Case
+from writes.test_action_arr_whole import CASES, DELEGABLE, MOVIE, SERIES, Case
 
 pytestmark = pytest.mark.anyio
 
@@ -72,8 +72,19 @@ async def confirmed(
     meanwhile: Callable[[FakeArr], object] = lambda app: None,
     arguments: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Preview, ``meanwhile``, then the yes."""
+    """Preview, ``meanwhile``, then the yes: the assistant's, or for a change of several items,
+    which only a person confirms, a person's."""
     arguments = case.arguments if arguments is None else arguments
+    if len(case.items) > 1:
+
+        async def before_the_yes() -> None:
+            meanwhile(rig.apps[case.kind])
+
+        who = Person(meanwhile=before_the_yes)
+        async with serving(rig) as s, s.client(who, name=CLIENT_NAME) as asking:  # type: ignore[arg-type]
+            answered = await asking.call_tool(case.tool, case.arguments)
+        assert len(who.asked) == 1
+        return answered.model_dump(mode="json", by_alias=True, exclude_none=True)
     async with rig.running() as c:
         first = await c.call(arguments, name=case.tool)
         assert not first.get("isError"), said(first)
@@ -835,7 +846,8 @@ async def test_a_list_of_labels_that_is_not_one_to_10_each_once(
 async def test_an_unmonitored_parent_is_said(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, parent: str
 ) -> None:
-    case = BY_TOOL[tool]
+    # One item: a preview of two is a person's.
+    (case,) = [one for one in DELEGABLE if one.tool == tool]
     rig = ArrRig(tmp_path, monkeypatch)
     rig.apps[case.kind].item["monitored"] = False
     found = await preview(rig, tool, case.arguments)
@@ -995,3 +1007,19 @@ async def test_the_allowed_labels_named_are_those_the_app_can_have(
     case = BY_TOOL[f"{kind}_change_tags"]
     text = await refused(rig, case, {**case.arguments, "tags": ["anime"]})
     assert re.findall(r"\.name>>(.*?)<</>>", text) == names, text
+
+
+@pytest.mark.parametrize("case", ITEM_CASES, ids=ids(ITEM_CASES))
+async def test_two_items_ask_a_person_even_where_the_assistant_confirms(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: Case
+) -> None:
+    """A caller that cannot be asked gets no code for two episodes or albums, and one for one."""
+    rig = ArrRig(tmp_path, monkeypatch)
+    found = await preview(rig, case.tool, case.arguments)
+    if len(case.items) > 1:
+        assert found["isError"], said(found)
+        assert "takes more than one item" in said(found)
+        assert "Do not send them one at a time." in said(found)
+    else:
+        assert code_of(found)
+    assert rig.apps[case.kind].writes == []

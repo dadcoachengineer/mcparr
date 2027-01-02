@@ -27,6 +27,7 @@ from mcparr.writes.elicit import (
     ASKING_FAILED,
     BAD_ANSWER,
     CANCELLED,
+    CLOSED,
     DECLINED,
     NEEDS_PERSON,
     NO_CHOICE,
@@ -955,7 +956,7 @@ def test_a_refusal_says_once_that_a_client_may_not_have_asked(message: str) -> N
 
 def test_each_of_the_three_noes_says_which_it_was() -> None:
     then = (
-        "Nothing was sent. Ask the user before you call again. "
+        "Nothing was sent. Call again only if the user asks you to. "
         "A pause may apply; the next call then says so."
     )
     assert f"The question was answered with Do not run. {then}" == NOT_RUN
@@ -1238,3 +1239,8 @@ async def test_a_refused_state_comes_before_the_action(
             result = await c.session.call_tool(ACTION, {}, request_state="made-up")
         assert isinstance(result, types.CallToolResult)
         assert text_of(result) == f"{ACTION}: {NO_FIT}"
+
+
+def test_the_late_answer_says_that_nothing_was_sent_for_it() -> None:
+    """A later call may have sent: the sentence speaks of this question alone."""
+    assert CLOSED.endswith("Nothing was sent for it.")

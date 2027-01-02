@@ -1304,11 +1304,16 @@ function AppRow(props: {
   const on = instance.actions.filter((one) => now[actionKey(instance.name, one.name)] === true);
   // Said wherever the warning stands inside: a choice of the assistant counts while its change is
   // off too.
-  const assistant = instance.actions.some(
+  const without = instance.actions.filter(
     (one) =>
       unasked(settings, one, now) &&
       (on.includes(one) || settings.confirmers.some((choice) => choice.name === one.name)),
   );
+  const choiceOf = (one: ChangeAction) =>
+    settings.confirmers.find((choice) => choice.name === one.name)?.at_once ?? null;
+  const assistant = without.some((one) => choiceOf(one) === null);
+  // Not where the limits make MCParr ask all the same.
+  const noOne = without.some((one) => choiceOf(one)?.asks === false);
   // The unsaved edits that stand in this row.
   const mine = new Set([
     ...instance.actions.flatMap((one) => [
@@ -1345,6 +1350,7 @@ function AppRow(props: {
         <span className="flags">
           {!instance.enabled && <span className="flag">disabled</span>}
           {assistant && <span className="flag">assistant confirms</span>}
+          {noOne && <span className="flag">runs without asking</span>}
           {unsaved > 0 && <span className="pill pill-warning">{unsaved} unsaved</span>}
           <span className="flag flag-moved">changed</span>
           <span className="flag flag-warning">warning</span>
@@ -1506,7 +1512,11 @@ function ActionRow(props: {
               }}
             >
               <option value="person">Me</option>
-              <option value="model">The assistant</option>
+              {choice.at_once ? (
+                <option value="model">No one</option>
+              ) : (
+                <option value="model">The assistant</option>
+              )}
             </select>
           </label>
           {props.choiceUnsaved && <span className="pill pill-warning">unsaved</span>}
@@ -1526,7 +1536,8 @@ function ActionRow(props: {
           {turnedOn && <p className="warn">{action.sentence}</p>}
         </div>
         <div id={about} aria-live="polite">
-          {warns && (
+          {warns && choice?.at_once && <p className="warn confirms">{choice.at_once.line}</p>}
+          {warns && !choice?.at_once && (
             <p className="warn confirms">
               MCParr won&apos;t ask you{except === null ? "" : `, except ${except}`}. The assistant
               can do this without showing anybody. Keep your client asking before it runs a tool.

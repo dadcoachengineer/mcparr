@@ -62,6 +62,7 @@ const OUTCOMES: Record<string, string> = {
 
 const CONFIRMED: Record<string, string> = {
   "model-token": "the assistant, with the preview's code",
+  "not-asked": "no one: you let it run",
   "person-elicitation": "a person, asked by the client",
   "person-page": "a person, in this interface",
 };
@@ -248,10 +249,18 @@ function settingLines(plan: string, saved: boolean, said: Said): string[] {
       return ["Allow changes turned off at its time limit"];
     }
     const [words, unset] = settingWords(key, said);
-    const who = CONFIRMER_KEY.test(key);
-    const shown = values.map((value) =>
-      value === "not set" ? (unset ?? value) : who ? (own(WHO, value) ?? value) : value,
-    );
+    const who = CONFIRMER_KEY.exec(key);
+    const atOnce = who !== null && own(said.actions, who[1] ?? "")?.at_once === true;
+    const shown = values.map((value) => {
+      if (value === "not set") {
+        return unset ?? value;
+      }
+      if (who === null) {
+        return value;
+      }
+      // Where the change can run without a question, the stored "model" means nobody.
+      return atOnce && value === "model" ? "No one" : (own(WHO, value) ?? value);
+    });
     return [`${words}: ${shown.join(" -> ")}`];
   });
 }

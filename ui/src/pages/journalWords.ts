@@ -26,6 +26,7 @@ const NOTES: Record<string, string> = {
   "the last question about it ended in a no": "The last question about it ended in a no.",
   "the last question about it was cancelled": "The last question about it was cancelled.",
   "the last question about it was not answered": "The last question about it was not answered.",
+  "a question about it is still open": "A question about it was still open.",
   "the last try was refused": "The last try was refused.",
   // How a question or a change ended.
   "the server stopped": "MCParr stopped.",
@@ -42,6 +43,7 @@ const NOTES: Record<string, string> = {
   "this caller may no longer make this change": "The token may no longer make this change.",
   "this caller's level changed, so preview again": "The token's level changed.",
   "this question has ended, so call again": "The question had run out.",
+  "this call took too long, so call again": "The call took too long.",
   "this preview ended, so preview again": "The preview had run out.",
   "this server no longer holds the write lease": "MCParr no longer held the right to make changes.",
   "the journal takes no change, so preview again": "The journal took no entry.",

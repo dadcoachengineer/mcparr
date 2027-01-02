@@ -48,6 +48,7 @@ from mcparr.writes.classes import Confirmer, Tier
 from mcparr.writes.confirm import (
     ANSWER_ENDED,
     BUSY,
+    BY_A_PERSON,
     FIRST_ANSWERED,
     INTERNAL,
     LEVEL_CHANGED,
@@ -77,7 +78,7 @@ from mcparr.writes.elicit import (
     session_of,
 )
 from mcparr.writes.journal import LOCK_SECONDS, Entry, Journal
-from mcparr.writes.limits import SERVER_STOPPED, Limit, Limits, Reason, Subject
+from mcparr.writes.limits import SERVER_STOPPED, Limit, Limits, Reason
 from mcparr.writes.preview import (
     NOTHING,
     TIME_LIMIT,
@@ -89,8 +90,8 @@ from mcparr.writes.preview import (
     Stop,
     ToAsk,
     declared_now,
-    may_delegate,
     unmade,
+    way_out,
 )
 from mcparr.writes.spec import PLAYING_BEGINS
 from mcparr.writes.token import (
@@ -108,7 +109,7 @@ if TYPE_CHECKING:
 
 _log = logging.getLogger("mcparr.writes.person")
 
-CONFIRMED_BY: Final = "person-elicitation"
+CONFIRMED_BY: Final = BY_A_PERSON
 NOT_ASKED: Final = f"MCParr's journal could not be written, so nobody was asked. {NOTHING}"
 STOPPED: Final = SERVER_STOPPED
 CUT_OFF: Final = "the call was cut off"
@@ -266,7 +267,7 @@ class PersonConfirms:
             elicit_seconds=writes.elicit_seconds,
             min_person_ms=writes.min_person_ms,
             person_clients=writes.person_clients,
-            may_delegate=may_delegate(call.action, ask.plan),
+            way_out=way_out(call.action, ask.plan, writes),
         )
         async with self._previews.recording(call, ask.gate, ask.arguments):
             prompt = self._question(call, ask)
@@ -641,6 +642,8 @@ class PersonConfirms:
                     )
             return Reply("error", reasons.TIMED_OUT, f"{BUSY} {NOTHING}")
         finally:
+            # Only now, so that nothing goes unasked beside a yes that is still being sent.
+            self._limits.question_over(turn.preview_id)
             # Written only where the change's own path left the attempt without an end, as where
             # its row could not be stored.
             self._decide(
@@ -661,14 +664,16 @@ class PersonConfirms:
                 call, Reason.GATE, gate.token_id, gate.tier, plan=ask.plan, attempt=preview_id
             )
             return Veto(TIME_LIMIT, Reason.GATE.value)
-        subject = Subject(
-            token_id=gate.token_id,
-            tool=call.action.name,
-            instance=gate.instance,
-            action_class=call.action.cls,
-            attempt=preview_id,
-            identity=ask.plan.target.identity,
+        # Made first: nothing may fail between the limits' yes and the question's registration.
+        entry = self._confirms.entry(
+            call,
+            gate,
+            plan=ask.plan,
+            state=kept.fingerprint,
+            confirmed_by=None,
+            latency_ms=None,
         )
+        subject = self._previews.subject_of(call, gate, ask.plan, attempt=preview_id)
         refusal = await anyio.to_thread.run_sync(
             self._limits.prompt, subject, limiter=self._confirms.pool
         )
@@ -685,14 +690,6 @@ class PersonConfirms:
                 limit=refusal,
             )
             return Veto(refusal.message, Reason.LIMIT.value)
-        entry = self._confirms.entry(
-            call,
-            gate,
-            plan=ask.plan,
-            state=kept.fingerprint,
-            confirmed_by=None,
-            latency_ms=None,
-        )
         # Open from before the row: a cancel while it is written still ends the question.
         self._open[preview_id] = entry
         self._storing.add(preview_id)
@@ -730,6 +727,7 @@ class PersonConfirms:
         entry = self._open.pop(preview_id, None)
         if entry is None:
             return False
+        self._limits.question_over(preview_id)
         self._decide(
             preview_id,
             event,
