@@ -207,8 +207,8 @@ volume at `/config`.
 
 0.9.0 does not know the searches. If `writes.confirmers` in `config.yaml` has a line for one
 (`sonarr_search_episode`, `radarr_search_movie` or `lidarr_search_album`, with either value),
-**0.9.0 asks a person for every change**, also those you set to **No one**, and its Changes page
-says why. Remove those lines before you go back. Choosing **Me** again on the page does not remove
+**0.9.0 asks a person for every change**, also those you let the assistant confirm, and its
+Changes page says why. Remove those lines before you go back. Choosing **Me** again on the page does not remove
 them. A search you switched on, under `writes.instances`, gives one line on that page and changes
 nothing else.
 
