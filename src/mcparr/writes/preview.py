@@ -86,6 +86,7 @@ from mcparr.writes.guard import (
 from mcparr.writes.journal import HELD_REMOVED, WITHHELD, Code, Entry, Journal
 from mcparr.writes.lease import Lease
 from mcparr.writes.limits import (
+    Limit,
     Limits,
     Reason,
     Refusal,
@@ -239,6 +240,7 @@ ABOUT_ONE_ITEM: Final = frozenset(
         "not_found",
         "not_in_series",
         "not_pending",
+        "same_show",
         "special_episode",
         "target_mismatch",
         "uncertain_type",
@@ -668,6 +670,7 @@ class Previews:
                 sends=len(each_of(call.action, plan)),
                 unasked=at_once and not dry_run,
                 asked=self._asked(call, gate.instance, arguments),
+                **self._apart(call.action, gate.instance, plan),
             ),
             plan=plan,
             state=state,
@@ -900,7 +903,22 @@ class Previews:
             sends=len(each_of(call.action, plan)),
             unasked=call.at_once if unasked is None else unasked,
             asked=self._asked(call, gate.instance, self.typed(call)),
+            **self._apart(call.action, gate.instance, plan),
         )
+
+    def _apart(self, action: ActionSpec, instance: str, plan: Plan) -> dict[str, Any]:
+        """The fields of :class:`Subject` for :attr:`~mcparr.writes.spec.ActionSpec.apart`."""
+        apart = action.apart
+        if apart is None:
+            return {}
+        found = (apart.key(one) for one in each_of(action, plan))
+        return {
+            "apart": tuple(
+                (target_reference(instance, one[0]), one[1]) for one in found if one is not None
+            ),
+            "apart_seconds": apart.seconds,
+            "apart_words": apart.words,
+        }
 
     def _together(
         self, call: Call, runtime: Runtime, token_id: str, instance: str, arguments: ToolInput
@@ -958,6 +976,9 @@ class Previews:
         if refusal is None:
             self._health.clear(HEALTH_LIMITS)
             return
+        # About the one thing alone: the others of the call are as free as they were.
+        if refusal.limit is Limit.APART:
+            self.end_together(call, held=False)
         if refusal.tell_owner:
             _log.error(
                 "changes are refused by the limits (%s%s)",

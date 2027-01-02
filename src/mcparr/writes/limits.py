@@ -136,6 +136,7 @@ class Limit(Enum):
     REWOUND = "MCParr's journal went back to an earlier state"
     CLOCK = "the clock could not be read"
     CALL = "the call could not be counted"
+    APART = "a wait after a change to the same thing"
 
 
 # Refusals that are no limit reached: the owner has something to look at.
@@ -161,6 +162,9 @@ class Refusal:
     cannot help: how many one call can hold."""
     own_question: bool = False
     """A question of the caller's own token about this is open."""
+    words: str = ""
+    """For :attr:`Limit.APART`: the action's sentences, with the request's name before them in a
+    call of several."""
 
     @property
     def tell_owner(self) -> bool:
@@ -189,6 +193,10 @@ class Refusal:
 
     @property
     def message(self) -> str:
+        if self.limit is Limit.APART and self.ends_in is not None:
+            minutes = max(1, math.ceil(self.ends_in / 60))
+            unit = "minute" if minutes == 1 else "minutes"
+            return f"{self.words} Ask again in about {minutes} {unit}. Nothing was sent."
         text = f"Refused by a limit: {self.named}. Nothing was sent."
         if self.fits is not None:
             text = (
@@ -393,6 +401,10 @@ class Subject:
     """Whether this is about sending the change without a question to anyone."""
     asked: tuple[str, ...] = ()
     """Each item of the list as the caller named it, for :meth:`Limits.together`."""
+    apart: tuple[tuple[str, str], ...] = ()
+    """What each request is of, as :attr:`~mcparr.writes.spec.Apart.key` gives it."""
+    apart_seconds: float = 0.0
+    apart_words: str = ""
 
     @property
     def references(self) -> frozenset[str]:
@@ -555,6 +567,10 @@ class Limits:
         self._sent: dict[str, _Seen] = {}
         self._asked: dict[str, _Seen] = {}
         self._previews: dict[str, deque[float]] = {}
+        # When each thing of :class:`~mcparr.writes.spec.Apart` was last sent, by the wall clock,
+        # as the database holds it, and for those this process sent the monotonic time too.
+        self._marks: dict[str, float] = {}
+        self._marked: dict[str, tuple[float, float]] = {}
         # A row names one target. What else a change of several things takes is kept here, by
         # attempt, so that each thing waits by itself. After a restart only the same set waits.
         # Its own lock, never held around a read of the disk.
@@ -777,6 +793,19 @@ class Limits:
 
         return self._ask(judge)
 
+    def apart(self, subject: Subject) -> Refusal | None:
+        """Whether a request of ``subject`` comes too soon after another of the same thing, and
+        nothing else of the limits. It counts nothing."""
+        return self._ask(lambda rows, settings: self._too_soon(subject))
+
+    def not_sent(self, attempt: str) -> None:
+        """The request of ``attempt`` did not leave: it holds nothing back."""
+        try:
+            with self._db.transaction() as conn:
+                conn.execute("DELETE FROM writes_apart WHERE attempt = ?", (attempt,))
+        except DatabaseError:
+            _log.exception("a wait after a request that was not sent stays")
+
     def observe(self) -> None:
         """Read what the journal holds now into memory. Called after an outcome is recorded, so
         that a clock set forward before the next call does not lose it."""
@@ -812,9 +841,37 @@ class Limits:
             refusal = refusal or self._judge(rows, settings, subject)
             if refusal is None:
                 self._sent[subject.attempt] = self._provisional(subject, "sending")
+                self._mark(conn, subject)
                 # For a send with no question: a later call for one of its things waits too.
                 self.remember(subject)
             return _marked(refusal, settings)
+
+    def _mark(self, conn: sqlite3.Connection, subject: Subject) -> None:
+        """In the transaction of the ``sending`` row, so that of two calls one sees the other."""
+        wall, mono = self._wall(), self._monotonic()
+        for reference, _ in subject.apart:
+            conn.execute("DELETE FROM writes_apart WHERE sent_at < ?", (wall - DAY,))
+            conn.execute(
+                "INSERT OR REPLACE INTO writes_apart (ref, attempt, sent_at) VALUES (?, ?, ?)",
+                (reference, subject.attempt, wall),
+            )
+            self._marked[reference] = (wall, mono)
+
+    def _too_soon(self, subject: Subject) -> Refusal | None:
+        """As :meth:`_rows` last read it. The age is the smaller of the two clocks'."""
+        for reference, name in subject.apart:
+            sent_at = self._marks.get(reference)
+            if sent_at is None:
+                continue
+            age = max(0.0, self._wall() - sent_at)
+            here = self._marked.get(reference)
+            if here is not None and here[0] == sent_at:
+                age = min(age, self._monotonic() - here[1])
+            if age < subject.apart_seconds:
+                said = subject.apart_words
+                words = f"{name}: {said}" if subject.sends > 1 else said
+                return Refusal(Limit.APART, subject.apart_seconds - age, words=words)
+        return None
 
     def _release(self, attempt: str) -> None:
         try:
@@ -897,6 +954,7 @@ class Limits:
         walled: dict[int, float] = {}
         rows = [_Row(*found) for found in conn.execute(_SELECT, (wall - _HORIZON,))]
         self._current(conn, rows)
+        self._marks = dict(conn.execute("SELECT ref, sent_at FROM writes_apart"))
         # The newest acknowledged restore of the rows just read, never one only remembered.
         restored = max((int(str(row.id)) for row in rows if row.event == "restore_ack"), default=0)
         for row in rows:
@@ -952,7 +1010,10 @@ class Limits:
     def _judge(
         self, rows: list[_Aged], settings: LimitSettings, subject: Subject
     ) -> Refusal | None:
-        """The caps of the class, the tool's pause and the target's."""
+        """The wait after the same thing, the caps of the class, the tool's pause and the
+        target's."""
+        if (early := self._too_soon(subject)) is not None:
+            return early
         caps = settings.caps[subject.action_class]
         # First: a call of several that no wait can make fit is told so, never a time.
         set_caps = [

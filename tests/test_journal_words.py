@@ -131,7 +131,7 @@ def notes() -> set[str]:
         "the call had too little time left",
         "it could not be sent safely",
         "the call ended first",
-        *seerr_approve.HELD.values(),
+        seerr_approve.APART_WORDS.removesuffix("."),
         settings.NOT_SENT_AT_LIMIT.removeprefix(NOT_SENT),
         "source: web",
         "source: file",

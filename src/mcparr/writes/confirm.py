@@ -37,7 +37,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager, asynccontextmanager
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Final, NoReturn, cast
+from typing import TYPE_CHECKING, Any, Final, NoReturn
 
 import anyio
 import anyio.from_thread
@@ -93,17 +93,14 @@ from mcparr.writes.preview import (
 from mcparr.writes.settings import NOT_SENT_AT_LIMIT, NOTHING_TRIED, WriteSettings
 from mcparr.writes.spec import (
     ApplyResult,
-    Arrival,
     Change,
     ExpectedRequest,
     Outcome,
     OwnerSetting,
     Plan,
     PlanRefused,
-    Watch,
     person_reasons,
 )
-from mcparr.writes.spec import PlanContext as Reads
 from mcparr.writes.token import (
     MAX_ANSWER_BYTES,
     MIN_PERSON_SECONDS,
@@ -150,12 +147,6 @@ THREADS: Final = 4
 # The same for the look's read of the lease, which another writer of the database holds up. A
 # thread waits for the database just before, so that a short pause of the disk refuses nothing.
 LEASE_LOOK_SECONDS: Final = 0.5
-# Between two looks at whether an app is done with a request that another of several follows, how
-# long one request is waited for, and how long one look may take. The call's own time bounds the
-# wait too.
-HANDOFF_POLL_SECONDS: Final = 1.0
-HANDOFF_WAIT_SECONDS: Final = 60.0
-HANDOFF_LOOK_SECONDS: Final = 10.0
 
 NOT_VALID: Final = "This preview is no longer valid."
 ENDED: Final = f"This preview ended; preview again. {NOTHING}"
@@ -372,11 +363,6 @@ class _Ended:
     mark: str | None = None
 
 
-async def _blind(_: Reads) -> Arrival:
-    """The look where the one that should read it could not."""
-    return Arrival.BLIND
-
-
 class Confirms:
     """The confirmations of one server process."""
 
@@ -408,8 +394,6 @@ class Confirms:
         self._tell_pending = tell_pending
         self.apply_seconds = APPLY_SECONDS
         self.send_room = SEND_ROOM_SECONDS
-        self.handoff_poll = HANDOFF_POLL_SECONDS
-        self.handoff_wait = HANDOFF_WAIT_SECONDS
         self.prepare_seconds = PREPARE_SECONDS
         self.pool = anyio.CapacityLimiter(THREADS)
         self._ending = ending
@@ -981,29 +965,6 @@ class Confirms:
     def _why_not(self, change: _Change) -> str | None:
         """Why the request may not leave now, or None. It runs on the loop, right before the
         send, and reads the disk: the settings' record, the tokens, the lease."""
-        why = self._why_ended(change)
-        if why is not None:
-            return why
-        # The settings' look reads the journal's lock only where it reads the disk at all.
-        if self._journal.locked(wait=LOCK_LOOK_SECONDS) is not None:
-            return "the journal takes no change, so preview again"
-        try:
-            held = self._journal.fence(
-                change.attempt,
-                self._lease,
-                change.epoch,
-                wait=LEASE_LOOK_SECONDS,
-                record=False,
-            )
-        except Refused:
-            return "the journal was busy, so preview again"
-        if not held:
-            return "this server no longer holds the write lease"
-        return None
-
-    def _why_ended(self, change: _Change) -> str | None:
-        """Why the change is over for a request not yet sent, or None: what :meth:`_why_not`
-        looks at without the journal."""
         call, gate = change.call, change.gate
         service = self._service
         if service.stopping:
@@ -1034,6 +995,21 @@ class Confirms:
                 return "this call took too long, so call again"
             return "this preview ended, so preview again"
         if not self._lease.held:
+            return "this server no longer holds the write lease"
+        # The settings' look reads the journal's lock only where it reads the disk at all.
+        if self._journal.locked(wait=LOCK_LOOK_SECONDS) is not None:
+            return "the journal takes no change, so preview again"
+        try:
+            held = self._journal.fence(
+                change.attempt,
+                self._lease,
+                change.epoch,
+                wait=LEASE_LOOK_SECONDS,
+                record=False,
+            )
+        except Refused:
+            return "the journal was busy, so preview again"
+        if not held:
             return "this server no longer holds the write lease"
         return None
 
@@ -1117,6 +1093,8 @@ class Confirms:
             finally:
                 # The end is recorded whatever happened, a cancel included.
                 with anyio.CancelScope(shield=True):
+                    if subject.apart and client.state in (SendState.UNUSED, SendState.NOT_SENT):
+                        await self._thread(self._limits.not_sent, change.attempt)
                     ended = self._judge(change, client.state, sender, look, result)
                     written = await self._record_end(change, ended, result=result)
                     done(ended, sender, result, written)
@@ -1131,26 +1109,11 @@ class Confirms:
         its own client for its one request, the action's read right before it, and the row of its
         end. One that is no longer as it was asked about is left unsent and the next goes on; any
         other end that is not the planned one stops the rest, which get a row that says so.
-        One that shares its group with one already sent waits until the app is seen to be done
-        with that one, after the others; where that is not seen, it is left unsent.
         The answer says what came of each, also where the call is cut off."""
         call, gate, turn = change.call, change.gate, change.turn
         each = call.action.sends_each
         assert each is not None  # noqa: S101 - each_of gave several
-        came: dict[int, _Came] = {}
-        queued = list(range(len(singles)))
-        groups = [each.group(one) for one in singles]
-        # By group, the look for the last of it that was sent, and when it is given up.
-        watches: dict[str, tuple[Watch, float]] = {}
-        reads = PlanContext(
-            self._service.plan_context(gate.runtime, call.action, gate.instance, gate.credentials),
-            call.action.service,
-            gate.instance,
-            gate.runtime.writes,
-            call.action.owner_settings,
-            instances=gate.runtime.config.instances,
-            other_kinds=call.action.other_reads,
-        )
+        came: list[_Came] = []
         sent = False
         sending: list[WriteClient] = []
         stopped: str | None = None
@@ -1160,29 +1123,20 @@ class Confirms:
         )
         with self._applying():
             try:
-                while queued:
+                for single in singles:
                     stopped = self._no_more(call)
                     if stopped is not None:
-                        # Those that were waiting say that, not that the call was out of time.
-                        for index in [i for i in queued if groups[i] in watches]:
-                            await self._hold(change, singles, index, Arrival.WAITING, came)
-                            queued.remove(index)
                         break
                     await anyio.lowlevel.checkpoint_if_cancelled()
-                    found = await self._next(change, reads, singles, groups, watches, queued, came)
-                    if found is None:
-                        if queued:
-                            stopped = self._why_ended(change)
-                            if stopped is not None:
-                                break
-                            await anyio.sleep(self.handoff_poll)
+                    # Another call may have sent one of the same thing since the yes. Before the
+                    # first, the check of its row says so for the whole call.
+                    if came and await self._leave_too_soon(change, single, came):
                         continue
-                    single, group = singles[found], groups[found]
                     part = replace(
                         change,
                         plan=single,
                         attempt="" if not came else new_attempt(),
-                        sends=1 if sent else len(queued),
+                        sends=1 if sent else len(singles) - len(came),
                         first=not came,
                         epoch=0,
                     )
@@ -1198,100 +1152,51 @@ class Confirms:
                         )
                         stopped = "it could not be sent safely"
                         break
-                    watch = None
-                    if group is not None and any(groups[i] == group for i in queued if i != found):
-                        with anyio.move_on_after(HANDOFF_LOOK_SECONDS):
-                            watch = await each.watch(reads, single)
-                        watch = watch or _blind
                     sending.append(client)
-                    out: list[_Came] = []
                     try:
-                        await self._send_one(part, client, look, patience, out)
+                        await self._send_one(part, client, look, patience, came)
                     finally:
-                        if out:
-                            came[found] = out[0]
-                            queued.remove(found)
                         sent = sent or client.state not in (SendState.UNUSED, SendState.NOT_SENT)
                         with anyio.CancelScope(shield=True):
                             await client.aclose()
-                    if came[found].word not in ("done", "skipped"):
+                    if came[-1].word not in ("done", "skipped"):
                         stopped = "an earlier one did not end as planned"
                         break
-                    if watch is not None and came[found].word == "done":
-                        until = anyio.current_time() + self.handoff_wait
-                        watches[cast(str, group)] = (watch, until)
             except BaseException:
                 stopped = "the call ended first"
                 raise
             finally:
                 with anyio.CancelScope(shield=True):
                     await self._leave_unsent(change, singles, came, stopped)
-                    ended = [came[index] for index in range(len(singles))]
-                    reply = self._said_of_each(change, singles, ended)
+                    reply = self._said_of_each(change, singles, came)
                     call.so_far = reply.text
-                    word = "applied" if _all_done(singles, ended) else "partly_applied"
+                    word = "applied" if _all_done(singles, came) else "partly_applied"
                     turn.settle(_encoded(reply, word))
         assert reply is not None  # noqa: S101 - the finally block made it, or raised
         return reply
 
-    async def _next(
-        self,
-        change: _Change,
-        reads: PlanContext,
-        singles: tuple[Plan, ...],
-        groups: list[str | None],
-        watches: dict[str, tuple[Watch, float]],
-        queued: list[int],
-        came: dict[int, _Came],
-    ) -> int | None:
-        """Which of ``queued`` is sent now, or None while each waits for the app. One with no
-        other of its group sent yet goes first. A group whose wait can come to nothing is left
-        unsent here, and taken out of ``queued``."""
-        for index in queued:
-            if groups[index] is None or groups[index] not in watches:
-                return index
-        looked: set[str] = set()
-        for index in list(queued):
-            group = cast(str, groups[index])
-            if group in looked:
-                continue
-            looked.add(group)
-            look, until = watches[group]
-            found = Arrival.WAITING
-            with anyio.move_on_after(HANDOFF_LOOK_SECONDS):
-                found = await look(reads)
-            if found is Arrival.ARRIVED:
-                return index
-            if found is not Arrival.WAITING or anyio.current_time() >= until:
-                for other in [i for i in queued if groups[i] == group]:
-                    await self._hold(change, singles, other, found, came)
-                    queued.remove(other)
-        return None
-
-    async def _hold(
-        self,
-        change: _Change,
-        singles: tuple[Plan, ...],
-        index: int,
-        why: Arrival,
-        came: dict[int, _Came],
-    ) -> None:
-        """Leave one unsent for the wait before it. Its row counts toward no limit or pause."""
+    async def _leave_too_soon(self, change: _Change, single: Plan, came: list[_Came]) -> bool:
+        """Leave ``single`` unsent where :attr:`~mcparr.writes.spec.ActionSpec.apart` says it is
+        too soon, and let the others go."""
         call, gate = change.call, change.gate
-        each = call.action.sends_each
-        assert each is not None  # noqa: S101 - _send_each
-        came[index] = _Came("held", each.held[why], reason=reasons.REFUSED)
+        subject = self._previews.subject_of(call, gate, single)
+        refusal = await self._thread(self._limits.apart, subject) if subject.apart else None
+        if refusal is None or call.action.apart is None:
+            return False
+        why = refusal.words.removesuffix(".")
+        came.append(_Came("skipped", why, reason=reasons.REFUSED))
         with anyio.move_on_after(ROW_SECONDS, shield=True):
             await self._previews.record(
                 call,
                 Reason.UNSENT,
                 gate.token_id,
                 gate.tier,
-                plan=singles[index],
-                state=fingerprint(singles[index]),
-                said=f"not sent: {each.held[why]}",
+                plan=single,
+                state=fingerprint(single),
+                said=f"not sent: {why}",
                 confirmed_by=change.confirmed_by,
             )
+        return True
 
     def _no_more(self, call: Call) -> str | None:
         """Why no further request of several is begun, or None."""
@@ -1354,17 +1259,15 @@ class Confirms:
         self,
         change: _Change,
         singles: tuple[Plan, ...],
-        came: dict[int, _Came],
+        came: list[_Came],
         stopped: str | None,
     ) -> None:
         """A row for each request that was not begun, so that the journal shows every one."""
         call, gate, turn = change.call, change.gate, change.turn
-        for index, single in enumerate(singles):
-            if index in came:
-                continue
+        for single in singles[len(came) :]:
             # The question's own attempt gets an end, also where nothing was begun.
             attempt = None if came else turn.preview_id
-            came[index] = _Came("unsent", stopped or "the call ended first", reason=reasons.REFUSED)
+            came.append(_Came("unsent", stopped or "the call ended first", reason=reasons.REFUSED))
             call.journaled = True
             with anyio.move_on_after(ROW_SECONDS):
                 await self._previews.record(
@@ -1395,7 +1298,6 @@ class Confirms:
             "unknown": f"Unclear: MCParr cannot tell whether {app} {word} it",
             "refused": f"Refused by {app}",
             "skipped": "Not sent",
-            "held": "Not sent",
             "unsent": "Not sent",
         }
         groups: dict[str, list[str]] = {}
@@ -1408,10 +1310,10 @@ class Confirms:
         words = [one.word for one in came]
         done = words.count("done")
         head = f"{done} of {len(singles)} {action.items_word} {word}."
-        left = any(one not in ("skipped", "held", "unsent") for one in words)
+        left = any(one not in ("skipped", "unsent") for one in words)
         if not left:
             head = f"{head} {NOTHING}"
-        elif any(one not in ("done", "skipped", "held") for one in words):
+        elif any(one not in ("done", "skipped") for one in words):
             head = f"{head} {LOOK.format(app=app)}"
         if left and change.confirmed_by == BY_A_PERSON:
             head = f"{head} {ANSWERED_RUN}"
@@ -1423,7 +1325,7 @@ class Confirms:
             lines.append(PENDING)
         text = "\n".join([head, said.heading, *lines])
         # Some left unsent because they changed is no failure: everything else went as asked.
-        if done and all(one in ("done", "skipped", "held") for one in words):
+        if done and all(one in ("done", "skipped") for one in words):
             status = "applied" if done == len(singles) else "partly_applied"
             structured: dict[str, Any] = {
                 "status": status,
@@ -1438,9 +1340,7 @@ class Confirms:
                 "notes": lines,
             }
             return Reply("ok", None, text, structured)
-        # The one that went wrong: the others can stand before it in the list.
-        left_out = ("done", "skipped", "held", "unsent")
-        reason = next((one.reason for one in came if one.word not in left_out), None)
+        reason = next((one.reason for one in came if one.word not in ("done", "skipped")), None)
         outcome = "error" if left else "refused"
         return Reply(outcome, reason or reasons.REFUSED, text)
 

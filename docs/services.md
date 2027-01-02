@@ -168,15 +168,16 @@ are used. Nothing was run against a live Seerr.
   status) to processing unless it is processing, partly available or available
   (`updateParentStatus`, the same in Jellyseerr and Overseerr). MCParr passes over that move alone
   when it reads a request again before its send.
-- **Two seasons of one show:** Jellyseerr and Overseerr do all of the handoff after answering,
-  Seerr the send to Sonarr. `addSeries`
-  ([`sonarr.ts`](https://github.com/seerr-team/seerr/blob/v3.5.2/server/api/servarr/sonarr.ts))
-  looks the series up, then `POST`s it or `PUT`s the whole series back with its own seasons switched
-  on, with no lock per series. The media's `externalServiceId` (`externalServiceId4k`) is stored
-  once that is done, and the request is marked failed (4) if it throws
-  ([`MediaRequestSubscriber.ts`](https://github.com/seerr-team/seerr/blob/v3.5.2/server/subscriber/MediaRequestSubscriber.ts);
-  the same in Jellyseerr and Overseerr). So MCParr waits between two requests of one show, by reads
-  of Sonarr's series or of the request.
+- **Two seasons of one show:** for a series Sonarr has not, Seerr adds it. Sonarr then refreshes it
+  ([`SeriesAddedHandler.cs`](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/Tv/SeriesAddedHandler.cs)):
+  it reads the series, fetches its metadata, and saves the whole series with the season flags it
+  had read
+  ([`RefreshSeriesService.cs`](https://github.com/Sonarr/Sonarr/blob/v4.0.20.3014/src/NzbDrone.Core/Tv/RefreshSeriesService.cs)).
+  A season switched on meanwhile is lost. Seerr's own `addSeries` also saves the whole series, with
+  no lock per series
+  ([`sonarr.ts`](https://github.com/seerr-team/seerr/blob/v3.5.2/server/api/servarr/sonarr.ts)).
+  No answer or stored field shows when both are done, so MCParr sends one request of a show at a
+  time, 5 minutes apart: a choice, not a proof.
 - **The server a request goes to:** with none set on the request, the default one of its type.
   With one set that is not of its type, Seerr takes the default, and Jellyseerr and Overseerr take
   that id whatever its type, or send nothing; MCParr then refuses.
@@ -188,8 +189,7 @@ are used. Nothing was run against a live Seerr.
 - **The title:** `GET /api/v1/movie/{id}` and `/api/v1/tv/{id}`
   ([`movie.ts`](https://github.com/seerr-team/seerr/blob/v3.5.2/server/routes/movie.ts),
   [`tv.ts`](https://github.com/seerr-team/seerr/blob/v3.5.2/server/routes/tv.ts)).
-- **From Sonarr:** `GET /api/v3/series` and `/api/v3/episode`, for the count, and the series for
-  the wait.
+- **From Sonarr:** `GET /api/v3/series` and `/api/v3/episode`, for the count.
 
 | Field | Privacy | Someone else writes it | Handling |
 | --- | --- | --- | --- |
