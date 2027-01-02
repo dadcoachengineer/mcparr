@@ -250,6 +250,55 @@ def test_what_was_observed_is_kept_over_a_clock_set_forward(tmp_path: Path) -> N
     assert server.refused_by() is Limit.BREAKER
 
 
+# --- the wait after the same thing ---------------------------------------------------------------
+
+THINGS = (("ref-first", "Fake First"), ("ref-second", "Fake Second"))
+
+
+def repeat(*things: tuple[str, str]) -> Subject:
+    return other(apart=things, apart_seconds=600.0, apart_words="fake wait.", sends=len(things))
+
+
+@pytest.mark.parametrize("order", [1, -1], ids=["older first", "younger first"])
+def test_of_several_too_soon_the_longest_wait_is_told(tmp_path: Path, order: int) -> None:
+    server = Server(tmp_path)
+    assert server.send(repeat(THINGS[0])) is None
+    server.tick(300)
+    assert server.send(repeat(THINGS[1])) is None
+    server.tick(60)
+    both = repeat(*THINGS[::order])
+    found = server.limits.apart(both)
+    assert found is not None
+    assert (found.ends_in, found.words) == (540.0, "Fake Second: fake wait.")
+    assert found.again == "Ask again in about 9 minutes."
+    server.tick(540)
+    assert server.limits.apart(both) is None
+
+
+def test_one_alone_too_soon_is_told_without_its_name(tmp_path: Path) -> None:
+    server = Server(tmp_path)
+    assert server.send(repeat(THINGS[0])) is None
+    server.tick(60)
+    found = server.limits.apart(repeat(THINGS[0]))
+    assert found is not None
+    assert (found.ends_in, found.words) == (540.0, "fake wait.")
+
+
+@pytest.mark.parametrize("order", [1, -1], ids=["untold first", "told first"])
+def test_of_several_too_soon_one_wait_that_cannot_be_told_leaves_none_told(
+    tmp_path: Path, order: int
+) -> None:
+    server = Server(tmp_path)
+    assert server.send(repeat(THINGS[0])) is None
+    # The clocks no longer agree on the first one's age, and do on the second's.
+    server.step_wall(100)
+    assert server.send(repeat(THINGS[1])) is None
+    found = server.limits.apart(repeat(*THINGS[::order]))
+    assert found is not None
+    assert (found.ends_in, found.words) == (None, "Fake First: fake wait.")
+    assert found.again == "Ask again in a few minutes."
+
+
 # --- the preview budget --------------------------------------------------------------------------
 
 
