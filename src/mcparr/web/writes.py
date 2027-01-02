@@ -892,18 +892,19 @@ def _set_containers(
 
 def _set_media(entry: dict[Any, Any], docker: str, value: object, servers: set[str]) -> None:
     """Write ``media_servers`` of one Docker instance. The page sends the containers of each
-    media server's row that was edited, and under ``""`` the broken ties that stay: one that is
-    left out is cleared. The file holds the map by container."""
+    media server's row that was edited, and under ``""`` the containers whose broken tie the owner
+    cleared: a broken tie that is not named stays, so a save cannot take out one its page never
+    showed. The file holds the map by container."""
     rows = _asked(value, {*servers, ""}, f"{docker}.{MEDIA_KEY}")
     ties = dict(entry.get(MEDIA_KEY) or {})
     names = {
         server: _list_change(listed, f"containers.{docker}.{MEDIA_KEY}.{server}", containers=True)
         for server, listed in rows.items()
     }
-    stay = names.pop("", None)
+    cleared = names.pop("", [])
     for container, tied in list(ties.items()):
         broken = tied not in servers
-        if tied in names or (broken and stay is not None and container not in stay):
+        if tied in names or (broken and container in cleared):
             del ties[container]
     for server, listed in names.items():
         for container in listed:

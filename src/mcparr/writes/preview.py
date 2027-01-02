@@ -212,9 +212,9 @@ NEXT_PREVIEW: Final = (
     "this preview: asking for the change was not yet that yes."
 )
 NEXT_DRY_RUN: Final = (
-    "This was a dry run, so there is no code. Show it to the user. To make the change, send the "
-    "call without dry_run to get a code, and send that code only after the user has said yes to "
-    "that preview."
+    "This was a dry run: nothing was sent and there is no code. If the user asked for the change "
+    "itself, send the call without dry_run, show that preview and send its code only after a yes. "
+    "Do not ask for a yes to this dry run."
 )
 NEXT_DRY_RUN_UNASKED: Final = "This was a dry run, so there is no code. Show it to the user."
 NEXT_DRY_RUN_PERSON: Final = (
@@ -249,8 +249,6 @@ class Call:
     """A call with a code holds the preview's turn, so no earlier call with it sent anything."""
     approved: bool = False
     """Whether a person's yes was taken in this call."""
-    asked_out: bool = False
-    """Whether a question about this call's change was recorded, to go out."""
     at_once: bool = False
     """The change goes out in this call without a question, as the owner set."""
     journaled: bool = False
@@ -605,6 +603,7 @@ class Previews:
                 action_class=call.action.cls,
                 identity=identity,
                 parts=plan.parts,
+                unasked=at_once and not dry_run,
             ),
             plan=plan,
             state=state,
@@ -810,7 +809,17 @@ class Previews:
         limits let it now."""
         return action.at_once and runtime.writes.confirmer(action) is Confirmer.MODEL
 
-    def subject_of(self, call: Call, gate: Gate, plan: Plan, *, attempt: str = "") -> Subject:
+    def subject_of(
+        self,
+        call: Call,
+        gate: Gate,
+        plan: Plan,
+        *,
+        attempt: str = "",
+        unasked: bool | None = None,
+    ) -> Subject:
+        """What the limits judge. ``unasked`` is whether it is about a send without a question,
+        where the call does not say so yet."""
         return Subject(
             token_id=gate.token_id,
             tool=call.action.name,
@@ -819,6 +828,7 @@ class Previews:
             attempt=attempt,
             identity=plan.target.identity,
             parts=plan.parts,
+            unasked=call.at_once if unasked is None else unasked,
         )
 
     # --- limits and the journal ------------------------------------------------------------------

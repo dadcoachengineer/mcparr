@@ -154,6 +154,8 @@ class Refusal:
     other refusal, and where another caller's call is the latest."""
     most: int | None = None
     """For too many items in one call: the owner's cap."""
+    own_question: bool = False
+    """A question of the caller's own token about this is open."""
 
     @property
     def tell_owner(self) -> bool:
@@ -374,6 +376,8 @@ class Subject:
     """The target's stable identity, once a plan has it."""
     parts: tuple[str, ...] = ()
     """The identity of each thing the change takes, as :attr:`~mcparr.writes.spec.Plan.parts`."""
+    unasked: bool = False
+    """Whether this is about sending the change without a question to anyone."""
 
     @property
     def references(self) -> frozenset[str]:
@@ -527,9 +531,11 @@ class Limits:
         # Its own lock, never held around a read of the disk.
         self._memory = threading.Lock()
         self._parts: dict[str, tuple[float, frozenset[str]]] = {}
-        # Changes that needed a person where nobody could be asked, for which there is no row:
-        # when, the class, the token and the references.
-        self._held: list[tuple[float, str, str, frozenset[str]]] = []
+        # The questions that are open, by attempt: whose, and what each is about.
+        self._questions: dict[str, tuple[str, frozenset[str]]] = {}
+        # What a change held that needed a person where its client could not be asked, which has
+        # no row: by class, token and reference, when.
+        self._held: dict[tuple[str, str, str], float] = {}
         # The newest row read, by id and mac, and the restores seen acknowledged.
         self._top: tuple[int, str] | None = None
         self._restores: set[str] = set()
@@ -589,9 +595,17 @@ class Limits:
                         return Refusal(Limit.PROMPTS, _free_in(ages, cap, HOUR))
             self._asked.setdefault(subject.attempt, self._provisional(subject, "asked"))
             self.remember(subject)
+            # Under the lock that a send is judged under: one of the two sees the other.
+            with self._memory:
+                self._questions[subject.attempt] = (subject.token_id, subject.references)
             return None
 
         return self._ask(judge)
+
+    def question_over(self, attempt: str) -> None:
+        """The question of ``attempt`` has its end, or never went out."""
+        with self._memory:
+            self._questions.pop(attempt, None)
 
     def remember(self, subject: Subject) -> None:
         """Keep what the change of ``subject.attempt`` takes, for the rows that attempt gets."""
@@ -605,14 +619,34 @@ class Limits:
             self._parts[subject.attempt] = (now, subject.references)
 
     def unasked(self, subject: Subject) -> None:
-        """A change that needs a person found nobody to ask, and the owner lets its action run
-        without a question: what it takes waits as after a question, so that the things of one
-        call cannot be sent one at a time at once."""
+        """A change that needs a person was refused because its client cannot be asked, and the
+        owner lets its action run without a question: what it takes is not sent without one for
+        as long as after a question, so that the things of one call are not sent one by one at
+        once. It stops nothing else: no question, and no change that a person or a code confirms.
+        A call that is refused again while it lasts does not make it last longer."""
+        window = _cooldown_hold(self._read_settings()) or DAY
         now = self._monotonic()
         with self._memory:
-            self._held = [one for one in self._held if now - one[0] < DAY]
-            cls = subject.action_class.value
-            self._held.append((now, cls, subject.token_id, subject.references))
+            self._held = {key: at for key, at in self._held.items() if now - at < DAY}
+            for reference in subject.references:
+                key = (subject.action_class.value, subject.token_id, reference)
+                at = self._held.get(key)
+                if at is None or now - at >= window:
+                    self._held[key] = now
+
+    def _open_question(self, subject: Subject) -> Refusal | None:
+        """Why a change is not sent without a question beside one that is open about it. Another
+        token is told what the pause for a target would tell it, and no more."""
+        with self._memory:
+            found = [
+                token_id
+                for token_id, references in self._questions.values()
+                if not references.isdisjoint(subject.references)
+            ]
+        if subject.token_id in found:
+            why = "a question about it is still open"
+            return Refusal(Limit.COOLDOWN, why=why, own_question=True)
+        return Refusal(Limit.COOLDOWN) if found else None
 
     def _remembered(self, attempt: str) -> frozenset[str]:
         with self._memory:
@@ -704,9 +738,11 @@ class Limits:
                 return _marked(Refusal(Limit.UNREADABLE), settings)
             if not subject.attempt or not subject.identity:
                 return _marked(Refusal(Limit.CALL), settings)
-            refusal = self._judge(rows, settings, subject)
+            refusal = self._open_question(subject) if subject.unasked else None
+            refusal = refusal or self._judge(rows, settings, subject)
             if refusal is None:
                 self._sent[subject.attempt] = self._provisional(subject, "sending")
+                # For a send with no question: a later call for one of its things waits too.
                 self.remember(subject)
             return _marked(refusal, settings)
 
@@ -888,7 +924,7 @@ class Limits:
             return Refusal(Limit.RESTORED, restored)
         target = target or target_reference(subject.instance, subject.identity)
         # Any thing of this change against any thing of an earlier one.
-        mine = {target} | subject.references | self._remembered(subject.attempt)
+        mine = {target} | subject.references
         stopped = {one.row.attempt for one in rows if _stopped_at_the_limit(one.row)}
         recent = [
             one
@@ -906,23 +942,32 @@ class Limits:
         if recent:
             youngest = min(recent, key=lambda one: one.age)
             # A row whose target cannot be told may be of another: nothing is said of this one.
-            known = youngest.row.target_ref == target or not mine.isdisjoint(
+            known = youngest.row.target_ref in mine or not mine.isdisjoint(
                 self._remembered(youngest.row.attempt)
             )
             why = _why_cooled(youngest) if known else None
             found.append((youngest.age, youngest.row.token_id, why))
-        now = self._monotonic()
-        with self._memory:
-            held = list(self._held)
-        for at, cls, who, references in held:
-            if now - at < window and cls == subject.action_class.value and references & mine:
-                found.append((now - at, who, "nobody could be asked about it"))
+        if subject.unasked:
+            found.extend(self._held_for(subject, mine, window))
         if not found:
             return None
         age, token_id, why = min(found, key=lambda one: one[0])
         if token_id != subject.token_id:
             return Refusal(Limit.COOLDOWN)
         return Refusal(Limit.COOLDOWN, window - age, why=why)
+
+    def _held_for(
+        self, subject: Subject, mine: set[str], window: float
+    ) -> list[tuple[float, object, str | None]]:
+        """The holds of :meth:`unasked` on any of ``mine``, as the rows of a pause are told."""
+        now = self._monotonic()
+        with self._memory:
+            held = list(self._held.items())
+        return [
+            (now - at, token_id, "nobody could be asked about it")
+            for (cls, token_id, reference), at in held
+            if now - at < window and cls == subject.action_class.value and reference in mine
+        ]
 
     def _breaker(
         self, rows: list[_Aged], settings: LimitSettings, subject: Subject
