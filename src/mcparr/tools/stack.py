@@ -187,6 +187,7 @@ _KEPT_REPORTED: Final = (3, 1, 0)
 
 class StackHealth(ToolOutput):
     cut_field = "instances"
+    hidden_fields = ("searches_withheld",)
 
     mcparr_version: str
     installed_version: str | None = None
@@ -213,8 +214,9 @@ class StackHealth(ToolOutput):
         "search or approval), default_token (that token always stays read-only) or stdio (no "
         "change is made over stdio)",
     )
-    # Which of the two notes on ``token_level`` applies: not a field of the answer.
-    searches_withheld: SkipJsonSchema[bool] = Field(default=False, exclude=True)
+    # Which of the two notes on ``token_level`` applies. Kept while the result is cleaned and cut,
+    # and no field of the answer or its schema.
+    searches_withheld: SkipJsonSchema[bool] = Field(default=False, exclude_if=lambda one: not one)
     instances: list[InstanceHealth]
     messages: list[Message]
     only: str | None = Field(
