@@ -951,7 +951,8 @@ async def test_a_call_cut_off_in_a_send_records_what_was_not_sent(
             await arrived.wait()
             for scope in list(rig.service._in_flight):
                 scope.cancel()
-            await anyio.wait_all_tasks_blocked()
+            # The send goes on, and the cut is seen once it ends. No wait for all tasks to rest:
+            # those of a served rig that wake on a timer can fall into step and never do.
             go.set()
     assert app.posts == [12, 13]
     assert len(sent_rows(rig)) == 2
@@ -2487,7 +2488,8 @@ async def test_a_cut_in_a_send_of_several_closes_every_client(
             await arrived.wait()
             for scope in list(rig.service._in_flight):
                 scope.cancel()
-            await anyio.wait_all_tasks_blocked()
+            # The send goes on, and the cut is seen once it ends. No wait for all tasks to rest:
+            # those of a served rig that wake on a timer can fall into step and never do.
             go.set()
     assert len(made) == 2
     assert all(one in closed for one in made)
