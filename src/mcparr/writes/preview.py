@@ -86,6 +86,7 @@ from mcparr.writes.guard import (
 from mcparr.writes.journal import HELD_REMOVED, WITHHELD, Code, Entry, Journal
 from mcparr.writes.lease import Lease
 from mcparr.writes.limits import (
+    Limit,
     Limits,
     Reason,
     Refusal,
@@ -234,11 +235,16 @@ NEXT_NO_CHANGE_PERSON: Final = "It is already as asked: there is nothing to send
 ABOUT_ONE_ITEM: Final = frozenset(
     {
         "already_queued",
+        "no_server",
         "not_by_artist",
         "not_found",
         "not_in_series",
+        "not_pending",
+        "same_show",
         "special_episode",
         "target_mismatch",
+        "uncertain_type",
+        "words_hidden",
     }
 )
 
@@ -271,6 +277,8 @@ class Call:
     :meth:`Limits.together`'s mark."""
     journaled: bool = False
     """The journal has the row for this call's use of its code."""
+    so_far: str | None = field(default=None, repr=False)
+    """What came of each request of a change that takes several, for a call that is cut off."""
     journal_busy: bool = False
     """The gate could not get the journal's lock, so no row about the refusal is waited for."""
     may_have_sent: Callable[[], bool] = lambda: False
@@ -398,7 +406,10 @@ class PlanContext:
         *,
         instances: Iterable[Instance] = (),
         media_kinds: Collection[str] = (),
+        other_kinds: Collection[str] = (),
     ) -> None:
+        # The enabled instances of the other kinds the action reads, by name.
+        self._other = {i.name: i.kind for i in instances if i.enabled and i.kind in other_kinds}
         # The configured instances of the kinds whose tied server the action may read.
         self._media = {i.name: i for i in instances if i.kind in media_kinds}
         self._named = named
@@ -422,6 +433,16 @@ class PlanContext:
 
     def client(self, instance: str) -> ServiceClient:
         self._only(instance)
+        client = self._inner.client(instance)
+        self.clients.append(client)
+        return client
+
+    def other_instances(self, kind: str) -> list[str]:
+        return [name for name, found in self._other.items() if found == kind]
+
+    def other_client(self, instance: str) -> ServiceClient:
+        if instance not in self._other:
+            raise ToolError("this action reads no such instance")
         client = self._inner.client(instance)
         self.clients.append(client)
         return client
@@ -584,6 +605,7 @@ class Previews:
             tool=call.action.name,
             instance=gate.instance,
             action_class=call.action.cls,
+            sends=1 if call.action.sends_each is None else call.action.sends_each.wanted(arguments),
         )
         # First of all, so that no refusal of this call from here on comes before it.
         self._together(call, gate.runtime, gate.token_id, gate.instance, arguments)
@@ -632,7 +654,8 @@ class Previews:
         if at_once and not dry_run:
             # A question that no answer can send any more does not stand in the way.
             await self.end_voided(gate)
-        await self._guard_request(call, gate, plan, state)
+        for one in each_of(call.action, plan):
+            await self._guard_request(call, gate, one, state)
         await self.limit(
             call,
             gate,
@@ -644,8 +667,10 @@ class Previews:
                 action_class=call.action.cls,
                 identity=identity,
                 parts=plan.parts,
+                sends=len(each_of(call.action, plan)),
                 unasked=at_once and not dry_run,
                 asked=self._asked(call, gate.instance, arguments),
+                **self._apart(call.action, plan),
             ),
             plan=plan,
             state=state,
@@ -657,7 +682,12 @@ class Previews:
             person = confirmer is Confirmer.PERSON
             why = self.why_not_asked(call, gate) if person else None
             if why is not None:
-                why = with_way_out(why, way_out(call.action, plan, gate.runtime.writes))
+                other = way_out(call.action, plan, gate.runtime.writes)
+                if other == ONE_AT_A_TIME and plan.items:
+                    # After a list it has a line of its own.
+                    why = f"{why}\n{other}"
+                else:
+                    why = with_way_out(why, other)
             return self._shown(
                 call,
                 gate,
@@ -870,9 +900,28 @@ class Previews:
             attempt=attempt,
             identity=plan.target.identity,
             parts=plan.parts,
+            sends=len(each_of(call.action, plan)),
             unasked=call.at_once if unasked is None else unasked,
             asked=self._asked(call, gate.instance, self.typed(call)),
+            **self._apart(call.action, plan),
         )
+
+    def _apart(self, action: ActionSpec, plan: Plan) -> dict[str, Any]:
+        """The fields of :class:`Subject` for :attr:`~mcparr.writes.spec.ActionSpec.apart`."""
+        apart = action.apart
+        if apart is None:
+            return {}
+        found = (apart.key(one) for one in each_of(action, plan))
+        return {
+            "apart": tuple(
+                # No instance: two of them may feed one app, as two Seerrs one Sonarr.
+                (target_reference("", one[0]), one[1])
+                for one in found
+                if one is not None
+            ),
+            "apart_seconds": apart.seconds,
+            "apart_words": apart.words,
+        }
 
     def _together(
         self, call: Call, runtime: Runtime, token_id: str, instance: str, arguments: ToolInput
@@ -930,6 +979,9 @@ class Previews:
         if refusal is None:
             self._health.clear(HEALTH_LIMITS)
             return
+        # About the one thing alone: the others of the call are as free as they were.
+        if refusal.limit is Limit.APART:
+            self.end_together(call, held=False)
         if refusal.tell_owner:
             _log.error(
                 "changes are refused by the limits (%s%s)",
@@ -1021,7 +1073,7 @@ class Previews:
         if plan is not None and instance is not None:
             reference = target_reference(instance, plan.target.identity)
             # The journal masks it and withholds a value MCParr holds.
-            target = plan.target.title
+            target = journal_target(plan)
         entry = self.without_replaced(
             call,
             Entry(
@@ -1168,6 +1220,7 @@ class Previews:
             action.owner_settings,
             instances=gate.runtime.config.instances,
             media_kinds=action.media_reads,
+            other_kinds=action.other_reads,
         )
         try:
             plan = None
@@ -1343,17 +1396,21 @@ class Previews:
         refuses the change; or, where the plan names each one's two parts apart, each part masked
         and then cut by itself."""
 
-        def shown(part: str, value: str, most: int) -> str:
-            return app_text(service, part, value, max_length=most) or "(no title)"
-
         if len(plan.named) != len(plan.items):
-            return [shown("item", item, MAX_ANSWER_BYTES) for item in plan.items]
-        return [
-            shown("item", name, MAX_ITEM_CHARS)
-            + between
-            + (shown("parent", parent, MAX_PARENT_CHARS) if parent else "")
-            for name, between, parent in plan.named
-        ]
+            return [
+                app_text(service, "item", item, max_length=MAX_ANSWER_BYTES) or "(no title)"
+                for item in plan.items
+            ]
+        return [self._named(service, "item", one) for one in plan.named]
+
+    def _named(self, service: str, part: str, named: tuple[str, str, str]) -> str:
+        """A name with its parent's, each masked and then cut by itself."""
+        name, between, parent = named
+        said = app_text(service, part, name, max_length=MAX_ITEM_CHARS) or "(no title)"
+        if parent:
+            found = app_text(service, "parent", parent, max_length=MAX_PARENT_CHARS)
+            return said + between + (found or "(no title)")
+        return said + between
 
     def _words(self, action: ActionSpec, sentence: str) -> str:
         """A sentence of the action's (its meaning, one of ``before_send``), masked: without the
@@ -1388,6 +1445,8 @@ class Previews:
                 for change in plan.changes
             ]
             items = self._items(action.service, plan)
+            if plan.label is not None:
+                title = self._named(action.service, "title", plan.label)
             means = (
                 self._words(action, action.meaning(plan))
                 if meaning and action.meaning is not None and changes
@@ -1501,6 +1560,23 @@ class Described:
         """What a structured answer holds only where there is something to say."""
         found = {"items": self.items, "person_needed": self.person_needed}
         return {key: value for key, value in found.items() if value}
+
+
+def each_of(action: ActionSpec, plan: Plan) -> tuple[Plan, ...]:
+    """The plans that are sent for ``plan``, one request each: itself, or one for each thing of
+    an action that sends each by itself."""
+    if action.sends_each is None or len(plan.parts) <= 1:
+        return (plan,)
+    return action.sends_each.split(plan)
+
+
+def journal_target(plan: Plan) -> str:
+    """What a row of the journal calls the target: its title, after the app's name for it."""
+    if plan.label is None:
+        return plan.target.title
+    if plan.target.title.endswith(plan.label[0]):
+        return plan.target.title
+    return f"{plan.label[0]}: {plan.target.title}"
 
 
 def plan_words(plan: Plan) -> str:

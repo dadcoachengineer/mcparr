@@ -828,7 +828,12 @@ async def test_a_person_call_cut_off_before_its_turn_says_that_nothing_was_sent(
     rig = make_rig(tmp_path, monkeypatch)
     assert rig.service.harness is not None
     call = SimpleNamespace(
-        may_have_sent=lambda: False, person=True, in_turn=False, answers=False, at_once=False
+        may_have_sent=lambda: False,
+        person=True,
+        in_turn=False,
+        answers=False,
+        at_once=False,
+        so_far=None,
     )
     reply = rig.service.harness.confirms.cut_off(cast("Call", call), stopping=True)
     assert reply.text == f"{preview.STOPPING}. {preview.NOTHING}"

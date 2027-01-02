@@ -134,6 +134,7 @@ def test_no_shipped_action_runs_without_a_question() -> None:
         "sonarr_search_episode",
         "radarr_search_movie",
         "lidarr_search_album",
+        "seerr_approve_request",
     ]
 
 
@@ -351,7 +352,9 @@ async def test_a_reason_in_the_plan_asks_a_person(
     ):
         await s.ask(client)
         assert (len(person.asked), sent(s)) == (1, 0)
-        assert reason_sentences({reason})[0] in person.asked[0]
+        # Why a person is asked is not said to that person where the question shows it.
+        shown = reason in (PersonReason.MANY, PersonReason.SHOW)
+        assert (reason_sentences({reason})[0] in person.asked[0]) is not shown
 
 
 async def test_two_things_ask_a_person_once_and_one_does_not(
@@ -362,7 +365,7 @@ async def test_two_things_ask_a_person_once_and_one_does_not(
     async with served(tmp_path, monkeypatch, found, person=person) as (s, client, _):
         await s.ask(client)
         assert (len(person.asked), sent(s)) == (1, 0)
-        assert reason_sentences({PersonReason.MANY})[0] in person.asked[0]
+        assert reason_sentences({PersonReason.MANY})[0] not in person.asked[0]
     one = Found(parts=("SELF",))
     async with served(tmp_path / "one", monkeypatch, one) as (s, client, person):
         await s.ask(client)
@@ -651,6 +654,7 @@ async def test_a_cut_off_call_without_a_question_speaks_of_no_code(
         answers=False,
         at_once=True,
         action=at_once(),
+        so_far=None,
     )
     reply = rig.service.harness.confirms.cut_off(cast("Call", call), stopping=False)
     assert ("may have been made" in reply.text) is may_have_sent
@@ -789,10 +793,21 @@ def test_a_persons_description_says_the_question_is_the_only_confirmation() -> N
     ],
 )
 def test_what_the_page_says_under_no_one(limits: object, line: str) -> None:
-    spec = at_once(items_capped=True)
+    spec = at_once(items_capped=True, plan_reasons=frozenset({PersonReason.MANY}))
     settings = resolve(writes(limits=limits), None, {NAME: spec})
     found = _no_one(spec, settings)
     assert found == {"asks": not line.startswith("No question"), "line": line}
+
+
+def test_the_page_says_one_movie_where_a_show_asks() -> None:
+    spec = at_once(
+        items_capped=True, plan_reasons=frozenset({PersonReason.MANY, PersonReason.SHOW})
+    )
+    settings = resolve(writes(), None, {NAME: spec})
+    assert _no_one(spec, settings)["line"] == (
+        "No question for one movie, up to 20 an hour, 100 a day. Asks me for shows, or more "
+        "than one."
+    )
 
 
 def test_a_search_of_one_item_says_nothing_of_more() -> None:

@@ -68,7 +68,7 @@ def test_the_shipped_actions_are_registered_only_where_writes_are_enabled() -> N
     for kinds in (KINDS, FAKE_SERVICE_KINDS):
         on = build_action_registry(kinds, frozenset(), writes_enabled=True)
         assert on.names == {spec.name for spec in shipped.ACTIONS}
-        assert len(on.names) == 20
+        assert len(on.names) == 21
         off = build_action_registry(kinds, frozenset(), writes_enabled=False)
         assert off.names == frozenset()
 

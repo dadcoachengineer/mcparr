@@ -825,9 +825,40 @@ def seerr(world: World, request: httpx.Request) -> httpx.Response:
         take = int(request.url.params.get("take", "10"))
         return ok({"pageInfo": {"results": len(found)}, "results": found[skip : skip + take]})
 
+    def servers() -> httpx.Response:
+        # One default server of each kind, and one for 4K.
+        return ok(
+            [
+                {
+                    "id": number,
+                    "is4k": is4k,
+                    "isDefault": True,
+                    "preventSearch": False,
+                    "tagRequests": False,
+                }
+                for number, is4k in ((0, False), (1, True))
+            ]
+        )
+
+    # What seerr_approve_request reads besides: one request, and its title.
+    more: dict[str, Any] = {
+        "/api/v1/settings/radarr": servers,
+        "/api/v1/settings/sonarr": servers,
+    }
+    for row, wanted in zip(_requests(world), world.requests, strict=True):
+        name, tmdb = world.title(wanted.title).name, row["media"]["tmdbId"]
+        more[f"/api/v1/request/{row['id']}"] = lambda row=row: ok(row)
+        more[f"/api/v1/{row['type']}/{tmdb}"] = lambda name=name, tmdb=tmdb: ok(
+            {"id": tmdb, "title": name, "name": name, "seasons": []}
+        )
     return route(
         request,
-        {"/api/v1/request": listed, "/api/v1/request/count": counts, "/api/v1/user": users},
+        {
+            "/api/v1/request": listed,
+            "/api/v1/request/count": counts,
+            "/api/v1/user": users,
+            **more,
+        },
     )
 
 

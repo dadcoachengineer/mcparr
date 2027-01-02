@@ -57,7 +57,7 @@ from mcparr.writes.journal import (
     LOW_FREE_BYTES,
     MIN_FREE_BYTES,
 )
-from mcparr.writes.settings import NOT_SENT_AT_LIMIT
+from mcparr.writes.settings import NOT_SENT_AT_LIMIT, NOTHING_TRIED
 
 _log = logging.getLogger("mcparr.writes.limits")
 
@@ -96,11 +96,16 @@ class Reason(Enum):
     """A question that no answer could send any longer: the settings were reloaded, or the
     token's level changed. Nothing failed, so it counts neither as a failure of the tool nor
     toward a target's cooldown. The question itself still counts against the prompt limit."""
+    UNSENT = "voided; not sent"
+    """One of several requests of a change that was left unsent. It counts for nothing and
+    pauses nothing."""
     PLAYING = "voided; playing"
     """Refused after a yes or a code because the container's media server was playing. Counted
     as ``VOIDED``, by the part before ``;``: nothing failed."""
 
 
+# How far the two clocks may differ, in seconds, for a time left to be told.
+CLOCKS_AGREE: Final = 60.0
 _QUIET: Final = frozenset({Reason.LIMIT.value, Reason.GATE.value})
 # A reason that is not one of these, or cannot be read, counts in all three.
 _NOT_A_FAILURE: Final = frozenset(
@@ -133,6 +138,7 @@ class Limit(Enum):
     REWOUND = "MCParr's journal went back to an earlier state"
     CLOCK = "the clock could not be read"
     CALL = "the call could not be counted"
+    APART = "a wait after a change to the same thing"
 
 
 # Refusals that are no limit reached: the owner has something to look at.
@@ -142,8 +148,7 @@ _FAULTS: Final = frozenset({Limit.UNREADABLE, Limit.REWOUND, Limit.CLOCK, Limit.
 @dataclass(frozen=True)
 class Refusal:
     """Why nothing may be sent. ``ends_in`` is in seconds, None where it is not known or would
-    tell of another caller. It never holds a count, and no cap but that of the items of one
-    call."""
+    tell of another caller. It never holds a count, and no cap but what one call can hold."""
 
     limit: Limit
     ends_in: float | None = None
@@ -154,8 +159,14 @@ class Refusal:
     other refusal, and where another caller's call is the latest."""
     most: int | None = None
     """For too many items in one call: the owner's cap."""
+    fits: int | None = None
+    """For a call of several requests that is larger than a cap of its class, so that waiting
+    cannot help: how many one call can hold."""
     own_question: bool = False
     """A question of the caller's own token about this is open."""
+    words: str = ""
+    """For :attr:`Limit.APART`: the action's sentences, with the request's name before them in a
+    call of several."""
 
     @property
     def tell_owner(self) -> bool:
@@ -183,8 +194,25 @@ class Refusal:
         return f"ends in about {minutes} minute{'' if minutes == 1 else 's'}"
 
     @property
+    def again(self) -> str:
+        """For :attr:`Limit.APART`: when to ask again."""
+        if self.ends_in is None:
+            return "Ask again in a few minutes."
+        minutes = max(1, math.ceil(self.ends_in / 60))
+        unit = "minute" if minutes == 1 else "minutes"
+        return f"Ask again in about {minutes} {unit}."
+
+    @property
     def message(self) -> str:
+        if self.limit is Limit.APART:
+            return f"{self.words} {self.again} Nothing was sent."
         text = f"Refused by a limit: {self.named}. Nothing was sent."
+        if self.fits is not None:
+            text = (
+                f"{text} This call is larger than that limit: send at most {self.fits} in one call."
+                if self.fits
+                else f"{text} That limit is 0, so no change fits it."
+            )
         if self.settings_unread:
             text = f"{text} Some limit settings cannot be read."
         if self.lasts is not None:
@@ -376,10 +404,16 @@ class Subject:
     """The target's stable identity, once a plan has it."""
     parts: tuple[str, ...] = ()
     """The identity of each thing the change takes, as :attr:`~mcparr.writes.spec.Plan.parts`."""
+    sends: int = 1
+    """The requests that have to fit the caps: all of them, before the first of several."""
     unasked: bool = False
     """Whether this is about sending the change without a question to anyone."""
     asked: tuple[str, ...] = ()
     """Each item of the list as the caller named it, for :meth:`Limits.together`."""
+    apart: tuple[tuple[str, str], ...] = ()
+    """What each request is of, as :attr:`~mcparr.writes.spec.Apart.key` gives it."""
+    apart_seconds: float = 0.0
+    apart_words: str = ""
 
     @property
     def references(self) -> frozenset[str]:
@@ -484,9 +518,12 @@ class SendCheck:
         self._limits = limits
         self._subject = subject
         self.refusal: Refusal | None = None
+        self.marked = False
+        """Whether it wrote down when :attr:`Subject.apart` was sent."""
 
     def __call__(self, conn: sqlite3.Connection) -> str | None:
         self.refusal = self._limits._allow_send(conn, self._subject)
+        self.marked = self.refusal is None and bool(self._subject.apart)
         return None if self.refusal is None else self.refusal.message
 
     def release(self) -> None:
@@ -542,6 +579,10 @@ class Limits:
         self._sent: dict[str, _Seen] = {}
         self._asked: dict[str, _Seen] = {}
         self._previews: dict[str, deque[float]] = {}
+        # When each thing of :class:`~mcparr.writes.spec.Apart` was last sent, by the wall clock,
+        # as the database holds it, and for those this process sent the monotonic time too.
+        self._marks: dict[str, float] = {}
+        self._marked: dict[str, tuple[float, float]] = {}
         # A row names one target. What else a change of several things takes is kept here, by
         # attempt, so that each thing waits by itself. After a restart only the same set waits.
         # Its own lock, never held around a read of the disk.
@@ -764,6 +805,19 @@ class Limits:
 
         return self._ask(judge)
 
+    def apart(self, subject: Subject) -> Refusal | None:
+        """Whether a request of ``subject`` comes too soon after another of the same thing, and
+        nothing else of the limits. It counts nothing."""
+        return self._ask(lambda rows, settings: self._too_soon(subject))
+
+    def not_sent(self, attempt: str) -> None:
+        """The request of ``attempt`` did not leave: it holds nothing back."""
+        try:
+            with self._db.transaction() as conn:
+                conn.execute("DELETE FROM writes_apart WHERE attempt = ?", (attempt,))
+        except DatabaseError:
+            _log.exception("a wait after a request that was not sent stays")
+
     def observe(self) -> None:
         """Read what the journal holds now into memory. Called after an outcome is recorded, so
         that a clock set forward before the next call does not lose it."""
@@ -799,9 +853,44 @@ class Limits:
             refusal = refusal or self._judge(rows, settings, subject)
             if refusal is None:
                 self._sent[subject.attempt] = self._provisional(subject, "sending")
+                self._mark(conn, subject)
                 # For a send with no question: a later call for one of its things waits too.
                 self.remember(subject)
             return _marked(refusal, settings)
+
+    def _mark(self, conn: sqlite3.Connection, subject: Subject) -> None:
+        """In the transaction of the ``sending`` row, so that of two calls one sees the other."""
+        wall, mono = self._wall(), self._monotonic()
+        # One row for each thing ever sent, and none is removed by age: a clock set forward must
+        # not drop one that is fresh.
+        for reference, _ in subject.apart:
+            conn.execute(
+                "INSERT OR REPLACE INTO writes_apart (ref, attempt, sent_at) VALUES (?, ?, ?)",
+                (reference, subject.attempt, wall),
+            )
+            self._marked[reference] = (wall, mono)
+
+    def _too_soon(self, subject: Subject) -> Refusal | None:
+        """As :meth:`_rows` last read it. The age is the smaller of the two clocks', and a time
+        left is told only where they agree."""
+        for reference, name in subject.apart:
+            sent_at = self._marks.get(reference)
+            if sent_at is None:
+                continue
+            walled = self._wall() - sent_at
+            here = self._marked.get(reference)
+            if here is not None and here[0] == sent_at:
+                kept = self._monotonic() - here[1]
+                agree = abs(walled - kept) <= CLOCKS_AGREE
+            else:
+                kept, agree = walled, walled >= -CLOCKS_AGREE
+            age = max(0.0, min(walled, kept))
+            if age < subject.apart_seconds:
+                said = subject.apart_words
+                words = f"{name}: {said}" if subject.sends > 1 else said
+                left = subject.apart_seconds - age if agree else None
+                return Refusal(Limit.APART, left, words=words)
+        return None
 
     def _release(self, attempt: str) -> None:
         try:
@@ -884,6 +973,7 @@ class Limits:
         walled: dict[int, float] = {}
         rows = [_Row(*found) for found in conn.execute(_SELECT, (wall - _HORIZON,))]
         self._current(conn, rows)
+        self._marks = dict(conn.execute("SELECT ref, sent_at FROM writes_apart"))
         # The newest acknowledged restore of the rows just read, never one only remembered.
         restored = max((int(str(row.id)) for row in rows if row.event == "restore_ack"), default=0)
         for row in rows:
@@ -939,8 +1029,21 @@ class Limits:
     def _judge(
         self, rows: list[_Aged], settings: LimitSettings, subject: Subject
     ) -> Refusal | None:
-        """The caps of the class, the tool's pause and the target's."""
+        """The wait after the same thing, the caps of the class, the tool's pause and the
+        target's."""
+        if (early := self._too_soon(subject)) is not None:
+            return early
         caps = settings.caps[subject.action_class]
+        # First: a call of several that no wait can make fit is told so, never a time.
+        set_caps = [
+            (limit, cap)
+            for limit, cap in ((Limit.HOURLY, caps.per_hour), (Limit.DAILY, caps.per_day))
+            if cap is not None
+        ]
+        if subject.sends > 1 and set_caps:
+            limit, least = min(set_caps, key=lambda one: one[1])
+            if subject.sends > least:
+                return Refusal(limit, fits=min(least, settings.bulk_max))
         hold = _caps_hold(caps)
         restored = None if hold is None else self._restored(rows, hold)
         sent = [
@@ -961,8 +1064,8 @@ class Limits:
             if restored is not None:
                 return Refusal(Limit.RESTORED, restored)
             ages = [age for age in sent if age < window]
-            if len(ages) >= cap:
-                return Refusal(limit, _free_in(ages, cap, window))
+            if len(ages) + subject.sends > cap:
+                return Refusal(limit, _free_in(ages, cap - subject.sends + 1, window))
         return self._breaker(rows, settings, subject) or self._cooldown(rows, settings, subject)
 
     def _cooldown(
@@ -982,7 +1085,7 @@ class Limits:
         target = target or target_reference(subject.instance, subject.identity)
         # Any thing of this change against any thing of an earlier one.
         mine = {target} | subject.references
-        stopped = {one.row.attempt for one in rows if _stopped_at_the_limit(one.row)}
+        stopped = {one.row.attempt for one in rows if _nothing_tried(one.row)}
         recent = [
             one
             for one in rows
@@ -1091,17 +1194,19 @@ class Limits:
 
 def _is_failure(row: _Row) -> bool:
     if row.event in ("settled", "reconciled"):
-        return row.outcome in ("failed", "drift") and not _stopped_at_the_limit(row)
+        return row.outcome in ("failed", "drift") and not _nothing_tried(row)
     return row.event == "refused" and row.reason not in _NOT_A_FAILURE | _QUIET
 
 
-def _stopped_at_the_limit(row: _Row) -> bool:
-    """The end of a change that the time limit of the main switch stopped before its request:
-    nothing was tried, so it pauses neither the target nor the tool."""
-    return (
-        row.event == "settled"
-        and row.outcome == "failed"
-        and str(row.detail).split("; ", 1)[0] == NOT_SENT_AT_LIMIT
+def _nothing_tried(row: _Row) -> bool:
+    """The end of a change that was stopped before its request by the time limit of the main
+    switch, or because one of several was no longer as it was asked about: nothing was tried, so
+    it pauses neither the target nor the tool."""
+    if row.event != "settled" or row.outcome != "failed":
+        return False
+    parts = str(row.detail).split("; ")
+    return parts[0] == NOT_SENT_AT_LIMIT or (
+        parts[0].startswith("not sent: ") and NOTHING_TRIED in parts[1:]
     )
 
 

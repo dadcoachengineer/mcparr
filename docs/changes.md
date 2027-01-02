@@ -11,7 +11,7 @@ Restarting a download client does interrupt its downloads while it restarts.
 | Lidarr | [Whether albums are monitored, an artist's quality profile and tags](#sonarr-radarr-and-lidarr); [a search for albums](#searching-for-episodes-movies-and-albums). |
 | qBittorrent | [The category and the tags of a torrent](#a-torrents-category-and-tags). |
 | Docker | [A restart of a container you list](#restarting-a-container). |
-| Seerr | [A decline of a pending request](#declining-a-request). |
+| Seerr | [An approval](#approving-a-request) or [a decline](#declining-a-request) of a pending request. |
 
 - **Sonarr may download episodes of a series you monitor.** Monitoring a series does not touch
   which seasons or episodes are monitored.
@@ -143,6 +143,64 @@ What it does not cover:
   no one else's sessions, and an idle answer is then wrong.
 - If the instance's URL points at another server, MCParr can't tell.
 
+## Approving a request
+
+`seerr_approve_request` approves **pending** requests in Seerr, Overseerr or Jellyseerr, movies and
+shows together, 20 in one call at the default limits and never more than 25. Switch on **Approve a
+request** for your Seerr, as [above](#switching-it-on). The token needs the level **Read, write and search**, set under
+**Settings, Access**.
+
+- **Seerr sends each to Radarr or Sonarr,** which can search your indexers and download it. The
+  person who asked can be told. **MCParr can't undo it.**
+- **A show Sonarr already has** can also get a search for its missing episodes in other seasons.
+- **One question covers the whole call.** It names each request, with the seasons and an episode
+  count for a show. The count is from the Sonarr MCParr reads, where MCParr has exactly one Sonarr,
+  Seerr has exactly one Sonarr server that is not 4K, and that Sonarr has the show (not for 4K).
+  MCParr cannot check that the two are the same Sonarr. Otherwise it is what Seerr lists, else not
+  known. A season that Sonarr does not list yet is counted as Seerr lists it, or the count is not
+  known. A season Seerr lists with no episode is not known either.
+- **The title comes from Seerr's own lookup,** which asks TMDB (or the provider you set in Seerr
+  for shows). If it fails, you are still asked, with the TMDB id and a link.
+- **No one.** Under **Who confirms**, **No one** lets one request that is certainly a movie be
+  approved without a question, up to 20 an hour and 100 a day. A show, or more than one request,
+  still asks you.
+- **A refused call of several** keeps each of them from being approved without a question, [as for
+  searches](#searching-for-episodes-movies-and-albums). The others are free at once where one
+  request is the reason: it is not pending or not found, is for another title, is not clearly a movie
+  or a show, has no server MCParr can name, is a second one for a show or comes too soon after one,
+  or the masking settings hide words that name it. So a movie asked for with a show that is already
+  approved can go alone, but after your no it waits.
+- **Each request is read again right before it is sent,** one at a time. One that changed since you
+  were asked is left out and named; it starts no pause, but still counts toward the hourly limit.
+  One change is passed over: the title moving to processing, which happens where another request
+  for it in the same size (4K or not) is approved meanwhile, in Seerr or by another call. If a
+  request cannot be read, is refused, is unclear or does not read back as approved, the rest are
+  not sent. Nothing is sent twice.
+- **One request of a show at a time.** Sonarr can save a series it has just added once more, from
+  what it read before, and switch a newer season off. So a call with two requests for one show and
+  size is refused before you are asked. After MCParr sends one, also where Seerr refuses it or the
+  end is unclear, the next for that show and size is refused for 5 minutes, for all your Seerrs
+  together. Movies, other shows and the other size go as before.
+- **MCParr waits 5 minutes; a slow Sonarr can need longer.** Neither app shows when it is done. For
+  several seasons of one show you can also approve them in Seerr, where the same care applies.
+- **A change found as soon as you answer,** before anything is sent, refuses the whole call.
+  Another call's approval for one of its shows while you are still being asked can do that too. One
+  sent while MCParr is already sending is left out, and the others go.
+- **Approved does not mean it arrived.** Seerr hands it to Radarr or Sonarr after it answers, and
+  MCParr does not check that it got there. An import list can add the same title to another app.
+- A request with no server MCParr can name is not approved: no default server of its type, 4K or
+  not, or a server set on the request that is not of that type.
+- **Jellyseerr and Overseerr approve a request in any state,** so there MCParr's own look right
+  before the send is the only guard.
+
+One call holds no more than the hourly (or daily) limit of indexer changes, 20 an hour by default.
+A larger call is refused at once, before anything is read or asked, and says how many fit. So more
+than 20 requests take more than one yes; raise the limit for up to 25. A call also has a limit of
+time: where Seerr answers very slowly (about a second each time), the last requests of a large call
+are not begun. They are named, and can be asked for again.
+
+Seerr refuses with HTTP 403 if its CSRF protection is on, or if the key may not manage requests.
+
 ## Declining a request
 
 `seerr_decline_request` declines one **pending** request in Seerr, Overseerr or Jellyseerr.
@@ -191,7 +249,8 @@ answer for you.
 
 - A change of more than one item, such as monitoring two episodes: a person confirms, whatever you
   set. One call asks once, so ask your assistant to put several items in one call. More than 25
-  items, or items of different tools, take more than one yes.
+  items (20 requests to approve, at the default limits), or items of different tools, take more
+  than one yes.
 - Any other change: MCParr asks you, unless you choose otherwise below.
 
 MCParr counts only its own questions. Your program may ask before it runs a tool; MCParr cannot turn
@@ -351,7 +410,8 @@ server, read MCParr's data folder or use your signed-in browser can get around a
 - Searches have their own numbers: 20 an hour and 100 a day for each token.
 - After a change, or a question that did not end in a yes, that series waits 10 minutes, even to
   undo the change. A torrent and a container wait the same way, for any change to them, and so do a
-  Seerr request, a movie, an artist and a new tag. For a search, each item it named waits by itself.
+  Seerr request, a movie, an artist and a new tag. For a search or an approval, each item it named
+  waits by itself, and each approval counts as one change toward the numbers above.
 - One change takes up to 25 episodes or albums. `writes.limits.bulk_max` in `config.yaml` lowers
   that.
 - Within an hour, three failures, three noes or three cancelled or unanswered questions pause changes

@@ -28,6 +28,7 @@ class Field:
 
 FIELDS: Final = {
     "albums_as_asked": Field("albums as asked", plural=True),
+    "approved": Field("approved", yes="it is shown approved", no="it is not shown approved"),
     "asked_tags_off_the_item": Field("asked tags no longer on it", plural=True),
     "asked_tags_on_the_item": Field("asked tags on it", plural=True),
     "category": Field("category"),
@@ -87,6 +88,7 @@ def alone(name: str, old: object, new: object) -> bool:
 # A change that says nothing beyond what is asked, as it is said where it was made and where it
 # was only asked for. A search is never said to be done: the app's answer proves the request.
 _BARE: Final = {
+    "approved": ("approved", "approval"),
     "restarted": ("restarted", "restart"),
     "search_requested": ("search requested", "search requested"),
 }

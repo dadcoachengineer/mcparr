@@ -76,6 +76,9 @@ ENDED_AT_LIMIT: Final = (
 # What the journal says of a change that the end stopped between its row ``sending`` and its
 # request. No pause starts on it.
 NOT_SENT_AT_LIMIT: Final = f"not sent: {ENDED_AT_LIMIT.removesuffix('.')}"
+# Beside why one request of a change was left out: it is no longer as it was asked about, so
+# nothing was tried. It is no failure, and no pause starts on it.
+NOTHING_TRIED: Final = "nothing was tried"
 _UTC_TIME: Final = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d{1,6})?(Z|\+00:00)")
 # The end times this process has seen pass, and how many it has seen.
 _ENDED: set[float] = set()

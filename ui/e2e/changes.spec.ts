@@ -310,6 +310,25 @@ for (const [size, width, height] of [
   });
 }
 
+test("the row that approves says it asks for shows and for more than one", async ({
+  page,
+}) => {
+  const line =
+    "No question for one movie, up to 20 an hour, 100 a day. Asks me for shows, or more than one.";
+  const found = searching("model", line);
+  await fakeChanges(page, {
+    ...found,
+    confirmers: [{ ...found.confirmers[0]!, title: "Approve a request" }],
+  });
+  await logIn(page, "/settings/changes");
+  await openAll(page);
+  const row = app(page, /second copy/);
+  await expect(
+    row.getByRole("combobox", { name: /Who confirms: Approve a request/ }),
+  ).toHaveValue("model");
+  await expect(row.locator(".change-notes .warn")).toHaveText(line);
+});
+
 test("where the limits make it ask, the row says so and claims nothing else", async ({ page }) => {
   await fakeChanges(page, searching("model", "No hourly limit, so it asks me.", true));
   await logIn(page, "/settings/changes");
@@ -1792,6 +1811,8 @@ test("the journal says its short words as sentences, and keeps one it does not k
       refused(20, null, "removed 1 rows through row 41"),
       refused(21, null, "after_token; too_fast; elicit_error; limit; source: file"),
       refused(22, null, "not sent: the row was not read; the read back failed"),
+      refused(23, "not sent: an earlier one did not end as planned", "voided; not sent"),
+      refused(24, null, "not sent: It changed since you were asked.; nothing was tried"),
     ],
   });
   await logIn(page, "/journal");
@@ -1824,8 +1845,13 @@ test("the journal says its short words as sentences, and keeps one it does not k
     "Refused after its preview was used. The answer came too fast to be a person's. " +
       "The question to a person failed. Refused by a limit. Read from the configuration.",
   );
+  await expect(said.nth(12)).toContainText("Not sent.");
+  await expect(said.nth(12)).toContainText("An earlier one did not end as planned.");
+  await expect(said.nth(12)).not.toContainText("No longer valid");
   await expect(said.nth(11)).toContainText(
     "Not sent. The journal failed while this was being recorded. The check after it failed.",
   );
   await expect(said.nth(5)).toContainText("not sent: a new reason");
+  await expect(said.nth(13)).toContainText("It changed since you were asked.");
+  await expect(said.nth(13)).not.toContainText("nothing was tried");
 });

@@ -12,8 +12,9 @@ things stalled. It's an open-source MCP server for 32 apps, from the arrs to Tda
 Reading sends no request that makes an app search an indexer, contact a tracker or rescan a
 library. MCParr can also make a few changes, such as turning monitoring of a Sonarr series on or off,
 setting the category or tags of one torrent in qBittorrent, restarting a container you list, or
-declining a pending request in Seerr. Each change is off by default, and MCParr asks you in the
-conversation before it, unless you let the assistant confirm; some changes always need a person.
+approving or declining a pending request in Seerr. Each change is off by default, and MCParr asks
+you in the conversation before it, unless you let the assistant confirm; some changes always need a
+person.
 Sonarr, Radarr and Lidarr may download things, or drop or unmatch a waiting download, because of a
 change, and other tools may act on a category or tag. A
 container you restart does what it does at startup, such as contacting trackers or indexers or

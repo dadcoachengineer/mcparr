@@ -74,7 +74,7 @@ from mcparr.safety.fence import (
     fence,
 )
 from mcparr.safety.masker import MARKERS
-from mcparr.writes.classes import ActionClass, Audience, Effect, reason_sentences
+from mcparr.writes.classes import ActionClass, Audience, Effect, PersonReason, reason_sentences
 from mcparr.writes.spec import (
     FIELD_NAME,
     MAX_ITEM_CHARS,
@@ -291,15 +291,31 @@ _EFFECT_WORDS: Final[Mapping[Effect, str]] = {
     Effect.LOST_WORK: "work in progress is lost",
     Effect.DATA_LOSS: "data can be lost for good",
 }
-# An effect that the question's first words state is not said a second time. It is known by those
-# words themselves, so that an action that words itself otherwise has the effect said.
+# An effect that the question's own words state is not said a second time. It is known by those
+# words themselves, at the start of the first sentence or in the sentence of what the change means,
+# so that an action that words itself otherwise has the effect said.
 _STATED_BY_PHRASE: Final[Mapping[Effect, str]] = {Effect.SEARCH: "Search your indexers "}
+_STATED_BY_MEANING: Final[Mapping[Effect, tuple[str, ...]]] = {
+    Effect.SEARCH: (" can search your indexers", " asks for no search"),
+    Effect.PROVIDER: (" asks TMDB ",),
+}
+# Why a person is asked that the question itself shows: a person is being asked. Answers,
+# previews and refusals say these too.
+_SHOWN_BY_ASKING: Final = frozenset({PersonReason.MANY, PersonReason.SHOW})
 _AUDIENCE_WORDS: Final[Mapping[Audience, str]] = {
     Audience.REQUESTER: "the person who asked",
     Audience.ADMINS: "whoever the app's administrators set it to tell",
     Audience.APP_CHANNELS: "the app's own notification connections",
     Audience.OTHERS: "other people",
 }
+
+
+def _stated(effect: Effect, phrase: str, meaning: str) -> bool:
+    """Whether the question's first words or its sentence of meaning have said ``effect``."""
+    begun_with = _STATED_BY_PHRASE.get(effect)
+    if begun_with is not None and f"{phrase} ".startswith(begun_with):
+        return True
+    return any(words in f" {meaning} " for words in _STATED_BY_MEANING.get(effect, ()))
 
 
 class PromptTooLong(Exception):
@@ -445,7 +461,9 @@ def build_prompt(
         del values[before:]
         return found
 
-    if len(plan.named) == 1 and not plan.items:
+    if plan.label is not None:
+        title = both(*plan.label)
+    elif len(plan.named) == 1 and not plan.items:
         title = both(*plan.named[0])
     else:
         title = shown("title", target.title, cap=most)
@@ -481,20 +499,18 @@ def build_prompt(
         field = named(change.field, change.old)
         parts.append(words.format(field=field, goes=goes(change.field), old=old, new=new))
     parts += [said(one) for one in plan.before_send]
-    parts += reason_sentences(person_reasons(action, plan))
+    parts += reason_sentences(person_reasons(action, plan) - _SHOWN_BY_ASKING)
     if action.cls is ActionClass.DESTRUCTIVE or Effect.DATA_LOSS in action.effects:
         parts.append(_LASTING)
-    if action.meaning is None:
-        parts.append(_UNSAID.format(app=app))
-    else:
-        parts.append(said(action.meaning(plan)))
+    meaning = "" if action.meaning is None else said(action.meaning(plan))
+    parts.append(_UNSAID.format(app=app) if action.meaning is None else meaning)
     # Who is told is said once: not again where the meaning has said it.
     effects = [
         words
         for effect, words in _EFFECT_WORDS.items()
         if effect in action.effects
         and not (effect is Effect.NOTIFY and action.meaning_names_audience)
-        and not (effect in _STATED_BY_PHRASE and f"{phrase} ".startswith(_STATED_BY_PHRASE[effect]))
+        and not _stated(effect, phrase, meaning)
     ]
     if effects:
         parts.append(_ALSO.format(effects="; ".join(effects)))

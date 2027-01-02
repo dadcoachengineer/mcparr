@@ -21,6 +21,20 @@ const NOTES: Record<string, string> = {
   voided:
     "No longer valid: the settings or the token's level changed, or the time limit was reached.",
   "voided; playing": "Not sent: its media server was playing.",
+  "voided; not sent": "Not sent.",
+  // Why the rest of a change of several was not begun.
+  "an earlier one did not end as planned": "An earlier one did not end as planned.",
+  "the call had too little time left": "The call had too little time left.",
+  "it could not be sent safely": "It could not be sent safely.",
+  "the call ended first": "The call ended first.",
+  "MCParr sent an approval for this show just now":
+    "MCParr sent an approval for this show just now.",
+  "refused by a limit: MCParr's journal could not be read":
+    "Refused by a limit: MCParr's journal could not be read.",
+  "refused by a limit: MCParr's journal went back to an earlier state":
+    "Refused by a limit: MCParr's journal went back to an earlier state.",
+  "refused by a limit: the clock could not be read":
+    "Refused by a limit: the clock could not be read.",
   "gate; late answer": "It came after the question had closed.",
   // Why a target was paused, after the limit's name.
   "the last question about it ended in a no": "The last question about it ended in a no.",
@@ -74,6 +88,7 @@ const NOTES: Record<string, string> = {
   "the app says the search did not finish": "The app says the search did not finish.",
   "the read back differs": "Reading it again shows something else than planned.",
   "the read back could not tell": "Reading it again could not tell what happened.",
+  "the app's answer did not show what happened": "The app's answer did not show what happened.",
   "the read back failed": "The check after it failed.",
   "reviewed by the owner": "You looked at it.",
   held_value_removed: "A stored password or key was removed from this entry.",
@@ -96,8 +111,12 @@ const ARGUMENT = "the argument ";
 const own = (of: Record<string, string>, key: string): string | undefined =>
   Object.hasOwn(of, key) ? of[key] : undefined;
 
-// A change's line in the words of the page: only "guard: …" is one of MCParr's short words.
+// A change's line in the words of the page: only "guard: …", and why one of several was not
+// begun ("not sent: …"), are MCParr's short words.
 export function changeWords(plan: string): string {
+  if (plan.startsWith("not sent: ")) {
+    return own(NOTES, plan.slice("not sent: ".length)) ?? plan;
+  }
   if (!plan.startsWith("guard: ")) {
     return plan;
   }
@@ -115,6 +134,8 @@ const BEHIND = /^the head was one row behind, at row (\d+)$/;
 const PRUNED = /^removed (\d+) rows through row (\d+)$/;
 const TRIED = /^a change to it was tried (.+) ago$/;
 const NOT_SENT = "not sent: ";
+// Beside why one of several was left out, for MCParr's limits: the reason says enough.
+const NOTHING_TRIED = "nothing was tried";
 const LATE = "gate; late answer";
 
 // Whether a row is for an answer that came after its question had closed.
@@ -166,15 +187,15 @@ export function noteWords(note: string): string {
     return restored;
   }
   // Parts are joined with "; ", and one may hold that itself: what is not known stays as written.
-  const parts = note.split("; ");
+  const parts = note.split("; ").filter((part) => part !== NOTHING_TRIED);
   // Two parts that are said as one: a late answer, a limit with its name, and a restart that a
   // playing media server held up (counted as voided).
   if (isLateAnswer(note)) {
     parts.splice(0, 2, LATE);
   } else if (parts[0] === "limit" && parts[1] !== undefined && parts[1] !== "held_value_removed") {
     parts.splice(0, 2, `Refused by a limit: ${parts[1]}.`);
-  } else if (parts[0] === "voided" && parts[1] === "playing") {
-    parts.splice(0, 2, "voided; playing");
+  } else if (parts[0] === "voided" && (parts[1] === "playing" || parts[1] === "not sent")) {
+    parts.splice(0, 2, `voided; ${parts[1]}`);
   }
   return parts
     .map((part) => partWords(part) ?? part)

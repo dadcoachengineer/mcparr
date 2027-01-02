@@ -241,6 +241,11 @@ CREATE TABLE IF NOT EXISTS writes_lease (
     expires REAL NOT NULL,
     beat REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS writes_apart (
+    ref TEXT PRIMARY KEY,
+    attempt TEXT NOT NULL,
+    sent_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS writes_snapshot (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     policy TEXT NOT NULL,

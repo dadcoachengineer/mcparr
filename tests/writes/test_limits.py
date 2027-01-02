@@ -1333,10 +1333,18 @@ def test_values_given_directly_are_held_to_the_same_bounds() -> None:
     assert (found.preview_per_hour, found.cooldown_minutes, found.bulk_max) == (0, MAX_MINUTES, 0)
 
 
-@pytest.mark.parametrize("found", [Refusal(one, 90.0) for one in Limit])
+@pytest.mark.parametrize("found", [Refusal(one, 90.0) for one in Limit if one is not Limit.APART])
 def test_a_message_names_the_limit_and_when_it_ends(found: Refusal) -> None:
     assert found.limit.value in found.message
     assert found.message.endswith("It ends in about 2 minutes.")
+
+
+def test_the_wait_after_the_same_thing_says_the_actions_words() -> None:
+    found = Refusal(Limit.APART, 240.0, words="Just now.")
+    assert found.message == "Just now. Ask again in about 4 minutes. Nothing was sent."
+    assert Refusal(Limit.APART, 0.5, words="Just now.").message.startswith(
+        "Just now. Ask again in about 1 minute. "
+    )
 
 
 def test_how_long_the_pause_after_a_restore_lasts(tmp_path: Path) -> None:

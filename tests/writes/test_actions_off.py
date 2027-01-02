@@ -66,6 +66,7 @@ SHIPPED_IMPORTS = [
     "SET_MOVIE_MONITORED, "
     "SET_MOVIE_PROFILE",
     "from mcparr.writes.actions.seerr import DECLINE_REQUEST",
+    "from mcparr.writes.actions.seerr_approve import APPROVE_REQUEST",
     "from mcparr.writes.actions.sonarr import "
     "CHANGE_SERIES_TAGS, "
     "CREATE_SONARR_TAG, "
@@ -96,6 +97,7 @@ SHIPPED_ACTIONS = [
     "SEARCH_EPISODE",
     "SEARCH_MOVIE",
     "SEARCH_ALBUM",
+    "APPROVE_REQUEST",
 ]
 
 

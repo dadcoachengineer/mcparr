@@ -16,7 +16,10 @@ client looks once more right before the first byte. What is recorded as the outc
 client did, never what the action says.
 
 At most one request follows from a code: the store gives one call at a time the turn, and no turn
-after one that reached the send. A preview lives in the memory of the process that made it, so a
+after one that reached the send. One action takes several requests after one yes of a person (an
+action with ``sends_each``, :meth:`Confirms._send_each`): one for each thing, each once, by a
+client and with a row of its own, and none after the first that does not end as planned. A preview
+lives in the memory of the process that made it, so a
 restart or another process knows no code.
 
 A refusal before the store answered cannot know what an earlier call with the code did, and says
@@ -26,13 +29,14 @@ so. A refusal of the call that holds the turn may say that nothing was sent.
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import logging
 import math
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager, asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Final, NoReturn
 
 import anyio
@@ -56,9 +60,17 @@ from mcparr.tools.registry import ToolContext, ToolInput
 from mcparr.writes.classes import Confirmer, Tier, allows, reason_sentences
 from mcparr.writes.elicit import ANSWERED_RUN, session_of, with_way_out
 from mcparr.writes.guard import GuardRefused, check_arguments
-from mcparr.writes.journal import Entry, Journal, Refused, Settler
+from mcparr.writes.journal import Entry, Journal, Refused, Settler, new_attempt
 from mcparr.writes.lease import Lease
-from mcparr.writes.limits import Limits, Reason, Refusal, SendCheck, Subject, target_reference
+from mcparr.writes.limits import (
+    Limit,
+    Limits,
+    Reason,
+    Refusal,
+    SendCheck,
+    Subject,
+    target_reference,
+)
 from mcparr.writes.preview import (
     CHANGED,
     HEALTH_LIMITS,
@@ -79,12 +91,14 @@ from mcparr.writes.preview import (
     Unmade,
     authorization_of,
     declared_now,
+    each_of,
+    journal_target,
     plan_words,
     refusal_words,
     row_words,
     way_out,
 )
-from mcparr.writes.settings import NOT_SENT_AT_LIMIT, WriteSettings
+from mcparr.writes.settings import NOT_SENT_AT_LIMIT, NOTHING_TRIED, WriteSettings
 from mcparr.writes.spec import (
     ApplyResult,
     Change,
@@ -133,6 +147,8 @@ PREPARE_SECONDS: Final = 60.0
 # How long a call that is over waits for the row that says so.
 ROW_SECONDS: Final = 10.0
 BUSY: Final = "MCParr is busy, so preview again."
+# The time of the call that has to be left for one more of several requests to be begun.
+SEND_ROOM_SECONDS: Final = 30.0
 # The threads that confirmations wait for locks in: their own, so that a held lock takes none of
 # those the tools read in.
 THREADS: Final = 4
@@ -208,6 +224,8 @@ def own_line(text: str) -> tuple[str, str, str]:
 
 UNANSWERED_DRIFT: Final = "the app did not answer, and the read back differs"
 UNTOLD: Final = "the read back could not tell"
+# For an action that says its own words for an unclear answer: nothing was read again.
+UNCLEAR: Final = "the app's answer did not show what happened"
 ANSWERED_WITH_ERROR: Final = "the app answered with an error, which does not say what it did"
 ERROR_DRIFT: Final = "the app answered with an error, and the read back differs"
 PENDING: Final = "The journal does not hold the end of this change yet."
@@ -234,8 +252,9 @@ class _Sender:
         self.wait = client.wait
         self.status: int | None = None
         self.why: str | None = None
-        # The sentence of a refusal by the action itself, before its request.
+        # The sentence of a refusal by the action itself, before its request, and its code.
         self.refusal: str | None = None
+        self.refusal_code: str | None = None
         # The same with the app's names it lists, for the answer alone.
         self.refusal_words: str | None = None
         self.code = reasons.INTERNAL
@@ -318,7 +337,30 @@ class _Change:
     confirmed_by: str
     latency_ms: int | None
     """How long the confirmation took, or None for the time from the turn to the row."""
+    attempt: str = ""
+    """The journal's id of this request's rows: the preview's, but for a later one of several."""
+    sends: int = 1
+    """The requests that have to fit the limits before this one is sent."""
+    first: bool = True
+    """Whether no request of the preview has been recorded as sent yet."""
     epoch: int = 0
+
+    def __post_init__(self) -> None:
+        self.attempt = self.attempt or self.turn.preview_id
+
+
+@dataclass(frozen=True)
+class _Came:
+    """What came of one of several requests: ``word`` is ``done``, ``skipped``, ``early`` (left
+    unsent as too soon), ``unverified``, ``drift``, ``unknown``, ``refused`` or ``unsent``,
+    ``why`` what is said beside its name."""
+
+    word: str
+    why: str = ""
+    notes: tuple[str, ...] = ()
+    written: bool = True
+    reason: str | None = None
+    status: int | None = None
 
 
 @dataclass(frozen=True)
@@ -326,6 +368,8 @@ class _Ended:
     outcome: str
     detail: str | None = None
     status: int | None = None
+    # Goes beside the detail in the journal, and into no answer.
+    mark: str | None = None
 
 
 class Confirms:
@@ -358,6 +402,7 @@ class Confirms:
         self._applying = applying
         self._tell_pending = tell_pending
         self.apply_seconds = APPLY_SECONDS
+        self.send_room = SEND_ROOM_SECONDS
         self.prepare_seconds = PREPARE_SECONDS
         self.pool = anyio.CapacityLimiter(THREADS)
         self._ending = ending
@@ -452,6 +497,10 @@ class Confirms:
     def cut_off(self, call: Call, *, stopping: bool) -> Reply:
         """The answer to a call whose deadline or a stop cancelled it."""
         cause = STOPPING if stopping else "timed out"
+        reason = reasons.STOPPED if stopping else reasons.TIMED_OUT
+        # What came of each of several requests says more than any sentence for the whole.
+        if call.so_far is not None:
+            return Reply("error", reason, f"{cause}. {call.so_far}")
         if call.at_once:
             said = NOTHING
             if call.may_have_sent():
@@ -466,7 +515,6 @@ class Confirms:
             said = PERSON_SENT_BEFORE
         else:
             said = MAY_HAVE_SENT_BEFORE
-        reason = reasons.STOPPED if stopping else reasons.TIMED_OUT
         return Reply("error", reason, f"{cause}. {said}")
 
     async def _confirm(self, call: Call, patience: anyio.CancelScope) -> Reply:
@@ -682,6 +730,9 @@ class Confirms:
                 said = f"{NOW_ASK} {why or _CALL_AND_ASK} {NOTHING}"
             await self._end(call, gate, turn, said)
         subject = self._subject(call, gate, turn, turn.plan)
+        if len(each_of(call.action, turn.plan)) > 1:
+            # After the yes, what is too soon is left unsent one by one, and the others go.
+            subject = replace(subject, apart=())
         refusal = await self._thread(self._limits.confirm, subject)
         if refusal is not None:
             self.tell_owner(refusal)
@@ -714,7 +765,13 @@ class Confirms:
         """Send the confirmed change of ``turn``, under its target's lock. This is the one way a
         change is sent, whoever confirmed it. ``patience`` bounds the wait before the row that
         says it is being sent."""
-        async with self._target(gate.instance, turn.plan.target.identity):
+        identities = {turn.plan.target.identity}
+        if call.action.sends_each is not None:
+            # Also each thing's own, which a call for it alone holds.
+            identities |= set(turn.plan.parts)
+        async with contextlib.AsyncExitStack() as held:
+            for identity in sorted(identities):
+                await held.enter_async_context(self._target(gate.instance, identity))
             return await self._locked(
                 call,
                 arguments,
@@ -847,6 +904,10 @@ class Confirms:
             changed = UNASKED_CHANGED if call.at_once else TARGET_CHANGED
             await self._end(call, gate, turn, changed, plan=turn.plan, confirmed_by=confirmed_by)
         change = _Change(call, gate, turn, fresh, kept, started, confirmed_by, latency_ms)
+        singles = each_of(call.action, fresh)
+        if len(singles) > 1:
+            # A plan of more than one thing gives the reason MANY, so a person said the yes.
+            return await self._send_each(change, singles, patience)
         try:
             expected, writes, read = await self._previews.request_of(call, gate, fresh)
         except GuardRefused as found:
@@ -952,7 +1013,7 @@ class Confirms:
             return "the journal takes no change, so preview again"
         try:
             held = self._journal.fence(
-                change.turn.preview_id,
+                change.attempt,
                 self._lease,
                 change.epoch,
                 wait=LEASE_LOOK_SECONDS,
@@ -970,8 +1031,36 @@ class Confirms:
         self, change: _Change, client: WriteClient, look: _Look, patience: anyio.CancelScope
     ) -> Reply:
         """Record the change as ``sending``, run the action, and record how it ended."""
+        replies: list[Reply] = []
+
+        def done(ended: _Ended, sender: _Sender, result: ApplyResult | None, written: bool) -> None:
+            reply = self._said(change, ended, sender, result, written)
+            change.turn.settle(_encoded(reply, ended.outcome))
+            replies.append(reply)
+
+        def keep(reply: Reply, _: Refusal | None) -> None:
+            change.turn.settle(_encoded(reply, "failed"))
+
+        refused = await self._sent(change, client, look, patience, done=done, keep=keep)
+        return replies[0] if refused is None else refused
+
+    async def _sent(
+        self,
+        change: _Change,
+        client: WriteClient,
+        look: _Look,
+        patience: anyio.CancelScope,
+        *,
+        done: Callable[[_Ended, _Sender, ApplyResult | None, bool], None],
+        keep: Callable[[Reply, Refusal | None], None],
+    ) -> Reply | None:
+        """One request, from its row to the row of its end, which ``done`` is told whatever
+        happened. Where no row could be made, nothing is sent: the refusal is given to ``keep``
+        at once and returned."""
         call, gate, turn = change.call, change.gate, change.turn
-        check = self._limits.check(self._subject(call, gate, turn, change.plan))
+        subject = self._previews.subject_of(call, gate, change.plan, attempt=change.attempt)
+        # The place of this one request, and before the first of several the room for all.
+        check = self._limits.check(replace(subject, sends=change.sends))
         latency_ms = change.latency_ms
         if latency_ms is None:
             latency_ms = round((time.monotonic() - change.started) * 1000)
@@ -999,27 +1088,302 @@ class Confirms:
                     # A thread was free in time. From here the row may be stored.
                     anyio.from_thread.run_sync(setattr, patience, "deadline", math.inf)
                     return self._journal.append_sending(
-                        turn.preview_id, entry, self._lease, check=check
+                        change.attempt, entry, self._lease, check=check
                     )
 
                 change.epoch = await self._thread(append)
                 call.journaled = True
             except Exception as error:  # noqa: BLE001 - nothing was sent, whatever failed
                 with anyio.CancelScope(shield=True):
-                    return await self._not_recorded(change, check, error)
+                    return await self._not_recorded(change, check, error, keep)
             result: ApplyResult | None = None
             try:
-                turn.sending()
+                if change.first:
+                    turn.sending()
                 await anyio.lowlevel.checkpoint_if_cancelled()
                 result = await self._apply(change, sender, look)
             finally:
                 # The end is recorded whatever happened, a cancel included.
                 with anyio.CancelScope(shield=True):
+                    if subject.apart and client.state in (SendState.UNUSED, SendState.NOT_SENT):
+                        await self._thread(self._limits.not_sent, change.attempt)
                     ended = self._judge(change, client.state, sender, look, result)
                     written = await self._record_end(change, ended, result=result)
-                    reply = self._said(change, ended, sender, result, written)
-                    turn.settle(_encoded(reply, ended.outcome))
+                    done(ended, sender, result, written)
+        return None
+
+    # --- several requests after one yes -----------------------------------------------------------
+
+    async def _send_each(
+        self, change: _Change, singles: tuple[Plan, ...], patience: anyio.CancelScope
+    ) -> Reply:
+        """Send the requests of ``singles`` in order, each as a change of one is sent: its row,
+        its own client for its one request, the action's read right before it, and the row of its
+        end. One that is no longer as it was asked about is left unsent and the next goes on; any
+        other end that is not the planned one stops the rest, which get a row that says so.
+        The answer says what came of each, also where the call is cut off."""
+        call, gate, turn = change.call, change.gate, change.turn
+        each = call.action.sends_each
+        assert each is not None  # noqa: S101 - each_of gave several
+        came: list[_Came] = []
+        sent = False
+        # Whether a request has its ``sending`` row. The question's own attempt goes to the first
+        # of ``came``, sent or not.
+        begun = False
+        sending: list[WriteClient] = []
+        stopped: str | None = None
+        reply: Reply | None = None
+        call.may_have_sent = lambda: (
+            sent or any(c.state not in (SendState.UNUSED, SendState.NOT_SENT) for c in sending)
+        )
+        with self._applying():
+            try:
+                for single in singles:
+                    stopped = self._no_more(call)
+                    if stopped is not None:
+                        break
+                    await anyio.lowlevel.checkpoint_if_cancelled()
+                    # Another call may have sent one of the same thing since the yes.
+                    refusal = await self._too_soon(change, single)
+                    if refusal is not None:
+                        if refusal.limit is not Limit.APART:
+                            self.tell_owner(refusal)
+                            stopped = f"refused by a limit: {refusal.named}"
+                            break
+                        await self._leave_early(change, single, came, refusal)
+                        continue
+                    part = replace(
+                        change,
+                        plan=single,
+                        attempt="" if not came else new_attempt(),
+                        sends=1 if sent else len(singles) - len(came),
+                        first=not begun,
+                        epoch=0,
+                    )
+                    try:
+                        expected, writes, read = await self._previews.request_of(call, gate, single)
+                        look = _Look(functools.partial(self._why_not, part))
+                        client = self._client(gate, writes, expected, read, look)
+                    except (GuardRefused, Stop, ValueError, TypeError, RequestNotAllowed) as error:
+                        _log.error(
+                            "%s: one of several requests cannot be built (%s)",
+                            call.action.name,
+                            type(error).__name__,
+                        )
+                        stopped = "it could not be sent safely"
+                        break
+                    sending.append(client)
+                    try:
+                        await self._send_one(part, client, look, patience, came)
+                        begun = begun or came[-1].word != "early"
+                    finally:
+                        sent = sent or client.state not in (SendState.UNUSED, SendState.NOT_SENT)
+                        with anyio.CancelScope(shield=True):
+                            await client.aclose()
+                    if came[-1].word not in ("done", "skipped", "early"):
+                        stopped = "an earlier one did not end as planned"
+                        break
+            except BaseException:
+                stopped = "the call ended first"
+                raise
+            finally:
+                with anyio.CancelScope(shield=True):
+                    await self._leave_unsent(change, singles, came, stopped)
+                    reply = self._said_of_each(change, singles, came)
+                    call.so_far = reply.text
+                    word = "applied" if _all_done(singles, came) else "partly_applied"
+                    turn.settle(_encoded(reply, word))
+        assert reply is not None  # noqa: S101 - the finally block made it, or raised
         return reply
+
+    async def _too_soon(self, change: _Change, single: Plan) -> Refusal | None:
+        """Why ``single`` may not be sent for :attr:`~mcparr.writes.spec.ActionSpec.apart`: it is
+        too soon, or the limits cannot tell."""
+        subject = self._previews.subject_of(change.call, change.gate, single)
+        if not subject.apart:
+            return None
+        return await self._thread(self._limits.apart, subject)
+
+    def _early(self, change: _Change, refusal: Refusal) -> _Came:
+        """What came of one left unsent as too soon, with when to ask again."""
+        apart = change.call.action.apart
+        assert apart is not None  # noqa: S101 - the limits refused for it
+        return _Came("early", f"{apart.words} {refusal.again}", reason=reasons.REFUSED)
+
+    async def _leave_early(
+        self, change: _Change, single: Plan, came: list[_Came], refusal: Refusal
+    ) -> None:
+        """Leave ``single`` unsent, with its row, and let the others go."""
+        call, gate, turn = change.call, change.gate, change.turn
+        attempt = None if came else turn.preview_id
+        came.append(self._early(change, refusal))
+        apart = call.action.apart
+        assert apart is not None  # noqa: S101 - the limits refused for it
+        call.journaled = True
+        with anyio.move_on_after(ROW_SECONDS, shield=True):
+            await self._previews.record(
+                call,
+                Reason.UNSENT,
+                gate.token_id,
+                gate.tier,
+                plan=single,
+                state=fingerprint(single),
+                # Without the time left, which a row read later would give wrongly.
+                said=f"not sent: {apart.words.removesuffix('.')}",
+                attempt=attempt,
+                confirmed_by=change.confirmed_by,
+            )
+
+    def _no_more(self, call: Call) -> str | None:
+        """Why no further request of several is begun, or None."""
+        if self._service.stopping:
+            return "MCParr is stopping"
+        deadline = call.deadline
+        if deadline is not None and deadline.deadline - anyio.current_time() < self.send_room:
+            return "the call had too little time left"
+        return None
+
+    async def _send_one(
+        self,
+        change: _Change,
+        client: WriteClient,
+        look: _Look,
+        patience: anyio.CancelScope,
+        came: list[_Came],
+    ) -> None:
+        """:meth:`_sent` for one of several, with what came of it added to ``came``."""
+        call = change.call
+        each = call.action.sends_each
+        assert each is not None  # noqa: S101 - _send_each
+
+        def done(ended: _Ended, sender: _Sender, result: ApplyResult | None, written: bool) -> None:
+            notes = () if result is None else result.notes
+            left = not (ended.detail or "").startswith("not sent")
+            word, why = "drift", ""
+            reason: str | None = reasons.APP_ERROR
+            if ended.outcome == "applied":
+                word, reason = "done", None
+            elif ended.outcome == "applied_unverified":
+                word = "unverified"
+            elif ended.outcome == "unknown":
+                word, reason = "unknown", sender.code
+            elif ended.outcome == "drift":
+                found = () if result is None else result.observed
+                why = "; ".join(_differs(one) for one in self._found(change, found))
+            elif not left:
+                word, reason = "unsent", reasons.REFUSED
+                if sender.refusal is not None and ended.detail == f"not sent: {sender.refusal}":
+                    why = sender.refusal
+                    if sender.refusal_code in each.skips:
+                        word = "skipped"
+                else:
+                    why = (ended.detail or "").removeprefix("not sent: ")
+            else:
+                word, reason = "refused", sender.code
+                why = call.action.refusal_notes.get(sender.status or 0, "")
+            status = sender.status if word in ("refused", "unknown") else None
+            came.append(_Came(word, why, notes if left else (), written, reason, status))
+
+        def keep(reply: Reply, refusal: Refusal | None) -> None:
+            if refusal is not None and refusal.limit is Limit.APART:
+                came.append(self._early(change, refusal))
+                return
+            came.append(
+                _Came("unsent", reply.text.removesuffix(NOTHING).strip(), reason=reply.reason)
+            )
+
+        await self._sent(change, client, look, patience, done=done, keep=keep)
+
+    async def _leave_unsent(
+        self,
+        change: _Change,
+        singles: tuple[Plan, ...],
+        came: list[_Came],
+        stopped: str | None,
+    ) -> None:
+        """A row for each request that was not begun, so that the journal shows every one."""
+        call, gate, turn = change.call, change.gate, change.turn
+        for single in singles[len(came) :]:
+            # The question's own attempt gets an end, also where nothing was begun.
+            attempt = None if came else turn.preview_id
+            came.append(_Came("unsent", stopped or "the call ended first", reason=reasons.REFUSED))
+            call.journaled = True
+            with anyio.move_on_after(ROW_SECONDS):
+                await self._previews.record(
+                    call,
+                    Reason.UNSENT,
+                    gate.token_id,
+                    gate.tier,
+                    plan=single,
+                    state=fingerprint(single),
+                    said=f"not sent: {stopped}",
+                    attempt=attempt,
+                    confirmed_by=change.confirmed_by,
+                )
+
+    def _said_of_each(self, change: _Change, singles: tuple[Plan, ...], came: list[_Came]) -> Reply:
+        """The answer of a change that took several requests."""
+        action = change.call.action
+        each = action.sends_each
+        assert each is not None  # noqa: S101 - _send_each
+        app, word = action.app, each.done
+        said = self._previews.describe(
+            change.call, change.gate.instance, change.plan, reasons="unsaid"
+        )
+        headings = {
+            "done": word.capitalize(),
+            "unverified": f"{word.capitalize()} by {app}'s answer, but not read back",
+            "drift": f"Sent, but {app} shows something else",
+            "unknown": f"Unclear: MCParr cannot tell whether {app} {word} it",
+            "refused": f"Refused by {app}",
+            "skipped": "Not sent",
+            "early": "Not sent",
+            "unsent": "Not sent",
+        }
+        groups: dict[str, list[str]] = {}
+        for label, one in zip(said.items, came, strict=True):
+            beside = one.why.rstrip(".")
+            if one.status is not None:
+                beside = f"{beside} (HTTP {one.status})".strip()
+            line = f"- {label}: {beside}" if beside else f"- {label}"
+            groups.setdefault(headings[one.word], []).append(line)
+        words = [one.word for one in came]
+        done = words.count("done")
+        head = f"{done} of {len(singles)} {action.items_word} {word}."
+        left = any(one not in ("skipped", "early", "unsent") for one in words)
+        if not left:
+            head = f"{head} {NOTHING}"
+        elif any(one not in ("done", "skipped", "early") for one in words):
+            head = f"{head} {LOOK.format(app=app)}"
+        if left and change.confirmed_by == BY_A_PERSON:
+            head = f"{head} {ANSWERED_RUN}"
+        lines: list[str] = []
+        for heading, found in groups.items():
+            lines += [f"{heading} ({len(found)}):", *found]
+        lines += list(dict.fromkeys(self._service.mask(n) for one in came for n in one.notes))
+        if not all(one.written for one in came):
+            lines.append(PENDING)
+        text = "\n".join([head, said.heading, *lines])
+        # Some left unsent because they changed is no failure: everything else went as asked.
+        if done and all(one in ("done", "skipped", "early") for one in words):
+            status = "applied" if done == len(singles) else "partly_applied"
+            structured: dict[str, Any] = {
+                "status": status,
+                "tool": action.name,
+                "instance": said.instance,
+                "replayed": False,
+                "already_applied": False,
+                "message": " ".join([head, *lines]),
+                "target": {"title": said.title, "path_ending": said.tail},
+                "changes": said.changes,
+                "items": said.items,
+                "notes": lines,
+            }
+            return Reply("ok", None, text, structured)
+        left_out = ("done", "skipped", "early")
+        reason = next((one.reason for one in came if one.word not in left_out), None)
+        outcome = "error" if left else "refused"
+        return Reply(outcome, reason or reasons.REFUSED, text)
 
     async def _apply(self, change: _Change, sender: _Sender, look: _Look) -> ApplyResult | None:
         action, gate = change.call.action, change.gate
@@ -1042,6 +1406,7 @@ class Confirms:
                 except PlanRefused as found:
                     declare_for_call(found.declared)
                     sender.refusal = found.message
+                    sender.refusal_code = found.code
                     with holding(self._service.held_since(change.call.began)):
                         sender.refusal_words = refusal_words(action.service, found)
                 except Exception as error:  # noqa: BLE001 - the client says what was sent
@@ -1058,7 +1423,13 @@ class Confirms:
                 await context.close()
         return result
 
-    async def _not_recorded(self, change: _Change, check: SendCheck, error: Exception) -> Reply:
+    async def _not_recorded(
+        self,
+        change: _Change,
+        check: SendCheck,
+        error: Exception,
+        keep: Callable[[Reply, Refusal | None], None],
+    ) -> Reply:
         """The row ``sending`` was not stored, so nothing is sent."""
         call, gate, turn = change.call, change.gate, change.turn
         if isinstance(error, Refused):
@@ -1078,15 +1449,19 @@ class Confirms:
         else:
             text = f"{why[:1].upper()}{why[1:].rstrip('.')}. {NOTHING}"
         reply = Reply("refused", reasons.REFUSED, text)
-        turn.settle(_encoded(reply, "failed"))
+        keep(reply, refusal)
         try:
+            # Its row can be stored with only the head file not written: nothing left all the
+            # same. An attempt that the check did not mark keeps the mark an earlier one has.
+            if check.marked:
+                await self._after(self._limits.not_sent, change.attempt)
             await self._after(check.release)
         except Exception as failed:  # noqa: BLE001 - nothing was sent either way
             _log.warning("a refused change was not tidied up (%s)", type(failed).__name__)
         # A failure after the row was stored would leave it open for this process's life.
         stored: bool | None = None
         try:
-            rows = await self._after(self._journal.rows, turn.preview_id)
+            rows = await self._after(self._journal.rows, change.attempt)
             stored = any(row["event"] == "sending" for row in rows)
         except Exception as failed:  # noqa: BLE001 - nothing was sent either way
             _log.warning("the journal was not read after a refusal (%s)", type(failed).__name__)
@@ -1102,7 +1477,9 @@ class Confirms:
                 gate.tier,
                 plan=change.plan,
                 state=change.kept.fingerprint,
-                attempt=turn.preview_id if turn.needs_person else None,
+                attempt=change.attempt
+                if turn.needs_person and change.attempt == turn.preview_id
+                else None,
                 limit=refusal,
             )
         return reply
@@ -1119,7 +1496,10 @@ class Confirms:
         if state in (SendState.UNUSED, SendState.NOT_SENT):
             why = look.why or sender.why
             if why is None and sender.refusal is not None:
-                return _Ended("failed", f"not sent: {sender.refusal}", sender.status)
+                each = change.call.action.sends_each
+                left_out = each is not None and sender.refusal_code in each.skips
+                mark = NOTHING_TRIED if left_out else None
+                return _Ended("failed", f"not sent: {sender.refusal}", sender.status, mark)
             if why is None and self._service.stopping:
                 why = "MCParr is stopping"
             if why is None:
@@ -1154,7 +1534,9 @@ class Confirms:
             detail = "the read back differs" if words is None else words.drift_detail
             return _Ended("drift", detail, sender.status)
         if outcome is Outcome.UNKNOWN:
-            return _Ended("unknown", UNTOLD, sender.status)
+            words = change.call.action.outcome_words
+            detail = UNTOLD if words is None or words.unclear is None else UNCLEAR
+            return _Ended("unknown", detail, sender.status)
         return _Ended("applied_unverified", "the read back failed", sender.status)
 
     async def _record_end(
@@ -1168,11 +1550,11 @@ class Confirms:
         """Write the outcome, with the journal's full waits; False where it still waits."""
         # What else the read back found goes beside the outcome, for the owner to see later.
         noted = result.notes if result is not None and result.keep_notes else ()
-        words = "; ".join(one for one in (ended.detail, *noted) if one) or None
+        words = "; ".join(one for one in (ended.detail, ended.mark, *noted) if one) or None
         detail = self._previews.without_replaced(change.call, Entry(detail=words)).detail
         try:
             written = await self._settler.settle(
-                change.turn.preview_id,
+                change.attempt,
                 ended.outcome,
                 status=ended.status,
                 latency_ms=round((time.monotonic() - change.started) * 1000),
@@ -1275,7 +1657,7 @@ class Confirms:
                 "drift": words.drift,
                 "unknown": words.unknown,
             }.get(ended.outcome)
-            if ended.detail == UNTOLD and words.unclear is not None:
+            if ended.detail == UNCLEAR:
                 said_as = words.unclear
             if ended.detail == "the app refused the change":
                 said_as, reason = words.refused, sender.code
@@ -1487,7 +1869,7 @@ class Confirms:
                 tool=call.action.name,
                 instance=gate.instance,
                 action_class=call.action.cls.value,
-                target=plan.target.title,
+                target=journal_target(plan),
                 target_ref=target_reference(gate.instance, plan.target.identity),
                 plan=plan_words(plan),
                 items=plan.items,
@@ -1535,6 +1917,10 @@ class Confirms:
                 limit=limit,
             )
         raise Stop(reply)
+
+
+def _all_done(singles: tuple[Plan, ...], came: list[_Came]) -> bool:
+    return len(came) == len(singles) and all(one.word == "done" for one in came)
 
 
 def _expired(gate: Gate, kept: Kept, *, person: bool) -> bool:

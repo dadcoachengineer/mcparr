@@ -290,7 +290,7 @@ async def test_two_parents_are_one_question_and_one_post(
     assert len(person.asked) == 1
     question = person.asked[0]
     assert "2 in all" in question
-    assert "takes more than one item" in question
+    assert "takes more than one item" not in question  # the person is being asked
     parent = {EPISODES: "The Made-Up Harbour", MOVIES: "The Made-Up Harbour"}
     assert parent.get(tool, "The Made-Up Choir") in question
     (posted,) = app.posted()
@@ -1025,6 +1025,8 @@ def test_true_is_not_the_id_1_in_the_answer_of_a_command() -> None:
 def assert_unclear(rig: ArrRig, text: str, result: Any) -> None:
     assert result.is_error, text
     assert rig.rows()[-1]["outcome"] == "unknown"
+    # Nothing was read again, and the journal does not say that it was.
+    assert rig.rows()[-1]["detail"] == "the app's answer did not show what happened"
     assert (
         "Sonarr answered, but not as expected (HTTP 201), so MCParr cannot tell whether it "
         "started the search. MCParr sent it once and does not retry. Look in Sonarr." in text
