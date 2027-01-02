@@ -1370,6 +1370,7 @@ async def test_what_is_held_costs_no_dry_run_no_question_and_no_yes(
         # The same two, asked about as ever, and sent on the yes.
         again = await client.call_tool(tool, dict(TWO[tool]))
         assert not again.is_error, said(again)
+        assert ONE_AT_A_TIME not in said(again)
         assert len(person.asked) == 1
     assert len(app.posted()) == 1
 
@@ -1477,3 +1478,29 @@ async def test_several_refused_while_one_of_them_is_on_its_way_stop_it(
         result = await client.call_tool(tool, alone(tool))
         assert TOGETHER in said(result), said(result)
     assert apps[KIND[tool]].posted() == []
+
+
+async def test_a_voided_question_that_cannot_be_ended_is_not_said_to_be_answerable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig, apps = build(tmp_path, monkeypatch)
+    waiting = Hanging()
+    async with (
+        serving(rig) as s,  # type: ignore[arg-type]
+        s.client(waiting) as client,
+        anyio.create_task_group() as group,
+    ):
+
+        async def first() -> None:
+            await client.call_tool(EPISODES, dict(ONE[EPISODES]))
+
+        group.start_soon(first)
+        await waiting.arrived.wait()
+        # The question is in the call that asked it, so nothing can end it before its answer.
+        choose_no_one(rig)
+        async with s.client(Person()) as other:
+            beside = await other.call_tool(EPISODES, dict(ONE[EPISODES]))
+        assert beside.is_error
+        assert "if the settings changed since, its answer sends nothing" in said(beside)
+        waiting.answer()
+    assert apps["sonarr"].posted() == []
