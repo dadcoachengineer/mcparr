@@ -132,6 +132,10 @@ def notes() -> set[str]:
         "it could not be sent safely",
         "the call ended first",
         seerr_approve.APART_WORDS.removesuffix("."),
+        *(
+            f"refused by a limit: {one.value}"
+            for one in (limits.Limit.UNREADABLE, limits.Limit.REWOUND, limits.Limit.CLOCK)
+        ),
         settings.NOT_SENT_AT_LIMIT.removeprefix(NOT_SENT),
         "source: web",
         "source: file",

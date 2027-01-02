@@ -178,9 +178,10 @@ request** for your Seerr, as [above](#switching-it-on). The token needs the leve
   twice.
 - **One request of a show at a time.** Sonarr can save a series it has just added once more, from
   what it read before, and switch a newer season off. So a call with two requests for one show and
-  size is refused before you are asked. After MCParr sends one, also where the end is unclear, the
-  next for that show and size is refused for 5 minutes. Movies, other shows and the other size go as
-  before.
+  size is refused before you are asked. After MCParr sends one, also where Seerr refuses it or the
+  end is unclear, the next for that show and size is refused for 5 minutes, for all your Seerrs
+  together. One that another call sends while you are asked is left out, and the others go. Movies,
+  other shows and the other size go as before.
 - **MCParr waits 5 minutes; a slow Sonarr can need longer.** Neither app shows when it is done. For
   several seasons of one show you can also approve them in Seerr, where the same care applies.
 - **A change found as soon as you answer,** before anything is sent, refuses the whole call.

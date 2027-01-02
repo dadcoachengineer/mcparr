@@ -670,7 +670,7 @@ class Previews:
                 sends=len(each_of(call.action, plan)),
                 unasked=at_once and not dry_run,
                 asked=self._asked(call, gate.instance, arguments),
-                **self._apart(call.action, gate.instance, plan),
+                **self._apart(call.action, plan),
             ),
             plan=plan,
             state=state,
@@ -903,10 +903,10 @@ class Previews:
             sends=len(each_of(call.action, plan)),
             unasked=call.at_once if unasked is None else unasked,
             asked=self._asked(call, gate.instance, self.typed(call)),
-            **self._apart(call.action, gate.instance, plan),
+            **self._apart(call.action, plan),
         )
 
-    def _apart(self, action: ActionSpec, instance: str, plan: Plan) -> dict[str, Any]:
+    def _apart(self, action: ActionSpec, plan: Plan) -> dict[str, Any]:
         """The fields of :class:`Subject` for :attr:`~mcparr.writes.spec.ActionSpec.apart`."""
         apart = action.apart
         if apart is None:
@@ -914,7 +914,10 @@ class Previews:
         found = (apart.key(one) for one in each_of(action, plan))
         return {
             "apart": tuple(
-                (target_reference(instance, one[0]), one[1]) for one in found if one is not None
+                # No instance: two of them may feed one app, as two Seerrs one Sonarr.
+                (target_reference("", one[0]), one[1])
+                for one in found
+                if one is not None
             ),
             "apart_seconds": apart.seconds,
             "apart_words": apart.words,

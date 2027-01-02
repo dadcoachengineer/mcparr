@@ -630,7 +630,7 @@ def _about(request_id: int, found: PlanRefused, several: bool) -> PlanRefused:
 # more, from what it loaded before: a second season sent meanwhile is switched off again. Neither
 # app shows when it is done, so the time is a choice and no proof.
 APART_SECONDS: Final = 300.0
-APART_WORDS: Final = "Another season of this show was approved just now."
+APART_WORDS: Final = "MCParr sent an approval for this show just now."
 
 
 def _show_of(facts: Mapping[str, object]) -> str | None:
@@ -935,8 +935,8 @@ APPROVE_REQUEST: Final = ActionSpec(
     description=(
         "Approves pending requests in Seerr, Overseerr or Jellyseerr, movies and shows together, "
         "25 at most, and no more than the hourly limit of indexer changes (20 by default). Put "
-        "every request the user asked for in one call, but one alone for each show: send a show's "
-        "next one 5 minutes later. Seerr then sends each to Radarr or Sonarr, "
+        "every request the user asked for in one call, with only one request for each show; send "
+        "a show's next one 5 minutes later. Seerr then sends each to Radarr or Sonarr, "
         "which can search your indexers and download; for a series Sonarr has, also its missing "
         "episodes of other seasons. The person who asked can be told, and MCParr can't undo it. "
         "Seerr refuses this with CSRF protection on."

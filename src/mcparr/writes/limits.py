@@ -104,6 +104,8 @@ class Reason(Enum):
     as ``VOIDED``, by the part before ``;``: nothing failed."""
 
 
+# How far the two clocks may differ, in seconds, for a time left to be told.
+CLOCKS_AGREE: Final = 60.0
 _QUIET: Final = frozenset({Reason.LIMIT.value, Reason.GATE.value})
 # A reason that is not one of these, or cannot be read, counts in all three.
 _NOT_A_FAILURE: Final = frozenset(
@@ -192,11 +194,18 @@ class Refusal:
         return f"ends in about {minutes} minute{'' if minutes == 1 else 's'}"
 
     @property
+    def again(self) -> str:
+        """For :attr:`Limit.APART`: when to ask again."""
+        if self.ends_in is None:
+            return "Ask again in a few minutes."
+        minutes = max(1, math.ceil(self.ends_in / 60))
+        unit = "minute" if minutes == 1 else "minutes"
+        return f"Ask again in about {minutes} {unit}."
+
+    @property
     def message(self) -> str:
-        if self.limit is Limit.APART and self.ends_in is not None:
-            minutes = max(1, math.ceil(self.ends_in / 60))
-            unit = "minute" if minutes == 1 else "minutes"
-            return f"{self.words} Ask again in about {minutes} {unit}. Nothing was sent."
+        if self.limit is Limit.APART:
+            return f"{self.words} {self.again} Nothing was sent."
         text = f"Refused by a limit: {self.named}. Nothing was sent."
         if self.fits is not None:
             text = (
@@ -509,9 +518,12 @@ class SendCheck:
         self._limits = limits
         self._subject = subject
         self.refusal: Refusal | None = None
+        self.marked = False
+        """Whether it wrote down when :attr:`Subject.apart` was sent."""
 
     def __call__(self, conn: sqlite3.Connection) -> str | None:
         self.refusal = self._limits._allow_send(conn, self._subject)
+        self.marked = self.refusal is None and bool(self._subject.apart)
         return None if self.refusal is None else self.refusal.message
 
     def release(self) -> None:
@@ -849,8 +861,9 @@ class Limits:
     def _mark(self, conn: sqlite3.Connection, subject: Subject) -> None:
         """In the transaction of the ``sending`` row, so that of two calls one sees the other."""
         wall, mono = self._wall(), self._monotonic()
+        # One row for each thing ever sent, and none is removed by age: a clock set forward must
+        # not drop one that is fresh.
         for reference, _ in subject.apart:
-            conn.execute("DELETE FROM writes_apart WHERE sent_at < ?", (wall - DAY,))
             conn.execute(
                 "INSERT OR REPLACE INTO writes_apart (ref, attempt, sent_at) VALUES (?, ?, ?)",
                 (reference, subject.attempt, wall),
@@ -858,19 +871,25 @@ class Limits:
             self._marked[reference] = (wall, mono)
 
     def _too_soon(self, subject: Subject) -> Refusal | None:
-        """As :meth:`_rows` last read it. The age is the smaller of the two clocks'."""
+        """As :meth:`_rows` last read it. The age is the smaller of the two clocks', and a time
+        left is told only where they agree."""
         for reference, name in subject.apart:
             sent_at = self._marks.get(reference)
             if sent_at is None:
                 continue
-            age = max(0.0, self._wall() - sent_at)
+            walled = self._wall() - sent_at
             here = self._marked.get(reference)
             if here is not None and here[0] == sent_at:
-                age = min(age, self._monotonic() - here[1])
+                kept = self._monotonic() - here[1]
+                agree = abs(walled - kept) <= CLOCKS_AGREE
+            else:
+                kept, agree = walled, walled >= -CLOCKS_AGREE
+            age = max(0.0, min(walled, kept))
             if age < subject.apart_seconds:
                 said = subject.apart_words
                 words = f"{name}: {said}" if subject.sends > 1 else said
-                return Refusal(Limit.APART, subject.apart_seconds - age, words=words)
+                left = subject.apart_seconds - age if agree else None
+                return Refusal(Limit.APART, left, words=words)
         return None
 
     def _release(self, attempt: str) -> None:

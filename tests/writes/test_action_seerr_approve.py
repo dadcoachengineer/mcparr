@@ -20,6 +20,7 @@ from typing import Any, cast
 import anyio
 import httpx
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from mcparr.kinds import KINDS
@@ -34,7 +35,9 @@ from mcparr.writes.classes import ActionClass, Audience, Confirmer, Effect, Tier
 from mcparr.writes.elicit import build_prompt
 from mcparr.writes.journal import Journal
 from mcparr.writes.limits import LimitSettings
+from mcparr.writes.preview import LIMITS_MESSAGE
 from mcparr.writes.spec import ActionSpecError, Change, Plan, Target
+from mcparr.writes.token import Turn
 from mcparr.writes.wclient import WriteClient
 from writes import arr_rig
 from writes.arr_rig import ArrRig, switches
@@ -1831,7 +1834,7 @@ def test_sending_each_needs_a_person_and_the_cap(broken: dict[str, Any]) -> None
 
 # --- one request of a show at a time -------------------------------------------------------------
 
-TOO_SOON = "Another season of this show was approved just now."
+TOO_SOON = "MCParr sent an approval for this show just now."
 
 
 def _refusal_of_both(*numbers: int) -> str:
@@ -1852,7 +1855,7 @@ def _later(rig: ArrRig, monkeypatch: pytest.MonkeyPatch, seconds: float) -> None
 
 def _mark(rig: ArrRig, show_number: int = SHOW_TMDB, is4k: bool = False) -> None:
     """As another call's send of the show leaves it."""
-    reference = limits.target_reference("seerr", f"show:{show_number}:{is4k}")
+    reference = limits.target_reference("", f"show:{show_number}:{is4k}")
     with rig.db.transaction() as conn:
         conn.execute(
             "INSERT OR REPLACE INTO writes_apart VALUES (?, 'other', ?)", (reference, time.time())
@@ -2080,41 +2083,223 @@ async def test_of_two_calls_at_once_one_goes(
     assert _marks(rig) == 1
 
 
-async def test_a_yes_that_comes_inside_the_wait_sends_nothing(
+def test_the_description_says_one_request_for_each_show() -> None:
+    assert (
+        "with only one request for each show; send a show's next one 5 minutes later"
+        in APPROVE_REQUEST.description
+    )
+
+
+SOON_ROW = f"not sent: {TOO_SOON.removesuffix('.')}"
+
+
+def _plans(rig: ArrRig) -> list[str]:
+    return [str(row["plan"]) for row in rig.rows()]
+
+
+async def test_a_yes_for_one_show_that_comes_inside_the_wait_sends_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app = FakeSeerr(show(12, (1,)), movie(11))
+    app = FakeSeerr(show(12, (1,)))
     rig = build(tmp_path, monkeypatch, app)
 
     async def meanwhile() -> None:
         _mark(rig)
 
-    text, result, person = await approve(
-        rig, show(12), movie(11), person=Person(meanwhile=meanwhile)
-    )
+    text, result, person = await approve(rig, show(12), person=Person(meanwhile=meanwhile))
     assert result.is_error, text
-    assert f"Request 12: {TOO_SOON}" in text, text
+    assert f"{TOO_SOON} Ask again in about 5 minutes." in text, text
     assert (len(person.asked), app.posts) == (1, [])
 
 
-async def test_a_show_sent_by_another_call_during_the_sends_is_left_and_the_rest_go(
+@pytest.mark.parametrize("place", [0, 1, 2], ids=["first", "middle", "last"])
+@pytest.mark.parametrize("seen", ["after the yes", "by the row's check"])
+async def test_a_show_sent_by_another_call_is_left_and_the_rest_go_on_the_same_yes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: int, seen: str
+) -> None:
+    asked = [movie(11), movie(14, MOVIE_TMDB + 1)]
+    asked.insert(place, show(13, (2,)))
+    app = FakeSeerr(*asked)
+    rig = build(tmp_path, monkeypatch, app)
+    assert rig.service.harness is not None
+    previews = rig.service.harness.previews
+    real = previews.request_of
+
+    async def built(call: Any, gate: Any, plan: Plan) -> Any:
+        # Between the look before it and the row: the check of the row alone can see it.
+        if plan.facts["type"] == "tv":
+            _mark(rig)
+        return await real(call, gate, plan)
+
+    async def meanwhile() -> None:
+        if seen == "after the yes":
+            _mark(rig)
+        else:
+            monkeypatch.setattr(previews, "request_of", built)
+
+    marked: list[int] = []
+    turn_sending = Turn.sending
+
+    def sending(self: Turn) -> None:
+        marked.append(len(app.posts))
+        turn_sending(self)
+
+    monkeypatch.setattr(Turn, "sending", sending)
+    person = Person(meanwhile=meanwhile)
+    text, result, _ = await approve(rig, *asked, person=person)
+    assert not result.is_error, text
+    assert app.posts == [11, 14], text
+    # The kept answer is marked as sending once, before the first request that leaves.
+    assert marked == [0]
+    assert "2 of 3 requests approved." in text
+    assert f"{TOO_SOON} Ask again in about 5 minutes" in text, text
+    assert len(person.asked) == 1
+    assert [outcome for _, outcome in ends(rig)] == ["applied", "applied"]
+    # The question has its end, and no row holds a time that goes stale.
+    (question,) = [row["attempt"] for row in rig.rows() if row["event"] == "asked"]
+    ended = [row["event"] for row in rig.rows() if row["attempt"] == question][1:]
+    assert "refused" in ended or "sending" in ended, ended
+    # Ended by what happened to it, not afterwards as a question left behind.
+    assert not [row for row in rig.rows() if row["detail"] == "after_token"]
+    assert not [plan for plan in _plans(rig) if "Ask again" in plan]
+    if seen == "after the yes":
+        assert SOON_ROW in _plans(rig)
+
+
+async def test_where_every_one_is_too_soon_after_the_yes_nothing_is_sent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    asked = (movie(11), show(13, (2,)), movie(14, MOVIE_TMDB + 1))
+    asked = (show(12, (1,)), _other_show(13))
     app = FakeSeerr(*asked)
-
-    async def meanwhile(_: httpx.Request) -> httpx.Response:
-        _mark(rig)
-        app.requests[11]["status"] = 2
-        return httpx.Response(200, json=app.requests[11])
-
-    app.faults[("POST", "/api/v1/request/11/approve", 1)] = meanwhile
+    app.shows[SHOW_TMDB + 1] = {**app.shows[SHOW_TMDB], "id": SHOW_TMDB + 1}
     rig = build(tmp_path, monkeypatch, app)
-    text, _, _ = await approve(rig, *asked)
-    assert app.posts == [11, 14], text
-    assert "2 of 3 requests approved." in text
-    assert TOO_SOON.removesuffix(".") in text
-    assert f"not sent: {TOO_SOON.removesuffix('.')}" in [str(row["plan"]) for row in rig.rows()]
+
+    async def meanwhile() -> None:
+        _mark(rig)
+        _mark(rig, SHOW_TMDB + 1)
+
+    text, result, _ = await approve(rig, *asked, person=Person(meanwhile=meanwhile))
+    assert result.is_error, text
+    assert "0 of 2 requests approved. Nothing was sent." in text, text
+    assert app.posts == []
+    (question,) = [row["attempt"] for row in rig.rows() if row["event"] == "asked"]
+    assert [(row["event"], row["detail"]) for row in rig.rows() if row["attempt"] == question] == [
+        ("asked", None),
+        ("refused", "voided; not sent"),
+    ]
+
+
+@pytest.mark.parametrize("place", [1, 2], ids=["middle", "last"])
+@pytest.mark.parametrize(
+    "limit", [limits.Limit.UNREADABLE, limits.Limit.REWOUND, limits.Limit.CLOCK]
+)
+async def test_limits_that_cannot_tell_stop_the_rest_and_the_owner_is_told(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: int, limit: limits.Limit
+) -> None:
+    asked = [movie(11), movie(14, MOVIE_TMDB + 1)]
+    asked.insert(place, show(13, (2,)))
+    app = FakeSeerr(*asked)
+    rig = build(tmp_path, monkeypatch, app)
+    assert rig.service.harness is not None
+    monkeypatch.setattr(rig.service.harness.limits, "apart", lambda subject: limits.Refusal(limit))
+    text, result, _ = await approve(rig, *asked)
+    assert result.is_error, text
+    sent = [one["id"] for one in asked[:place]]
+    assert app.posts == sent, text
+    why = f"refused by a limit: {limit.value}"
+    assert why in text, text
+    assert _plans(rig).count(f"not sent: {why}") == 3 - place
+    assert any(one.message == LIMITS_MESSAGE for one in rig.health.messages())
+
+
+async def test_the_wait_counts_for_every_seerr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dump = yaml.safe_dump
+
+    def with_two(config: dict[str, Any]) -> str:
+        first = next(one for one in config["instances"] if one["name"] == "seerr")
+        config["instances"].append({**copy.deepcopy(first), "name": "seerr-two"})
+        entries = config["writes"]["instances"]
+        entries["seerr-two"] = copy.deepcopy(entries["seerr"])
+        return str(dump(config))
+
+    app = FakeSeerr(show(12, (1,)), show(13, (2,)))
+    with monkeypatch.context() as patched:
+        patched.setattr(yaml, "safe_dump", with_two)
+        rig = build(tmp_path, monkeypatch, app)
+    async with served(rig) as (client, _, _):
+        first = await client.call_tool(NAME, {**wanted(show(12)), "instance": "seerr"})
+        second = await client.call_tool(NAME, {**wanted(show(13)), "instance": "seerr-two"})
+    assert not first.is_error, said(first)
+    assert TOO_SOON in said(second), said(second)
+    assert app.posts == [12]
+
+
+async def test_a_clock_set_forward_a_day_drops_no_fresh_mark(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = FakeSeerr(show(12, (1,)), _other_show(14), show(13, (2,)))
+    app.shows[SHOW_TMDB + 1] = {**app.shows[SHOW_TMDB], "id": SHOW_TMDB + 1}
+    rig = build(tmp_path, monkeypatch, app)
+    async with served(rig) as (client, _, _):
+        await client.call_tool(NAME, wanted(show(12)))
+        assert rig.service.harness is not None
+        monkeypatch.setattr(rig.service.harness.limits, "_wall", lambda: time.time() + 2 * 86400)
+        assert not (await client.call_tool(NAME, wanted(_other_show(14)))).is_error
+        result = await client.call_tool(NAME, wanted(show(13)))
+    assert f"{TOO_SOON} Ask again in a few minutes." in said(result), said(result)
+    assert app.posts == [12, 14]
+
+
+@pytest.mark.parametrize(
+    ("walled", "restarted", "when"),
+    [
+        (-3600, False, "in a few minutes"),
+        (-61, False, "in a few minutes"),
+        (-59, False, "in about 5 minutes"),
+        (61, False, "in a few minutes"),
+        (59, False, "in about 5 minutes"),
+        (-61, True, "in a few minutes"),
+        (-59, True, "in about 5 minutes"),
+    ],
+)
+async def test_a_time_is_told_only_where_the_clocks_agree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, walled: int, restarted: bool, when: str
+) -> None:
+    app = FakeSeerr(show(12, (1,)), show(13, (2,)))
+    rig = build(tmp_path, monkeypatch, app)
+    async with served(rig) as (client, _, _):
+        await client.call_tool(NAME, wanted(show(12)))
+        assert rig.service.harness is not None
+        limits_of = rig.service.harness.limits
+        if restarted:
+            limits_of._marked.clear()
+        monkeypatch.setattr(limits_of, "_wall", lambda: time.time() + walled)
+        result = await client.call_tool(NAME, wanted(show(13)))
+    assert f"{TOO_SOON} Ask again {when}." in said(result), said(result)
+
+
+async def test_a_row_stored_without_its_head_file_holds_nothing_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = FakeSeerr(show(12, (1,)), show(13, (2,)))
+    rig = build(tmp_path, monkeypatch, app)
+    assert rig.service.harness is not None
+    real = rig.service.harness.confirms._journal.append_sending
+
+    def unwritten(*arguments: Any, **more: Any) -> int:
+        real(*arguments, **more)
+        raise journal.Refused(journal.Code.UNWRITABLE, "not sent: the head file was not written")
+
+    async with served(rig) as (client, _, _):
+        with monkeypatch.context() as patched:
+            patched.setattr(rig.service.harness.confirms._journal, "append_sending", unwritten)
+            assert (await client.call_tool(NAME, wanted(show(12)))).is_error
+        assert _marks(rig) == 0
+        result = await client.call_tool(NAME, wanted(show(13)))
+    assert not result.is_error, said(result)
+    assert app.posts == [13]
 
 
 async def test_a_series_sonarr_knows_by_its_tmdb_id_alone_is_counted(

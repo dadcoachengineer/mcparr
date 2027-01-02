@@ -27,8 +27,14 @@ const NOTES: Record<string, string> = {
   "the call had too little time left": "The call had too little time left.",
   "it could not be sent safely": "It could not be sent safely.",
   "the call ended first": "The call ended first.",
-  "Another season of this show was approved just now":
-    "Another season of this show was approved just now.",
+  "MCParr sent an approval for this show just now":
+    "MCParr sent an approval for this show just now.",
+  "refused by a limit: MCParr's journal could not be read":
+    "Refused by a limit: MCParr's journal could not be read.",
+  "refused by a limit: MCParr's journal went back to an earlier state":
+    "Refused by a limit: MCParr's journal went back to an earlier state.",
+  "refused by a limit: the clock could not be read":
+    "Refused by a limit: the clock could not be read.",
   "gate; late answer": "It came after the question had closed.",
   // Why a target was paused, after the limit's name.
   "the last question about it ended in a no": "The last question about it ended in a no.",

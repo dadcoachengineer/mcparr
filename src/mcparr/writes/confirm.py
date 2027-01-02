@@ -62,7 +62,15 @@ from mcparr.writes.elicit import ANSWERED_RUN, session_of, with_way_out
 from mcparr.writes.guard import GuardRefused, check_arguments
 from mcparr.writes.journal import Entry, Journal, Refused, Settler, new_attempt
 from mcparr.writes.lease import Lease
-from mcparr.writes.limits import Limits, Reason, Refusal, SendCheck, Subject, target_reference
+from mcparr.writes.limits import (
+    Limit,
+    Limits,
+    Reason,
+    Refusal,
+    SendCheck,
+    Subject,
+    target_reference,
+)
 from mcparr.writes.preview import (
     CHANGED,
     HEALTH_LIMITS,
@@ -343,8 +351,9 @@ class _Change:
 
 @dataclass(frozen=True)
 class _Came:
-    """What came of one of several requests: ``word`` is ``done``, ``skipped``, ``unverified``,
-    ``drift``, ``unknown``, ``refused`` or ``unsent``, ``why`` what is said beside its name."""
+    """What came of one of several requests: ``word`` is ``done``, ``skipped``, ``early`` (left
+    unsent as too soon), ``unverified``, ``drift``, ``unknown``, ``refused`` or ``unsent``,
+    ``why`` what is said beside its name."""
 
     word: str
     why: str = ""
@@ -721,6 +730,9 @@ class Confirms:
                 said = f"{NOW_ASK} {why or _CALL_AND_ASK} {NOTHING}"
             await self._end(call, gate, turn, said)
         subject = self._subject(call, gate, turn, turn.plan)
+        if len(each_of(call.action, turn.plan)) > 1:
+            # After the yes, what is too soon is left unsent one by one, and the others go.
+            subject = replace(subject, apart=())
         refusal = await self._thread(self._limits.confirm, subject)
         if refusal is not None:
             self.tell_owner(refusal)
@@ -1026,7 +1038,7 @@ class Confirms:
             change.turn.settle(_encoded(reply, ended.outcome))
             replies.append(reply)
 
-        def keep(reply: Reply) -> None:
+        def keep(reply: Reply, _: Refusal | None) -> None:
             change.turn.settle(_encoded(reply, "failed"))
 
         refused = await self._sent(change, client, look, patience, done=done, keep=keep)
@@ -1040,7 +1052,7 @@ class Confirms:
         patience: anyio.CancelScope,
         *,
         done: Callable[[_Ended, _Sender, ApplyResult | None, bool], None],
-        keep: Callable[[Reply], None],
+        keep: Callable[[Reply, Refusal | None], None],
     ) -> Reply | None:
         """One request, from its row to the row of its end, which ``done`` is told whatever
         happened. Where no row could be made, nothing is sent: the refusal is given to ``keep``
@@ -1115,6 +1127,9 @@ class Confirms:
         assert each is not None  # noqa: S101 - each_of gave several
         came: list[_Came] = []
         sent = False
+        # Whether a request has its ``sending`` row. The question's own attempt goes to the first
+        # of ``came``, sent or not.
+        begun = False
         sending: list[WriteClient] = []
         stopped: str | None = None
         reply: Reply | None = None
@@ -1128,16 +1143,21 @@ class Confirms:
                     if stopped is not None:
                         break
                     await anyio.lowlevel.checkpoint_if_cancelled()
-                    # Another call may have sent one of the same thing since the yes. Before the
-                    # first, the check of its row says so for the whole call.
-                    if came and await self._leave_too_soon(change, single, came):
+                    # Another call may have sent one of the same thing since the yes.
+                    refusal = await self._too_soon(change, single)
+                    if refusal is not None:
+                        if refusal.limit is not Limit.APART:
+                            self.tell_owner(refusal)
+                            stopped = f"refused by a limit: {refusal.named}"
+                            break
+                        await self._leave_early(change, single, came, refusal)
                         continue
                     part = replace(
                         change,
                         plan=single,
                         attempt="" if not came else new_attempt(),
                         sends=1 if sent else len(singles) - len(came),
-                        first=not came,
+                        first=not begun,
                         epoch=0,
                     )
                     try:
@@ -1155,11 +1175,12 @@ class Confirms:
                     sending.append(client)
                     try:
                         await self._send_one(part, client, look, patience, came)
+                        begun = begun or came[-1].word != "early"
                     finally:
                         sent = sent or client.state not in (SendState.UNUSED, SendState.NOT_SENT)
                         with anyio.CancelScope(shield=True):
                             await client.aclose()
-                    if came[-1].word not in ("done", "skipped"):
+                    if came[-1].word not in ("done", "skipped", "early"):
                         stopped = "an earlier one did not end as planned"
                         break
             except BaseException:
@@ -1175,16 +1196,30 @@ class Confirms:
         assert reply is not None  # noqa: S101 - the finally block made it, or raised
         return reply
 
-    async def _leave_too_soon(self, change: _Change, single: Plan, came: list[_Came]) -> bool:
-        """Leave ``single`` unsent where :attr:`~mcparr.writes.spec.ActionSpec.apart` says it is
-        too soon, and let the others go."""
-        call, gate = change.call, change.gate
-        subject = self._previews.subject_of(call, gate, single)
-        refusal = await self._thread(self._limits.apart, subject) if subject.apart else None
-        if refusal is None or call.action.apart is None:
-            return False
-        why = refusal.words.removesuffix(".")
-        came.append(_Came("skipped", why, reason=reasons.REFUSED))
+    async def _too_soon(self, change: _Change, single: Plan) -> Refusal | None:
+        """Why ``single`` may not be sent for :attr:`~mcparr.writes.spec.ActionSpec.apart`: it is
+        too soon, or the limits cannot tell."""
+        subject = self._previews.subject_of(change.call, change.gate, single)
+        if not subject.apart:
+            return None
+        return await self._thread(self._limits.apart, subject)
+
+    def _early(self, change: _Change, refusal: Refusal) -> _Came:
+        """What came of one left unsent as too soon, with when to ask again."""
+        apart = change.call.action.apart
+        assert apart is not None  # noqa: S101 - the limits refused for it
+        return _Came("early", f"{apart.words} {refusal.again}", reason=reasons.REFUSED)
+
+    async def _leave_early(
+        self, change: _Change, single: Plan, came: list[_Came], refusal: Refusal
+    ) -> None:
+        """Leave ``single`` unsent, with its row, and let the others go."""
+        call, gate, turn = change.call, change.gate, change.turn
+        attempt = None if came else turn.preview_id
+        came.append(self._early(change, refusal))
+        apart = call.action.apart
+        assert apart is not None  # noqa: S101 - the limits refused for it
+        call.journaled = True
         with anyio.move_on_after(ROW_SECONDS, shield=True):
             await self._previews.record(
                 call,
@@ -1193,10 +1228,11 @@ class Confirms:
                 gate.tier,
                 plan=single,
                 state=fingerprint(single),
-                said=f"not sent: {why}",
+                # Without the time left, which a row read later would give wrongly.
+                said=f"not sent: {apart.words.removesuffix('.')}",
+                attempt=attempt,
                 confirmed_by=change.confirmed_by,
             )
-        return True
 
     def _no_more(self, call: Call) -> str | None:
         """Why no further request of several is begun, or None."""
@@ -1248,7 +1284,10 @@ class Confirms:
             status = sender.status if word in ("refused", "unknown") else None
             came.append(_Came(word, why, notes if left else (), written, reason, status))
 
-        def keep(reply: Reply) -> None:
+        def keep(reply: Reply, refusal: Refusal | None) -> None:
+            if refusal is not None and refusal.limit is Limit.APART:
+                came.append(self._early(change, refusal))
+                return
             came.append(
                 _Came("unsent", reply.text.removesuffix(NOTHING).strip(), reason=reply.reason)
             )
@@ -1298,6 +1337,7 @@ class Confirms:
             "unknown": f"Unclear: MCParr cannot tell whether {app} {word} it",
             "refused": f"Refused by {app}",
             "skipped": "Not sent",
+            "early": "Not sent",
             "unsent": "Not sent",
         }
         groups: dict[str, list[str]] = {}
@@ -1310,10 +1350,10 @@ class Confirms:
         words = [one.word for one in came]
         done = words.count("done")
         head = f"{done} of {len(singles)} {action.items_word} {word}."
-        left = any(one not in ("skipped", "unsent") for one in words)
+        left = any(one not in ("skipped", "early", "unsent") for one in words)
         if not left:
             head = f"{head} {NOTHING}"
-        elif any(one not in ("done", "skipped") for one in words):
+        elif any(one not in ("done", "skipped", "early") for one in words):
             head = f"{head} {LOOK.format(app=app)}"
         if left and change.confirmed_by == BY_A_PERSON:
             head = f"{head} {ANSWERED_RUN}"
@@ -1325,7 +1365,7 @@ class Confirms:
             lines.append(PENDING)
         text = "\n".join([head, said.heading, *lines])
         # Some left unsent because they changed is no failure: everything else went as asked.
-        if done and all(one in ("done", "skipped") for one in words):
+        if done and all(one in ("done", "skipped", "early") for one in words):
             status = "applied" if done == len(singles) else "partly_applied"
             structured: dict[str, Any] = {
                 "status": status,
@@ -1340,7 +1380,8 @@ class Confirms:
                 "notes": lines,
             }
             return Reply("ok", None, text, structured)
-        reason = next((one.reason for one in came if one.word not in ("done", "skipped")), None)
+        left_out = ("done", "skipped", "early")
+        reason = next((one.reason for one in came if one.word not in left_out), None)
         outcome = "error" if left else "refused"
         return Reply(outcome, reason or reasons.REFUSED, text)
 
@@ -1387,7 +1428,7 @@ class Confirms:
         change: _Change,
         check: SendCheck,
         error: Exception,
-        keep: Callable[[Reply], None],
+        keep: Callable[[Reply, Refusal | None], None],
     ) -> Reply:
         """The row ``sending`` was not stored, so nothing is sent."""
         call, gate, turn = change.call, change.gate, change.turn
@@ -1408,8 +1449,12 @@ class Confirms:
         else:
             text = f"{why[:1].upper()}{why[1:].rstrip('.')}. {NOTHING}"
         reply = Reply("refused", reasons.REFUSED, text)
-        keep(reply)
+        keep(reply, refusal)
         try:
+            # Its row can be stored with only the head file not written: nothing left all the
+            # same. An attempt that the check did not mark keeps the mark an earlier one has.
+            if check.marked:
+                await self._after(self._limits.not_sent, change.attempt)
             await self._after(check.release)
         except Exception as failed:  # noqa: BLE001 - nothing was sent either way
             _log.warning("a refused change was not tidied up (%s)", type(failed).__name__)
