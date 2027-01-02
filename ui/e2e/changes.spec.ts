@@ -1812,6 +1812,7 @@ test("the journal says its short words as sentences, and keeps one it does not k
       refused(21, null, "after_token; too_fast; elicit_error; limit; source: file"),
       refused(22, null, "not sent: the row was not read; the read back failed"),
       refused(23, "not sent: an earlier one did not end as planned", "voided; not sent"),
+      refused(24, null, "not sent: It changed since you were asked.; nothing was tried"),
     ],
   });
   await logIn(page, "/journal");
@@ -1851,4 +1852,6 @@ test("the journal says its short words as sentences, and keeps one it does not k
     "Not sent. The journal failed while this was being recorded. The check after it failed.",
   );
   await expect(said.nth(5)).toContainText("not sent: a new reason");
+  await expect(said.nth(13)).toContainText("It changed since you were asked.");
+  await expect(said.nth(13)).not.toContainText("nothing was tried");
 });

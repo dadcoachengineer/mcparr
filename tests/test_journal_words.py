@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from mcparr.writes import confirm, guard, journal, limits, person, settings
-from mcparr.writes.actions import arr_search
+from mcparr.writes.actions import arr_search, seerr_approve
 
 ROOT = Path(__file__).resolve().parents[1]
 WRITES = ROOT / "src/mcparr/writes"
@@ -131,6 +131,7 @@ def notes() -> set[str]:
         "the call had too little time left",
         "it could not be sent safely",
         "the call ended first",
+        *seerr_approve.HELD.values(),
         settings.NOT_SENT_AT_LIMIT.removeprefix(NOT_SENT),
         "source: web",
         "source: file",

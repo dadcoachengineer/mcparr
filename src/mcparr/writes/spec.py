@@ -439,6 +439,19 @@ type MeaningFn = Callable[[Plan], str]
 FIELD_NAME: Final = re.compile(r"[A-Za-z][A-Za-z0-9_.]{0,63}")
 
 
+class Arrival(Enum):
+    """What a look at an app says of a request it was sent, before the next one of its group."""
+
+    ARRIVED = "arrived"
+    WAITING = "waiting"
+    FAILED = "failed"
+    BLIND = "blind"
+    """Nothing stored will show when the app is done with it."""
+
+
+Watch = Callable[["PlanContext"], Awaitable[Arrival]]
+
+
 @dataclass(frozen=True, kw_only=True)
 class SendsEach:
     """For an action whose one change takes several requests, one for each thing, sent in order
@@ -457,6 +470,14 @@ class SendsEach:
     wanted: Callable[[ToolInput], int]
     """How many things a call names, from its arguments alone: a call larger than a limit is
     refused before anything is read for it."""
+    group: Callable[[Plan], str | None]
+    """The name of what a thing's request touches after the app has answered, or None. Things of
+    one name are not sent until the app is seen to be done with the one before."""
+    watch: Callable[[PlanContext, Plan], Awaitable[Watch]]
+    """Reads, right before a thing is sent that another of its group follows, what will show that
+    the app is done with it, and gives the look to take until then."""
+    held: Mapping[Arrival, str]
+    """Why a thing was not sent, for each end of the wait but ``ARRIVED``, without a full stop."""
 
 
 @dataclass(frozen=True, kw_only=True)

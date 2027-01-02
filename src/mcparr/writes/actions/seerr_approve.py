@@ -32,11 +32,13 @@ Jellyseerr (the same repository, tag ``v2.7.3``) and of Overseerr
   about: PRD rule R1 names the exception.
 
 The action reads a configured Sonarr's series and episodes (GET alone), to count what a Sonarr
-that has the show would search.
+that has the show would search, and its series to see that a season reached it.
 
 One call is one question at most. Several requests are sent one by one after one yes
 (:class:`~mcparr.writes.spec.SendsEach`): each is read again right before its own send, one that
-changed is left unsent, and the first other end that is not as planned stops the rest.
+changed is left unsent, and the first other end that is not as planned stops the rest. Requests for
+one show go one at a time (:func:`group`, :func:`watch`), since Seerr hands them on after it
+answers.
 """
 
 from __future__ import annotations
@@ -53,6 +55,7 @@ from mcparr.kinds.common import InstanceName
 from mcparr.outbound.client import ServiceError
 from mcparr.outbound.rules import _json_value
 from mcparr.safety import masker
+from mcparr.safety.masker import declare_for_call
 from mcparr.safety.urls import host_literals, url_literals
 from mcparr.tools.registry import ToolError, ToolInput
 from mcparr.writes.actions import seerr
@@ -62,6 +65,7 @@ from mcparr.writes.spec import (
     ActionSpec,
     ApplyContext,
     ApplyResult,
+    Arrival,
     Change,
     ExpectedRequest,
     Outcome,
@@ -71,6 +75,7 @@ from mcparr.writes.spec import (
     PlanRefused,
     SendsEach,
     Target,
+    Watch,
 )
 from mcparr.writes.wclient import WriteRefused, WriteUnknown
 from mcparr.writes.wrules import WriteRule
@@ -886,6 +891,133 @@ async def _read_back(context: ApplyContext, instance: str, plan: Plan) -> ApplyR
     return ApplyResult(Outcome.DRIFT, (got,), notes=notes)
 
 
+# --- one request of a show at a time -------------------------------------------------------------
+
+# Why a request of a show that follows another of the same one was not sent.
+HELD: Final = {
+    Arrival.WAITING: (
+        "MCParr has not yet seen Seerr pass another season of this show to Sonarr. Ask again in "
+        "a minute"
+    ),
+    Arrival.BLIND: (
+        "MCParr cannot see when Seerr is done passing another season of this show to Sonarr. Ask "
+        "again in a minute"
+    ),
+    Arrival.FAILED: (
+        "Seerr could not pass another season of this show to Sonarr. Look in Seerr, then ask again"
+    ),
+}
+
+
+def group(plan: Plan) -> str | None:
+    """Seerr hands a show to Sonarr after it answers: it looks the series up, then adds it, or
+    saves the whole series back (``addSeries``). Two at once for one series can add it twice, or
+    switch each other's season off. A movie has one request of each size, and a show Seerr has
+    as available is handed to nothing."""
+    facts = plan.facts
+    if facts["type"] != "tv" or facts["media_status"] == "available":
+        return None
+    return f"{facts['tmdb_id']}:{facts['is_4k']}"
+
+
+async def _monitored(
+    context: PlanContext, name: str, tvdb_id: object, tmdb_id: object, seasons: tuple[int, ...]
+) -> bool | None:
+    """Whether the Sonarr ``name`` has the series with every one of ``seasons`` monitored. None
+    where it cannot be read."""
+    try:
+        client = context.other_client(name)
+        try:
+            listed = _json_value((await client.send("library")).content)
+        finally:
+            await client.aclose()
+    except (ServiceError, ToolError):
+        return None
+    if listed is None or not isinstance(listed[0], list):
+        return None
+    for key, wanted in (("tvdbId", tvdb_id), ("tmdbId", tmdb_id)):
+        for series in listed[0]:
+            if wanted and isinstance(series, dict) and series.get(key) == wanted:
+                found = series.get("seasons")
+                on = {
+                    one.get("seasonNumber")
+                    for one in (found if isinstance(found, list) else ())
+                    if isinstance(one, dict) and one.get("monitored") is True
+                }
+                return set(seasons) <= on
+    return False
+
+
+async def _stored(context: PlanContext, instance: str, request_id: int) -> dict[str, Any]:
+    """The request as Seerr stores it now, its account emails declared."""
+    request = await seerr._read_request(context, instance, request_id)
+    declare_for_call(_emails(request))
+    return request
+
+
+async def _one_server(context: PlanContext, instance: str) -> bool:
+    """Whether Seerr has exactly one Sonarr server that is not 4K."""
+    try:
+        servers, declared = await _servers(context, instance, "tv")
+    except (ServiceError, PlanRefused):
+        return False
+    declare_for_call(declared)
+    return sum(not one.is_4k for one in servers) == 1
+
+
+async def watch(context: PlanContext, plan: Plan) -> Watch:
+    """What will show that Seerr has passed a show's request on. By Sonarr where the one MCParr
+    reads is taken to be the one Seerr sends to, as for the count, and does not show the seasons
+    monitored already. Else by the media's id of the series in Sonarr (``externalServiceId``),
+    which Seerr stores once it is done, where it had none. Else nothing shows it."""
+    (instance,) = context.instances(seerr.KIND)
+    facts = plan.facts
+    request_id, tmdb_id = _planned(plan), facts["tmdb_id"]
+    seasons = cast(tuple[int, ...], facts["seasons"])
+    key = "externalServiceId4k" if facts["is_4k"] else "externalServiceId"
+    sonarr: str | None = None
+    unset = False
+    tvdb_id: object = None
+    try:
+        media = (await _stored(context, instance, request_id))["media"]
+        tvdb_id, unset = media.get("tvdbId"), media.get(key) is None
+    except (ServiceError, PlanRefused, KeyError, AttributeError):
+        pass
+    names = context.other_instances("sonarr")
+    # Seasons that are on before the send would show nothing of it.
+    if (
+        not facts["is_4k"]
+        and len(names) == 1
+        and await _one_server(context, instance)
+        and await _monitored(context, names[0], tvdb_id, tmdb_id, seasons) is False
+    ):
+        sonarr = names[0]
+
+    async def look(context: PlanContext) -> Arrival:
+        try:
+            request = await _stored(context, instance, request_id)
+        except ServiceError as error:
+            # Seerr removes a show it finds no TVDB id for.
+            return Arrival.FAILED if error.status == 404 else Arrival.WAITING
+        except PlanRefused:
+            return Arrival.WAITING
+        status, media = request.get("status"), request.get("media")
+        if status == _FAILED:
+            return Arrival.FAILED
+        # Marked complete, nothing is handed over.
+        if status == _COMPLETED:
+            return Arrival.ARRIVED
+        if sonarr is not None:
+            there = await _monitored(context, sonarr, tvdb_id, tmdb_id, seasons)
+            return Arrival.ARRIVED if there else Arrival.WAITING
+        if not unset:
+            return Arrival.BLIND
+        stored = isinstance(media, dict) and media.get(key) is not None
+        return Arrival.ARRIVED if stored else Arrival.WAITING
+
+    return look
+
+
 APPROVE_REQUEST: Final = ActionSpec(
     name="seerr_approve_request",
     title="Approve a request",
@@ -938,6 +1070,9 @@ APPROVE_REQUEST: Final = ActionSpec(
         skips=frozenset({"changed", "not_pending", "not_found", "uncertain_type"}),
         done="approved",
         wanted=lambda arguments: len(cast(ApproveRequestInput, arguments).requests),
+        group=group,
+        watch=watch,
+        held=HELD,
     ),
     items_capped=True,
     items_word="requests",

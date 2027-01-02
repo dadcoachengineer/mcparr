@@ -27,6 +27,12 @@ const NOTES: Record<string, string> = {
   "the call had too little time left": "The call had too little time left.",
   "it could not be sent safely": "It could not be sent safely.",
   "the call ended first": "The call ended first.",
+  "MCParr cannot see when Seerr is done passing another season of this show to Sonarr. Ask again in a minute":
+    "MCParr cannot see when Seerr is done passing another season of this show to Sonarr. Ask again in a minute.",
+  "MCParr has not yet seen Seerr pass another season of this show to Sonarr. Ask again in a minute":
+    "MCParr has not yet seen Seerr pass another season of this show to Sonarr. Ask again in a minute.",
+  "Seerr could not pass another season of this show to Sonarr. Look in Seerr, then ask again":
+    "Seerr could not pass another season of this show to Sonarr. Look in Seerr, then ask again.",
   "gate; late answer": "It came after the question had closed.",
   // Why a target was paused, after the limit's name.
   "the last question about it ended in a no": "The last question about it ended in a no.",

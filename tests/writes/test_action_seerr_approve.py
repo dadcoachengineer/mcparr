@@ -10,6 +10,7 @@ import json
 import logging
 import shutil
 import sqlite3
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
@@ -21,6 +22,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
+from mcparr import reasons
 from mcparr.kinds import KINDS
 from mcparr.kinds.seerr import SEERR
 from mcparr.service import allowed_for, build_action_registry
@@ -33,7 +35,7 @@ from mcparr.writes.classes import ActionClass, Audience, Confirmer, Effect, Tier
 from mcparr.writes.elicit import build_prompt
 from mcparr.writes.journal import Journal
 from mcparr.writes.limits import LimitSettings
-from mcparr.writes.spec import ActionSpecError, Change, Plan, Target
+from mcparr.writes.spec import ActionSpecError, Arrival, Change, Plan, Target
 from writes import arr_rig
 from writes.arr_rig import ArrRig, switches
 from writes.person_rig import Person, said
@@ -157,12 +159,19 @@ class FakeSeerr:
         self.faults: dict[tuple[str, str, int], Fault] = {}
         # What the request reads as once approved.
         self.after = 2
+        # Handing a show on, which the apps do after they answer: how long it takes, what is
+        # still to be done, the series Sonarr has, and the requests it fails for.
+        self.delay = 0.0
+        self.pending: list[tuple[float, dict[str, Any], dict[str, Any] | None]] = []
+        self.series: list[dict[str, Any]] = []
+        self.fails: set[int] = set()
 
     async def __call__(self, request: httpx.Request) -> httpx.Response:
         assert request.headers["x-api-key"] == KEY
         assert (request.url.query, request.content) == (b"", b"")
         method, path = request.method, request.url.path
         self.log.append((method, path))
+        self.advance()
         fault = self.faults.get((method, path, self.log.count((method, path))))
         if fault is not None:
             return await fault(request)
@@ -201,6 +210,58 @@ class FakeSeerr:
             )
             if same and other["media"][key] not in (3, 4, 5):
                 other["media"][key] = 3
+        if one["type"] == "tv" and one["status"] == 2:
+            self._hand_on(one)
+
+    def _series(self, tvdb_id: int) -> dict[str, Any] | None:
+        return next((one for one in self.series if one["tvdbId"] == tvdb_id), None)
+
+    def _hand_on(self, one: dict[str, Any]) -> None:
+        """``addSeries`` looks the series up first, and writes from what it saw."""
+        found = self._series(one["media"].get("tvdbId"))
+        self.pending.append((time.monotonic() + self.delay, one, copy.deepcopy(found)))
+
+    def advance(self) -> None:
+        """Do the handoffs that are due: add the series, which Sonarr refuses a second time, or
+        save the whole of it back with the asked seasons on; then store its id with the media."""
+        due = [one for one in self.pending if one[0] <= time.monotonic()]
+        for entry in due:
+            self.pending.remove(entry)
+            _, one, seen = entry
+            if one["id"] in self.fails:
+                one["status"] = 4
+                continue
+            asked = {season["seasonNumber"] for season in one["seasons"]}
+            tvdb_id = one["media"].get("tvdbId")
+            if not one["is4k"]:
+                there = self._series(tvdb_id)
+                if seen is None and there is not None:
+                    one["status"] = 4
+                    continue
+                if there is None:
+                    there = {"id": 7, "tvdbId": tvdb_id, "tmdbId": one["media"]["tmdbId"]}
+                    self.series.append(there)
+                was = (seen or {}).get("seasons", [])
+                on = {season["seasonNumber"] for season in was if season["monitored"]} | asked
+                there["seasons"] = [
+                    {"seasonNumber": number, "monitored": number in on} for number in range(1, 9)
+                ]
+            key = "externalServiceId4k" if one["is4k"] else "externalServiceId"
+            for other in self.requests.values():
+                if other["media"]["tmdbId"] == one["media"]["tmdbId"]:
+                    other["media"][key] = 7
+
+    def monitored(self) -> set[int]:
+        """The seasons of the show that are on once every handoff is done."""
+        self.delay = 0.0
+        self.pending = [(0.0, one, seen) for _, one, seen in self.pending]
+        self.advance()
+        return {
+            season["seasonNumber"]
+            for one in self.series
+            for season in one.get("seasons", [])
+            if season["monitored"]
+        }
 
     @property
     def posts(self) -> list[int]:
@@ -229,10 +290,12 @@ class FakeLibrary:
             {"id": 7, "tvdbId": SHOW_TVDB, "tmdbId": SHOW_TMDB, "title": "x"}
         ]
         self.episodes = [] if episodes is None else episodes
+        self.app = FakeSeerr()
         self.log: list[tuple[str, str, str]] = []
 
     async def __call__(self, request: httpx.Request) -> httpx.Response:
         self.log.append((request.method, request.url.path, request.url.query.decode()))
+        self.app.advance()
         if request.url.path.endswith("/series"):
             return httpx.Response(200, json=self.series)
         return httpx.Response(200, json=self.episodes)
@@ -259,8 +322,12 @@ def build(
     if owner is not None:
         found["confirmers"] = {NAME: owner}
     found.update(writes or {})
+    if library is not None:
+        app.series, library.app = library.series, app
     rig = ArrRig(tmp_path, monkeypatch, writes=found)
     set_token_tier(rig.data_dir, "local", Tier.INDEXER)
+    assert rig.service.harness is not None
+    monkeypatch.setattr(rig.service.harness.confirms, "handoff_poll", 0.01)
     return rig
 
 
@@ -1459,7 +1526,8 @@ async def test_five_seasons_of_one_show_take_one_yes(
 ) -> None:
     five = [show(number, (number - 11,)) for number in range(12, 17)]
     app = FakeSeerr(*five)
-    rig = build(tmp_path, monkeypatch, app)
+    rig = build(tmp_path, monkeypatch, app, library=FakeLibrary())
+    app.series.clear()
     text, result, person = await approve(rig, *five)
     assert not result.is_error, text
     assert "5 of 5 requests approved." in text
@@ -1487,6 +1555,8 @@ async def test_a_movies_normal_and_4k_request_are_both_approved(
         (1, 3, {}, True),
         (2, 3, {}, True),
         (7, 3, {}, True),
+        (6, 3, {}, True),
+        (5, 3, {}, False),
         (3, 2, {}, False),
         (2, 1, {}, False),
         (2, 4, {}, False),
@@ -1838,3 +1908,319 @@ def test_a_get_is_the_only_way_another_app_is_read(monkeypatch: pytest.MonkeyPat
 def test_sending_each_needs_a_person_and_the_cap(broken: dict[str, Any]) -> None:
     with pytest.raises(ActionSpecError, match="sends_each needs a person"):
         replace(APPROVE_REQUEST, **broken)
+
+
+# --- one request of a show at a time -------------------------------------------------------------
+
+FIVE = [show(12 + number, (number + 1,)) for number in range(5)]
+
+
+def _new_series(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, app: FakeSeerr
+) -> tuple[ArrRig, FakeLibrary]:
+    """A Sonarr that MCParr reads and that does not have the show yet."""
+    library = FakeLibrary()
+    library.series.clear()
+    return build(tmp_path, monkeypatch, app, library=library), library
+
+
+def _rows_of_unsent(rig: ArrRig) -> list[str]:
+    return [str(row["plan"]) for row in rig.rows() if row["detail"] == "voided; not sent"]
+
+
+@pytest.mark.parametrize("there", [False, True], ids=["new", "there"])
+async def test_five_seasons_are_all_monitored_after_one_yes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, there: bool
+) -> None:
+    app = FakeSeerr(*FIVE)
+    app.delay = 0.05
+    rig, library = _new_series(tmp_path, monkeypatch, app)
+    if there:
+        seasons = [{"seasonNumber": n, "monitored": n == 8} for n in range(1, 9)]
+        library.series.append({"id": 7, "tvdbId": SHOW_TVDB, "tmdbId": SHOW_TMDB})
+        library.series[0]["seasons"] = seasons
+    text, result, person = await approve(rig, *FIVE)
+    assert not result.is_error, text
+    assert "5 of 5 requests approved." in text
+    assert len(person.asked) == 1
+    assert app.posts == [12, 13, 14, 15, 16]
+    assert app.monitored() == {1, 2, 3, 4, 5} | ({8} if there else set())
+    assert {one["status"] for one in app.requests.values()} == {2}
+
+
+def test_the_fake_loses_a_season_or_a_request_when_two_are_handed_on_at_once() -> None:
+    """What the wait is for: ``addSeries`` of two seasons at once fails one where Sonarr has
+    not the series, and switches one off again where it has."""
+    for there, failed, on in ((False, [4], {1}), (True, [2, 2], {2, 8})):
+        app = FakeSeerr(show(12, (1,)), show(13, (2,)))
+        app.delay = 100.0
+        if there:
+            app.series.append({"id": 7, "tvdbId": SHOW_TVDB, "tmdbId": SHOW_TMDB})
+            app.series[0]["seasons"] = [{"seasonNumber": 8, "monitored": True}]
+        app._approve(app.requests[12])
+        app._approve(app.requests[13])
+        assert app.monitored() == on
+        assert [o["status"] for o in app.requests.values()][-len(failed) :] == failed
+
+
+async def test_the_first_of_every_title_goes_before_the_followers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = show(14, (1,))
+    other["media"]["tmdbId"] = SHOW_TMDB + 1
+    other["media"]["tvdbId"] = SHOW_TVDB + 1
+    asked = (show(12, (1,)), show(13, (2,)), other, movie(11))
+    app = FakeSeerr(*asked)
+    app.shows[SHOW_TMDB + 1] = {**app.shows[SHOW_TMDB], "id": SHOW_TMDB + 1}
+    app.delay = 0.05
+    rig, _ = _new_series(tmp_path, monkeypatch, app)
+    text, _, _ = await approve(rig, *asked)
+    assert "4 of 4 requests approved." in text, text
+    assert app.posts == [12, 14, 11, 13]
+    assert {one["status"] for one in app.requests.values()} == {2}
+
+
+async def test_a_movie_with_a_shows_number_does_not_wait_for_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # TMDB numbers movies and shows apart.
+    asked = (show(12, (1,)), movie(11, tmdb=SHOW_TMDB))
+    app = FakeSeerr(*asked)
+    app.movies[SHOW_TMDB] = {"id": SHOW_TMDB, "title": "Same Number", "releaseDate": "2019-01-01"}
+    app.delay = 100.0
+    rig, _ = _new_series(tmp_path, monkeypatch, app)
+    assert rig.service.harness is not None
+    monkeypatch.setattr(rig.service.harness.confirms, "handoff_wait", 0.2)
+    text, _, _ = await approve(rig, *asked)
+    assert "2 of 2 requests approved." in text, text
+
+
+async def test_with_two_sonarr_servers_in_seerr_the_sonarr_is_no_sign(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = (show(12, (1,)), show(13, (2,)))
+    for one in asked:
+        one["media"]["externalServiceId"] = 7
+    app = FakeSeerr(*asked)
+    app.sonarr = [server(), server(1, isDefault=False)]
+    app.delay = 0.05
+    rig, _ = _new_series(tmp_path, monkeypatch, app)
+    text, _, _ = await approve(rig, *asked)
+    assert app.posts == [12], text
+    assert seerr_approve.HELD[Arrival.BLIND] in text
+
+
+async def test_the_reason_of_a_call_is_of_the_one_that_went_wrong(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The follower stands before the movie in the list, and is not sent because the movie failed.
+    asked = (show(12, (1,)), show(13, (2,)), movie(11))
+    app = FakeSeerr(*asked)
+    app.faults[("POST", "/api/v1/request/11/approve", 1)] = cut()
+    rig, _ = _new_series(tmp_path, monkeypatch, app)
+    await approve(rig, *asked)
+    assert app.posts == [12, 11]
+    found = [e.reason for e in rig.db.recent_activity() if e.tool == NAME]
+    assert found[0] != reasons.REFUSED, found
+
+
+async def test_a_4k_request_does_not_wait_for_the_normal_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = (show(12, (1,)), show(13, (1,), is4k=True))
+    app = FakeSeerr(*asked)
+    app.sonarr = [server(), server(1, is4k=True)]
+    app.delay = 100.0
+    rig, _ = _new_series(tmp_path, monkeypatch, app)
+    text, _, _ = await approve(rig, *asked)
+    assert "2 of 2 requests approved." in text, text
+    assert app.posts == [12, 13]
+
+
+@pytest.mark.parametrize("stored", ["movie", "available"])
+async def test_what_is_handed_to_nothing_or_once_waits_for_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stored: str
+) -> None:
+    if stored == "movie":
+        asked = (movie(11), movie(12, tmdb=MOVIE_TMDB + 1))
+    else:
+        asked = (show(12, (1,)), show(13, (2,)))
+        for one in asked:
+            one["media"]["status"] = 5
+    app = FakeSeerr(*asked)
+    app.delay = 100.0
+    rig = build(tmp_path, monkeypatch, app)
+    text, _, _ = await approve(rig, *asked)
+    assert "2 of 2 requests approved." in text, text
+
+
+async def test_without_a_sonarr_to_read_one_follower_waits_for_the_stored_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = FakeSeerr(*FIVE[:3])
+    app.delay = 0.05
+    rig = build(tmp_path, monkeypatch, app)
+    text, result, person = await approve(rig, *FIVE[:3])
+    assert result.is_error is False, text
+    assert "2 of 3 requests approved." in text, text
+    assert app.posts == [12, 13]
+    assert app.monitored() >= {1, 2}
+    assert {app.requests[n]["status"] for n in (12, 13)} == {2}
+    assert seerr_approve.HELD[Arrival.BLIND] in text
+    assert len(person.asked) == 1
+
+
+@pytest.mark.parametrize("why", ["4k", "no sonarr"])
+async def test_with_no_sign_to_wait_for_the_followers_are_not_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    is4k = why == "4k"
+    asked = (show(12, (1,), is4k=is4k), show(13, (2,), is4k=is4k), movie(11))
+    for one in asked[:2]:
+        one["media"]["externalServiceId4k" if is4k else "externalServiceId"] = 7
+    app = FakeSeerr(*asked)
+    app.sonarr = [server(), server(1, is4k=True)]
+    rig = _new_series(tmp_path, monkeypatch, app)[0] if is4k else build(tmp_path, monkeypatch, app)
+    text, result, _ = await approve(rig, *asked)
+    assert result.is_error is False, text
+    assert "2 of 3 requests approved." in text, text
+    assert app.posts == [12, 11]
+    assert seerr_approve.HELD[Arrival.BLIND] in text
+    assert _rows_of_unsent(rig) == [f"not sent: {seerr_approve.HELD[Arrival.BLIND]}"]
+
+
+async def test_seasons_already_monitored_are_no_sign(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The later save of the series can still switch the follower's season off."""
+    asked = (show(12, (1,)), show(13, (2,)))
+    for one in asked:
+        one["media"]["externalServiceId"] = 7
+    app = FakeSeerr(*asked)
+    app.delay = 100.0
+    rig, library = _new_series(tmp_path, monkeypatch, app)
+    library.series.append({"id": 7, "tvdbId": SHOW_TVDB, "tmdbId": SHOW_TMDB})
+    library.series[0]["seasons"] = [{"seasonNumber": 1, "monitored": True}]
+    text, _, _ = await approve(rig, *asked)
+    assert app.posts == [12]
+    assert seerr_approve.HELD[Arrival.BLIND] in text, text
+
+
+@pytest.mark.parametrize("gone", [False, True], ids=["failed", "removed"])
+async def test_a_handoff_that_fails_stops_its_followers_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gone: bool
+) -> None:
+    asked = (*FIVE[:3], movie(11))
+    app = FakeSeerr(*asked)
+    app.delay = 0.05
+    app.fails = {12}
+    rig, _ = _new_series(tmp_path, monkeypatch, app)
+    if gone:
+
+        async def removed(_: httpx.Request) -> httpx.Response:
+            return httpx.Response(404, json={})
+
+        # Read for the preview (twice), for the watch, for the send and after it; then by the wait.
+        for nth in range(6, 10_000):
+            app.faults.setdefault(("GET", "/api/v1/request/12", nth), removed)
+    text, _, _ = await approve(rig, *asked)
+    assert app.posts == [12, 11], text
+    assert "2 of 4 requests approved." in text, text
+    assert text.count(seerr_approve.HELD[Arrival.FAILED]) == 2
+
+
+async def test_a_handoff_not_seen_in_time_leaves_the_follower_to_ask_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = (show(12, (1,)), show(13, (2,)), movie(11))
+    app = FakeSeerr(*asked)
+    app.delay = 100.0
+    rig, _ = _new_series(tmp_path, monkeypatch, app)
+    assert rig.service.harness is not None
+    confirms = rig.service.harness.confirms
+    monkeypatch.setattr(confirms, "handoff_wait", 0.2)
+    async with served(rig) as (client, _, _):
+        result = await client.call_tool(NAME, wanted(*asked))
+        text = said(result)
+        assert not result.is_error, text
+        assert app.posts == [12, 11]
+        assert "2 of 3 requests approved." in text, text
+        assert seerr_approve.HELD[Arrival.WAITING] in text
+        assert _rows_of_unsent(rig) == [f"not sent: {seerr_approve.HELD[Arrival.WAITING]}"]
+        # Nothing is held against asking again.
+        app.monitored()
+        again = await client.call_tool(NAME, wanted(asked[1]))
+    assert not again.is_error, said(again)
+    assert app.posts == [12, 11, 13]
+
+
+@pytest.mark.parametrize("end", [_stop, _lose_lease], ids=["stop", "lease"])
+async def test_a_stop_or_a_lost_lease_ends_the_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end: Callable[[ArrRig], None]
+) -> None:
+    asked = (show(12, (1,)), show(13, (2,)))
+    app = FakeSeerr(*asked)
+    app.delay = 100.0
+    rig, _ = _new_series(tmp_path, monkeypatch, app)
+
+    async def then_end(_: httpx.Request) -> httpx.Response:
+        end(rig)
+        return httpx.Response(200, json=app.requests[12])
+
+    # Read for the preview (twice), for the watch, for the send and after it; then by the wait.
+    app.faults[("GET", "/api/v1/request/12", 6)] = then_end
+    text, _, _ = await approve(rig, *asked)
+    assert app.posts == [12], text
+    assert "Not sent" in text
+
+
+async def test_a_call_that_runs_out_of_time_in_the_wait_says_why_the_follower_waited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = (show(12, (1,)), show(13, (2,)), movie(11))
+    app = FakeSeerr(*asked)
+    app.delay = 100.0
+    rig, _ = _new_series(tmp_path, monkeypatch, app)
+    assert rig.service.harness is not None
+    confirms = rig.service.harness.confirms
+
+    async def late(_: httpx.Request) -> httpx.Response:
+        confirms.send_room = 100_000.0
+        return httpx.Response(200, json=app.requests[12])
+
+    # Read for the preview (twice), for the watch, for the send and after it; then by the wait.
+    app.faults[("GET", "/api/v1/request/12", 6)] = late
+    text, _, _ = await approve(rig, *asked)
+    assert app.posts == [12, 11], text
+    assert seerr_approve.HELD[Arrival.WAITING] in text
+    assert "too little time" not in text
+
+
+async def test_a_call_cut_off_in_the_wait_records_the_follower(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = (show(12, (1,)), show(13, (2,)))
+    app = FakeSeerr(*asked)
+    app.delay = 100.0
+    rig, _ = _new_series(tmp_path, monkeypatch, app)
+    waiting = anyio.Event()
+
+    async def seen(_: httpx.Request) -> httpx.Response:
+        waiting.set()
+        return httpx.Response(200, json=app.requests[12])
+
+    # Read for the preview (twice), for the watch, for the send and after it; then by the wait.
+    app.faults[("GET", "/api/v1/request/12", 6)] = seen
+    async with served(rig) as (client, _, _):
+
+        async def ask() -> None:
+            await client.call_tool(NAME, wanted(*asked))
+
+        async with anyio.create_task_group() as group:
+            group.start_soon(ask)
+            with anyio.fail_after(20):
+                await waiting.wait()
+            for scope in list(rig.service._in_flight):
+                scope.cancel()
+    assert app.posts == [12]
+    assert _rows_of_unsent(rig) == ["not sent: the call ended first"]

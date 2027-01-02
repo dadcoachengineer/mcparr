@@ -170,13 +170,25 @@ request** for your Seerr, as [above](#switching-it-on). The token needs the leve
   or a show, has no server MCParr can name, or the masking settings hide words that name it. So a movie asked for
   with a show that is already approved can go alone, but after your no it waits.
 - **Each request is read again right before it is sent,** one at a time. One that changed since you
-  were asked is left out and named; it starts no pause. One change is passed over: the title moving
+  were asked is left out and named; it starts no pause, but still counts toward the hourly limit.
+  One change is passed over: the title moving
   to processing, which approving another request for it does. If a request cannot be read, is
   refused, is unclear or does not read back as approved, the rest are not sent. Nothing is sent
   twice.
+- **Seasons of one show go one at a time.** Seerr hands each to Sonarr after it answers, and two
+  at once can make one request fail or switch a season off again. MCParr sends the first of every
+  title, then each further season once it sees that the one before arrived. It waits 60 seconds at
+  most for each, and less where the call runs short of time.
+- **A season it can't send is named,** and you can ask again. Where MCParr can't read the Sonarr
+  (as for the count, and for 4K), or the season before was already monitored there, it can only see
+  Seerr store the show's Sonarr id. So a second season goes for a show Seerr had not sent before,
+  and no more.
+- **Two calls close together** for one show are not held apart in this way. Put the seasons in one
+  call.
 - **A change found as soon as you answer,** before anything is sent, refuses the whole call.
 - **Approved does not mean it arrived.** Seerr hands it to Radarr or Sonarr after it answers, and
-  MCParr does not check that it got there. An import list can add the same title to another app.
+  MCParr does not check that it got there, but for the wait above. An import list can add the same
+  title to another app.
 - A request with no server MCParr can name is not approved: no default server of its type, 4K or
   not, or a server set on the request that is not of that type.
 - **Jellyseerr and Overseerr approve a request in any state,** so there MCParr's own look right
