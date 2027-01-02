@@ -181,6 +181,10 @@ request** for your Seerr, as [above](#switching-it-on). The token needs the leve
   size is refused before you are asked. After MCParr sends one, also where Seerr refuses it or the
   end is unclear, the next for that show and size is refused for 5 minutes, for all your Seerrs
   together. Movies, other shows and the other size go as before.
+- **Separate requests for seasons of one show, in one size, each need their own yes,** at least 5
+  minutes apart. One request that covers several seasons needs one yes. A show Seerr already lists
+  as available is the exception: Seerr sends it to no app, so its requests can go in one call, with
+  no wait.
 - **MCParr waits 5 minutes; a slow Sonarr can need longer.** Neither app shows when it is done. For
   several seasons of one show you can also approve them in Seerr, where the same care applies.
 - **A change found as soon as you answer,** before anything is sent, refuses the whole call.
@@ -250,7 +254,8 @@ answer for you.
 - A change of more than one item, such as monitoring two episodes: a person confirms, whatever you
   set. One call asks once, so ask your assistant to put several items in one call. More than 25
   items (20 requests to approve, at the default limits), or items of different tools, take more
-  than one yes.
+  than one yes. So do [separate requests for one show in
+  one size](#approving-a-request).
 - Any other change: MCParr asks you, unless you choose otherwise below.
 
 MCParr counts only its own questions. Your program may ask before it runs a tool; MCParr cannot turn
