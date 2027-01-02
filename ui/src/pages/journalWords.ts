@@ -26,6 +26,7 @@ const NOTES: Record<string, string> = {
   "the last question about it ended in a no": "The last question about it ended in a no.",
   "the last question about it was cancelled": "The last question about it was cancelled.",
   "the last question about it was not answered": "The last question about it was not answered.",
+  "a question about it is still open": "A question about it was still open.",
   "the last try was refused": "The last try was refused.",
   // How a question or a change ended.
   "the server stopped": "MCParr stopped.",

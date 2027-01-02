@@ -199,8 +199,6 @@ class PersonConfirms:
         self.asked = anyio.Event()
         # The questions that have no end yet, each with the row its end is written from.
         self._open: dict[str, Entry] = {}
-        # What each question is about, each thing of a change of several by itself.
-        self._about: dict[str, frozenset[str]] = {}
         # Those whose ``asked`` row is being written: an end waits for it.
         self._storing: set[str] = set()
         # For 2026-07-28: the questions by preview id, for as long as the store holds them.
@@ -271,24 +269,6 @@ class PersonConfirms:
             person_clients=writes.person_clients,
             way_out=way_out(call.action, ask.plan, writes),
         )
-        # Where the owner lets this action run without a question and this change needs one all
-        # the same, a question that never went out leaves what it takes waiting too.
-        try:
-            return await self._ask(call, ask, settings)
-        finally:
-            if not call.asked_out and self._previews.could_run_unasked(
-                call.action, ask.gate.runtime
-            ):
-                self._limits.unasked(self._previews.subject_of(call, ask.gate, ask.plan))
-
-    def asks_about(self, references: frozenset[str]) -> bool:
-        """Whether an open question takes any of ``references``."""
-        return any(
-            not references.isdisjoint(self._about.get(preview_id, frozenset()))
-            for preview_id in self._open
-        )
-
-    async def _ask(self, call: Call, ask: ToAsk, settings: PersonSettings) -> Reply:
         async with self._previews.recording(call, ask.gate, ask.arguments):
             prompt = self._question(call, ask)
         await self._end_voided(ask.gate.principal, ask.gate.tier)
@@ -296,14 +276,6 @@ class PersonConfirms:
             issued, binding, kept = self._previews.issue(
                 call, ask.gate, ask.arguments, ask.plan, Confirmer.PERSON
             )
-        about = self._previews.subject_of(call, ask.gate, ask.plan, attempt=issued.preview_id)
-        self._limits.remember(about)
-        self._about = {
-            preview_id: found
-            for preview_id, found in self._about.items()
-            if preview_id in self._store
-        }
-        self._about[issued.preview_id] = about.references
         # The tuples that the store holds already: a question is kept as long as its preview.
         ask = replace(ask, plan=replace(ask.plan, declared=self._store.shared(ask.plan.declared)))
         declared = self._store.shared(declared_now(ask.plan))
@@ -670,6 +642,8 @@ class PersonConfirms:
                     )
             return Reply("error", reasons.TIMED_OUT, f"{BUSY} {NOTHING}")
         finally:
+            # Only now, so that nothing goes unasked beside a yes that is still being sent.
+            self._limits.question_over(turn.preview_id)
             # Written only where the change's own path left the attempt without an end, as where
             # its row could not be stored.
             self._decide(
@@ -690,6 +664,15 @@ class PersonConfirms:
                 call, Reason.GATE, gate.token_id, gate.tier, plan=ask.plan, attempt=preview_id
             )
             return Veto(TIME_LIMIT, Reason.GATE.value)
+        # Made first: nothing may fail between the limits' yes and the question's registration.
+        entry = self._confirms.entry(
+            call,
+            gate,
+            plan=ask.plan,
+            state=kept.fingerprint,
+            confirmed_by=None,
+            latency_ms=None,
+        )
         subject = self._previews.subject_of(call, gate, ask.plan, attempt=preview_id)
         refusal = await anyio.to_thread.run_sync(
             self._limits.prompt, subject, limiter=self._confirms.pool
@@ -707,14 +690,6 @@ class PersonConfirms:
                 limit=refusal,
             )
             return Veto(refusal.message, Reason.LIMIT.value)
-        entry = self._confirms.entry(
-            call,
-            gate,
-            plan=ask.plan,
-            state=kept.fingerprint,
-            confirmed_by=None,
-            latency_ms=None,
-        )
         # Open from before the row: a cancel while it is written still ends the question.
         self._open[preview_id] = entry
         self._storing.add(preview_id)
@@ -727,7 +702,6 @@ class PersonConfirms:
             return Veto(NOT_ASKED, Reason.ELICIT_ERROR.value)
         finally:
             self._storing.discard(preview_id)
-        call.asked_out = True
         self.asked.set()
         if preview_id not in self._open:
             return Veto(QUESTION_ENDED, Reason.ELICIT_ERROR.value)
@@ -753,6 +727,7 @@ class PersonConfirms:
         entry = self._open.pop(preview_id, None)
         if entry is None:
             return False
+        self._limits.question_over(preview_id)
         self._decide(
             preview_id,
             event,

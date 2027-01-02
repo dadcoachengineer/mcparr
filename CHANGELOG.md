@@ -14,6 +14,9 @@ heading to the next, as the notes of that version's GitHub Release.
 - **One confirmation for one request.** MCParr's words to the assistant now say never to ask you to
   confirm one change twice, and who asks
   ([changes](docs/changes.md#how-often-you-are-asked)).
+- **Read, write and search**, a token level for searches and approvals, offered where MCParr has
+  such a change. No token is raised when you upgrade: a **Read and write** token can't search or
+  approve until you give it this level.
 - **No restart while something plays.** Tie a container to your Plex, Jellyfin or Emby instance
   under **Settings, Changes**, and MCParr refuses to restart it while that server plays, or while it
   can't tell. A container you have not tied restarts as before
@@ -34,7 +37,8 @@ heading to the next, as the notes of that version's GitHub Release.
   ([#696](https://github.com/dadcoachengineer/mcparr/issues/696)).
 - An answer that comes after its question closed now says so where MCParr can still tell (not
   after a restart), with how long the pause lasts where that may be told, and the **Journal**
-  records it. The **Journal** names a change's switch as the **Changes** page does, and says which limit refused a call
+  records it. The **Journal** names a change's switch as the **Changes** page does, and says which
+  limit refused a call
   ([#699](https://github.com/dadcoachengineer/mcparr/issues/699)).
 
 ## 0.9.0

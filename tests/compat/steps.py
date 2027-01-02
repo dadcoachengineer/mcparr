@@ -189,11 +189,12 @@ _UNCLEAR: Final = ("(no size, date or flag)", "(no size, date, flag, status or e
 # ``stack_health`` says why a caller is offered no change tool (#680).
 _SWITCHED_OFF: Final = '"title":"Tools Switched Off","type":"integer"},'
 _WITHHELD: Final = (
-    '"changes_withheld":{"anyOf":[{"enum":["token_level","default_token","stdio"],"type":"string"},'
-    '{"type":"null"}],"default":null,"description":"Set when changes are switched on and this '
-    "caller is offered no tool for them: token_level (the token's level allows none), "
-    "default_token (that token always stays read-only) or stdio (no change is made over "
-    'stdio)","title":"Changes Withheld"},'
+    '"changes_withheld":{"anyOf":[{"enum":["token_level","search_level","default_token","stdio"],'
+    '"type":"string"},{"type":"null"}],"default":null,"description":"Set when this caller is '
+    "offered no tool for some or all of the changes switched on: token_level (the token's level "
+    "allows none), search_level (it allows no search or approval), default_token (that token "
+    'always stays read-only) or stdio (no change is made over stdio)","title":"Changes '
+    'Withheld"},'
 )
 
 

@@ -72,7 +72,8 @@ async def test_the_levels_offered_are_those_the_actions_need(
         action(name="fakearr_drop_item", title="Drop", cls=ActionClass.DESTRUCTIVE),
     )
     levels = (await listed(Site(tmp_path)))["levels"]
-    assert [level["tier"] for level in levels] == [t.value for t in Tier]
+    # Nothing here needs external or indexer: neither would add an action.
+    assert [level["tier"] for level in levels] == ["read", "local", "destructive"]
     assert levels[0]["actions"] == []
     assert levels[1]["actions"] == ["Set a flag"]
     assert levels[-1]["actions"] == ["Set a flag", "Drop"]
@@ -95,8 +96,6 @@ async def test_what_ships_offers_the_levels_for_changes_and_searches(tmp_path: P
     site = Site(tmp_path)
     tokens.make_token(tmp_path, "laptop")
     levels = {level["tier"]: level["actions"] for level in (await listed(site))["levels"]}
-    # External adds nothing to local's; whether it is listed is not this test's to say.
-    levels.pop("external", None)
     assert levels == {
         "read": [],
         "local": [a.title for a in shipped.ACTIONS if a.cls is ActionClass.LOCAL],

@@ -202,13 +202,15 @@ Each must be proven by a test.
   on the page, or a time written in `config.yaml`; without one it is on until you turn it off. When the time
   runs out that switch alone turns off, by the server's clock, and nothing previewed or asked before then is
   sent. Confirmation follows the size of the action. A change of more than one item, and any deletion: a
-  person confirms every time. Any other change: MCParr asks you, unless you let the assistant confirm. A new
-  install asks you for everything. MCParr asks at most once for one call. A search for one episode, movie or
-  album: MCParr asks you, unless you let it run without asking (**No one**), which needs an hourly limit and a
-  wait between repeats. Its answer then says what the question would have. Each change is sent at most once
-  and recorded. Each sends one fixed request of its own; the request lists in R1 are for reading. MCParr makes
-  no other change to an app. Sonarr, Radarr and Lidarr may download things, or drop or unmatch a queued
-  download, because of a change, and other tools may act on a torrent's category or tags.
+  person confirms every time. Any other change: MCParr asks you, unless you let the assistant confirm; some
+  need a person whatever you set. A new install asks you for everything. MCParr asks at most once for one
+  call. An action marked for it may run without a question where you choose **No one**; the searches for
+  episodes, movies and albums are the ones marked. Such a search for one item runs unasked only while it has
+  an hourly limit and a wait between repeats, and its answer then says what the question would have. Each
+  change is sent at most once and recorded. Each sends one fixed request of its own; the request lists in R1
+  are for reading. MCParr makes no other change to an app. Sonarr, Radarr and Lidarr may download things, or
+  drop or unmatch a queued download, because of a change, and other tools may act on a torrent's category or
+  tags.
   A restart is refused for a container not on the owner's list, for MCParr's own (and for every container where
   MCParr runs in one and cannot tell which), for the proxy it talks to as far as it can recognize it (by the
   URL's host or port), one that mounts the Docker socket or a usual folder of it, an essential one, an image

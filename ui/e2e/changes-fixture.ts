@@ -97,6 +97,7 @@ export const CHANGES = {
   })),
   problems: [] as string[],
   tokens_allowed: 0,
+  search_token_missing: false,
 };
 
 const step = (event: string, more: Record<string, unknown> = {}) => ({

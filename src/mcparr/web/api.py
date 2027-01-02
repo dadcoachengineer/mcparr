@@ -1031,21 +1031,15 @@ def _token_view(
     }
 
 
-def _highest_tier(state: WebState) -> Tier:
-    """The least level that allows every action of this build: no token is raised above what
-    they need."""
-    return next(t for t in Tier if all(tier_allows(t, a.cls) for a in state.actions.values()))
-
-
 def _levels(state: WebState) -> list[dict[str, Any]]:
-    """Each level a token can be given here, with the actions it allows."""
-    highest = _highest_tier(state)
-    found = []
+    """Each level a token can be given here, with the actions it allows: read-only, and each
+    level that allows an action which the levels below it do not. A token is not raised to a
+    level that would add nothing."""
+    found: list[dict[str, Any]] = []
     for tier in Tier:
         allowed = [a.title for a in state.actions.values() if tier_allows(tier, a.cls)]
-        found.append({"tier": tier.value, "actions": allowed})
-        if tier is highest:
-            break
+        if not found or len(allowed) > len(found[-1]["actions"]):
+            found.append({"tier": tier.value, "actions": allowed})
     return found
 
 
@@ -1312,7 +1306,7 @@ def _check_raise(state: WebState, name: str, tier: Tier) -> None:
             "default is the token from before tokens had names, and it stays read-only: "
             "make a new token and give that one the level"
         )
-    if list(Tier).index(tier) > list(Tier).index(_highest_tier(state)):
+    if all(level["tier"] != tier.value for level in _levels(state)):
         raise tokens_mod.TokenInvalid("no change in this version needs that level")
 
 
@@ -1563,14 +1557,14 @@ async def _masking_changes(request: Request, state: WebState) -> Response:
 # --- changes: their settings and the journal -----------------------------------------------------
 
 
-def _tokens_allowed(state: WebState) -> int | None:
-    """How many tokens in use have a level above read; None where that cannot be told."""
+def _levels_in_use(state: WebState) -> list[Tier] | None:
+    """The level of each token in use that is above read; None where that cannot be told."""
     try:
         tokens = tokens_mod.current_tokens(state.data_dir).tokens
     except CredentialError:
         return None
     now = time.time()
-    return sum(1 for t in tokens if t.tier is not Tier.READ and not t.expired(now))
+    return [t.tier for t in tokens if t.tier is not Tier.READ and not t.expired(now)]
 
 
 def _writes_answer(state: WebState, ws: inst.Workspace) -> dict[str, Any]:
@@ -1582,7 +1576,7 @@ def _writes_answer(state: WebState, ws: inst.Workspace) -> dict[str, Any]:
         state.changes,
         journal=state.journal,
         running=None if state.running is None else state.running(),
-        tokens_allowed=_tokens_allowed(state),
+        token_levels=_levels_in_use(state),
     )
 
 

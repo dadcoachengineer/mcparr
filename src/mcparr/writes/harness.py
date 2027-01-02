@@ -161,7 +161,6 @@ class Harness:
             store=self.store,
             tell_pending=self.tell_pending,
         )
-        self.confirms.asks_about = self.person.asks_about
         self.last_apply_seconds = LAST_APPLY_SECONDS
         self._idle: anyio.Event | None = None
         self.settle_every = SETTLE_EVERY_SECONDS

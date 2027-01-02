@@ -16,6 +16,7 @@ import pytest
 
 from mcparr.kinds import KINDS
 from mcparr.kinds.common import get_json
+from mcparr.outbound.client import ServiceClient
 from mcparr.outbound.rules import RequestNotAllowed
 from mcparr.service import build_action_registry
 from mcparr.tools.registry import RegistryError
@@ -311,6 +312,59 @@ async def test_several_streams_are_counted(
     )
 
 
+@pytest.mark.parametrize("kind", ["jellyfin", "emby"])
+async def test_an_item_with_nothing_said_of_it_still_counts_as_playing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, world: World, kind: str
+) -> None:
+    world.kind = kind
+    world.playing = lambda _: [{"Id": "s1", "NowPlayingItem": {}}]
+    rig = server(tmp_path, monkeypatch, instances=[media(kind)])
+    async with running(rig) as c:
+        answer = await c.call(ARGUMENTS, name=TOOL)
+    assert PLAYING_ONE in said(answer), said(answer)
+    assert world.writes == []
+
+
+def closed_media_clients(monkeypatch: pytest.MonkeyPatch) -> list[ServiceClient]:
+    """Each close of a client of the tied server, as it happens."""
+    closed: list[ServiceClient] = []
+    real = ServiceClient.aclose
+
+    async def aclose(client: ServiceClient) -> None:
+        if TIED_HOST in client._base_url:
+            closed.append(client)
+        await real(client)
+
+    monkeypatch.setattr(ServiceClient, "aclose", aclose)
+    return closed
+
+
+async def test_each_look_at_the_tied_server_closes_its_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, world: World
+) -> None:
+    closed = closed_media_clients(monkeypatch)
+    rig = server(tmp_path, monkeypatch)
+    async with running(rig) as c:
+        first = await c.call(ARGUMENTS, name=TOOL)
+        assert len(closed) == 1
+        done = await c.call(confirmed(code_of(first), ARGUMENTS), name=TOOL)
+    assert done["isError"] is False, said(done)
+    assert len(closed) == 2
+    assert closed[0] is not closed[1]
+
+
+async def test_a_look_that_fails_closes_its_client_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, world: World
+) -> None:
+    closed = closed_media_clients(monkeypatch)
+    world.says = down
+    rig = server(tmp_path, monkeypatch)
+    async with running(rig) as c:
+        answer = await c.call(ARGUMENTS, name=TOOL)
+    assert CANNOT_TELL in said(answer), said(answer)
+    assert len(closed) == 1
+
+
 async def test_a_dry_run_says_so_too(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, world: World
 ) -> None:
@@ -364,6 +418,9 @@ def html(_: httpx.Request) -> httpx.Response:
         ("jellyfin", html),
         ("jellyfin", body({})),
         ("jellyfin", body({"Items": None})),
+        ("jellyfin", body({"Items": []})),
+        ("jellyfin", body({"Items": [], "TotalRecordCount": 3})),
+        ("emby", body({"Items": []})),
         ("jellyfin", body(None)),
         ("jellyfin", body(["x"])),
         ("jellyfin", body([{}])),
